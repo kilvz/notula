@@ -1,0 +1,140 @@
+package id.notula.app.stt
+
+import android.content.Context
+import android.net.Uri
+import id.notula.app.core.Engine
+import id.notula.app.core.History
+import id.notula.app.core.Session
+import id.notula.app.core.SessionBus
+import id.notula.app.core.SourceApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+/** Transkripsi file audio yang diimpor pengguna (voice note, rekaman, dsb.). */
+object FileJob {
+
+    data class State(
+        val active: Boolean = false,
+        val done: Int = 0,
+        val total: Int = 0,
+        val fileName: String = "",
+        val finished: Boolean = false,
+        val error: String? = null
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val _state = MutableStateFlow(State())
+    val state: StateFlow<State> = _state.asStateFlow()
+
+    @Volatile private var cancelled = false
+
+    fun clear() { _state.value = State() }
+
+    fun cancel() { cancelled = true }
+
+    fun start(context: Context, uri: Uri, fileName: String) {
+        if (_state.value.active) return
+        cancelled = false
+        _state.value = State(active = true, fileName = fileName)
+        val prefs = History.prefs.prefs
+
+        scope.launch {
+            val started = System.currentTimeMillis()
+            var finishedOk = false
+            try {
+                val engine = EngineFactory.create(prefs, History.prefs.modelPath(prefs.engine))
+                SessionBus.start("${engine.label} · file")
+                SessionBus.running("Mendekode audio…")
+
+                val pcm = withContext(Dispatchers.IO) {
+                    AudioFileDecoder.decode(context, uri)
+                }
+                val segments = withContext(Dispatchers.Default) { split(pcm) }
+                if (segments.isEmpty()) error("Tidak ada suara yang terdeteksi di file ini")
+
+                _state.value = _state.value.copy(total = segments.size)
+                var elapsedAudioMs = 0L
+                segments.forEachIndexed { index, seg ->
+                    if (cancelled) {
+                        engine.close()
+                        SessionBus.status("Dibatalkan")
+                        _state.value = _state.value.copy(active = false, error = "Dibatalkan oleh pengguna")
+                        return@launch
+                    }
+                    SessionBus.status("Mentranskripsi ${index + 1}/${segments.size}…")
+                    val text = runCatching { engine.transcribe(seg, 16000) }.getOrElse { e ->
+                        SessionBus.status(e.message ?: "Transkripsi gagal")
+                        ""
+                    }
+                    if (text.isNotBlank()) {
+                        val out = Translator.process(text, prefs)
+                        SessionBus.addLine(
+                            text = out,
+                            source = SourceApp("file", "Berkas audio"),
+                            engine = engine.label,
+                            audioOffsetMs = elapsedAudioMs
+                        )
+                    }
+                    elapsedAudioMs += seg.size * 1000L / 16000
+                    _state.value = _state.value.copy(done = index + 1)
+                }
+
+                engine.close()
+                finishedOk = true
+                val lines = SessionBus.lines.value
+                if (lines.isNotEmpty()) {
+                    History.store.save(
+                        Session(lines = lines, id = UUID.randomUUID().toString(), startedAt = started, endedAt = System.currentTimeMillis())
+                    )
+                }
+                SessionBus.status("Selesai · ${lines.size} baris")
+                _state.value = _state.value.copy(active = false, finished = true)
+                SessionBus.stop()
+            } catch (t: Throwable) {
+                val msg = t.message ?: "Gagal memproses file"
+                SessionBus.fail(msg)
+                _state.value = _state.value.copy(active = false, error = msg)
+            } finally {
+                if (!finishedOk) SessionBus.stop(keepError = SessionBus.status.value == id.notula.app.core.CaptureStatus.ERROR)
+            }
+        }
+    }
+
+    /** Potong audio mengikuti jeda bicara, maksimal 20 detik per potongan. */
+    private fun split(pcm: ShortArray): List<ShortArray> {
+        val vad = VadSegmenter(
+            sampleRate = 16000,
+            silenceMs = 480,
+            minSpeechMs = 180,
+            maxSegmentMs = 20000
+        )
+        val out = ArrayList<ShortArray>()
+        val step = 1600 // 100 ms
+        var i = 0
+        while (i < pcm.size) {
+            val end = minOf(i + step, pcm.size)
+            val chunk = pcm.copyOfRange(i, end)
+            vad.push(chunk)?.let { out += it }
+            i = end
+        }
+        vad.flush()?.let { out += it }
+
+        if (out.isEmpty()) {
+            // fallback: file tanpa jeda jelas — potong rata 20 detik
+            var start = 0
+            while (start < pcm.size) {
+                val end = minOf(start + 320_000, pcm.size)
+                if (end - start >= 1600) out += pcm.copyOfRange(start, end)
+                start = end
+            }
+        }
+        return out
+    }
+}

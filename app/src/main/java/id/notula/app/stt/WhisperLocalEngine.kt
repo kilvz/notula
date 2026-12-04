@@ -1,0 +1,79 @@
+package id.notula.app.stt
+
+import id.notula.app.util.AudioUtil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.IOException
+
+/** JNI bridge ke whisper.cpp. */
+object WhisperLib {
+    init {
+        System.loadLibrary("notula_whisper")
+    }
+
+    external fun nativeInit(modelPath: String): Long
+    external fun nativeTranscribe(ctx: Long, samples: FloatArray, threads: Int, language: String): String
+    external fun nativeFree(ctx: Long)
+}
+
+class WhisperLocalEngine(
+    private val modelPath: String,
+    private val language: String,
+    override val label: String = "Whisper lokal"
+) : SttEngine {
+
+    private var ctx: Long = 0L
+    private val mutex = Mutex()
+    private val threads: Int = run {
+        val cores = Runtime.getRuntime().availableProcessors()
+        val totalMb = runCatching {
+            val am = id.notula.app.core.AppCtx.get().getSystemService(android.app.ActivityManager::class.java)
+            val mi = android.app.ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            mi.totalMem / (1024 * 1024)
+        }.getOrDefault(4096L)
+        if (totalMb >= 6000) cores.coerceIn(2, 3) else 2
+    }
+
+    override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
+        withContext(Dispatchers.Default) {
+            val oldPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())
+            // Jangan rebut CPU dengan UI; HP tetap responsif.
+            runCatching {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            }
+            try {
+            mutex.withLock {
+                if (ctx == 0L) {
+                    ctx = WhisperLib.nativeInit(modelPath)
+                    if (ctx == 0L) throw IOException("Model Whisper gagal dimuat. Unduh ulang modelnya.")
+                }
+                val pcm = if (sampleRate == 16000) samples else AudioUtil.resample(samples, sampleRate, 16000)
+                val text = WhisperLib.nativeTranscribe(ctx, AudioUtil.toFloat(pcm), threads, language)
+                clean(text)
+            }
+            } finally {
+                runCatching { android.os.Process.setThreadPriority(oldPriority) }
+            }
+        }
+
+    private fun clean(raw: String): String {
+        val banned = listOf(
+            "[BLANK_AUDIO]", "(silence)", "[silence]", "[MUSIC]", "(music)",
+            "[Music]", "[musik]", "Terima kasih.", "Thank you.", "Thanks for watching!"
+        )
+        var t = raw.trim()
+        banned.forEach { if (t.equals(it, ignoreCase = true)) t = "" }
+        t = t.replace(Regex("\\[(BLANK_AUDIO|silence|MUSIC|musik|inaudible)]", RegexOption.IGNORE_CASE), "")
+        return t.trim()
+    }
+
+    override fun close() {
+        if (ctx != 0L) {
+            runCatching { WhisperLib.nativeFree(ctx) }
+            ctx = 0L
+        }
+    }
+}
