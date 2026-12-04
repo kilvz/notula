@@ -1,0 +1,21 @@
+# Android / Gradle
+.gradle/
+build/
+app/build/
+.cxx/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+
+# Secrets
+keystore.properties
+*.jks
+*.keystore
+
+# OS
+.DS_Store
+
+# Public CI key (intentionally published)
+!ci-keystore.jks

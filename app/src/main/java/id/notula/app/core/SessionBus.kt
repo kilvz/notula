@@ -1,0 +1,129 @@
+package id.notula.app.core
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Bus state tunggal antara foreground service (perekam/transkripsi) dan UI Compose.
+ * Satu proses, jadi cukup object + StateFlow.
+ */
+object SessionBus {
+
+    private val ids = AtomicLong(System.currentTimeMillis())
+
+    private val _lines = MutableStateFlow<List<TranscriptLine>>(emptyList())
+    val lines: StateFlow<List<TranscriptLine>> = _lines.asStateFlow()
+
+    private val _status = MutableStateFlow(CaptureStatus.IDLE)
+    val status: StateFlow<CaptureStatus> = _status.asStateFlow()
+
+    private val _statusText = MutableStateFlow("")
+    val statusText: StateFlow<String> = _statusText.asStateFlow()
+
+    private val _amplitude = MutableStateFlow(0f)
+    val amplitude: StateFlow<Float> = _amplitude.asStateFlow()
+
+    private val _elapsedMs = MutableStateFlow(0L)
+    val elapsedMs: StateFlow<Long> = _elapsedMs.asStateFlow()
+
+    private val _sourceApp = MutableStateFlow<SourceApp?>(null)
+    val sourceApp: StateFlow<SourceApp?> = _sourceApp.asStateFlow()
+
+    private val _startedAt = MutableStateFlow<Long?>(null)
+    val startedAt: StateFlow<Long?> = _startedAt.asStateFlow()
+
+    private val _interim = MutableStateFlow("")
+    val interim: StateFlow<String> = _interim.asStateFlow()
+
+    private val _engineLabel = MutableStateFlow("")
+    val engineLabel: StateFlow<String> = _engineLabel.asStateFlow()
+
+    private val _fallbackNote = MutableStateFlow<String?>(null)
+    val fallbackNote: StateFlow<String?> = _fallbackNote.asStateFlow()
+
+    fun start(engineLabel: String, fallbackNote: String? = null) {
+        _fallbackNote.value = fallbackNote
+        _lines.value = emptyList()
+        _interim.value = ""
+        _status.value = CaptureStatus.STARTING
+        _statusText.value = "Menyiapkan mesin transkripsi…"
+        _startedAt.value = System.currentTimeMillis()
+        _elapsedMs.value = 0
+        _engineLabel.value = engineLabel
+    }
+
+    fun running(status: String = "Mendengarkan…") {
+        _status.value = CaptureStatus.RUNNING
+        _statusText.value = status
+    }
+
+    fun status(text: String) {
+        _statusText.value = text
+    }
+
+    fun fail(message: String) {
+        _status.value = CaptureStatus.ERROR
+        _statusText.value = message
+    }
+
+    fun stop(keepError: Boolean = false) {
+        if (!keepError) {
+            _status.value = CaptureStatus.IDLE
+            _statusText.value = "Siap merekam"
+        }
+        _amplitude.value = 0f
+        _interim.value = ""
+        _sourceApp.value = null
+        _startedAt.value = null
+        _engineLabel.value = ""
+        _fallbackNote.value = null
+    }
+
+    fun setNote(text: String?) {
+        if (!text.isNullOrBlank()) _fallbackNote.value = text
+    }
+
+    private var lastAmpAt = 0L
+
+    /** Gabungkan level dari beberapa sumber (mic + audio aplikasi) tanpa saling menimpa. */
+    fun offerAmplitude(v: Float) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val dt = (now - lastAmpAt).coerceIn(1L, 200L)
+        lastAmpAt = now
+        val decay = (1f - dt / 700f).coerceIn(0.80f, 0.995f)
+        val decayed = _amplitude.value * decay
+        _amplitude.value = maxOf(v.coerceIn(0f, 1f), decayed)
+    }
+
+    fun setAmplitude(v: Float) { _amplitude.value = v.coerceIn(0f, 1f) }
+    fun setElapsed(ms: Long) { _elapsedMs.value = ms }
+    fun setSource(app: SourceApp?) { _sourceApp.value = app }
+    fun setInterim(text: String) { _interim.value = text }
+
+    fun addLine(text: String, source: SourceApp?, engine: String, audioOffsetMs: Long? = null) {
+        val clean = text.trim()
+        if (clean.isBlank()) return
+        val start = _startedAt.value ?: System.currentTimeMillis()
+        val line = TranscriptLine(
+            id = ids.incrementAndGet(),
+            text = clean,
+            timeMs = System.currentTimeMillis(),
+            offsetMs = audioOffsetMs ?: (System.currentTimeMillis() - start).coerceAtLeast(0),
+            source = source ?: _sourceApp.value,
+            engine = engine
+        )
+        _lines.value = _lines.value + line
+        _interim.value = ""
+    }
+
+    fun clearLines() {
+        _lines.value = emptyList()
+        _interim.value = ""
+    }
+
+    fun replaceLast(id: Long, text: String) {
+        _lines.value = _lines.value.map { if (it.id == id) it.copy(text = text) else it }
+    }
+}

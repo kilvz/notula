@@ -1,0 +1,91 @@
+package id.notula.app.stt
+
+import com.google.mlkit.nl.languageid.LanguageIdentification
+import com.google.mlkit.nl.languageid.LanguageIdentificationOptions
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.TranslatorOptions
+import id.notula.app.core.Prefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/**
+ * Terjemahan on-device memakai Google ML Kit:
+ * gratis, tanpa API key, dan offline setelah model bahasa diunduh sekali (±30 MB).
+ */
+object Translator {
+
+    private val languageId = LanguageIdentification.getClient(
+        LanguageIdentificationOptions.Builder()
+            .setConfidenceThreshold(0.35f)
+            .build()
+    )
+
+    private val cache = HashMap<String, com.google.mlkit.nl.translate.Translator>()
+
+    private val NON_LATIN = Regex(
+        "[\\u0400-\\u04FF\\u4E00-\\u9FFF\\u3040-\\u30FF\\uAC00-\\uD7AF" +
+            "\\u0600-\\u06FF\\u0E00-\\u0E7F\\u0900-\\u097F\\u0590-\\u05FF]"
+    )
+
+    fun targetLabel(code: String): String = when (code) {
+        "id" -> "Indonesia"
+        "en" -> "English"
+        "ms" -> "Melayu"
+        else -> "Indonesia"
+    }
+
+    fun needsTranslation(text: String, prefs: Prefs): Boolean {
+        if (prefs.outputLanguage == "same") return false
+        if (text.isBlank()) return false
+        if (prefs.translateAlways) return true
+        return NON_LATIN.containsMatchIn(text)
+    }
+
+    /** Kembalikan terjemahan, atau teks asli bila gagal/tidak perlu. */
+    suspend fun process(text: String, prefs: Prefs): String {
+        if (!needsTranslation(text, prefs)) return text
+        return withContext(Dispatchers.Default) {
+            runCatching { translateOnDevice(text, prefs.outputLanguage) }.getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: text
+        }
+    }
+
+    private suspend fun translateOnDevice(text: String, targetCode: String): String? {
+        val target = TranslateLanguage.fromLanguageTag(targetCode) ?: return null
+        val sourceTag = detectLanguage(text) ?: return null
+        val source = TranslateLanguage.fromLanguageTag(sourceTag) ?: return null
+        if (source == target) return text
+
+        val key = "$source>$target"
+        val translator = cache.getOrPut(key) {
+            Translation.getClient(
+                TranslatorOptions.Builder()
+                    .setSourceLanguage(source)
+                    .setTargetLanguage(target)
+                    .build()
+            )
+        }
+        // Unduh model sekali saja; setelah itu berjalan offline.
+        translator.downloadModelIfNeeded().await()
+        val result = translator.translate(text).await()
+        return result.trim()
+    }
+
+    private suspend fun detectLanguage(text: String): String? {
+        val detected = languageId.identifyPossibleLanguages(text).await()
+        return detected.firstOrNull { it.confidence >= 0.35f }?.languageTag
+    }
+
+    /** Bridge Task<T> Google Play Services ke coroutine. */
+    private suspend fun <T> com.google.android.gms.tasks.Task<T>.await(): T =
+        suspendCancellableCoroutine { cont ->
+            addOnSuccessListener { value -> if (cont.isActive) cont.resume(value) }
+            addOnFailureListener { e -> if (cont.isActive) cont.resumeWithException(e) }
+            addOnCanceledListener { if (cont.isActive) cont.cancel() }
+        }
+}
