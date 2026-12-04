@@ -1,0 +1,134 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
+val publicBuild = (project.findProperty("personal") as String?)?.toBoolean() ?: true
+val ghOwner = (project.findProperty("ghOwner") as String?) ?: "kilvz"
+val ghRepo = (project.findProperty("ghRepo") as String?) ?: "notula"
+val ciSign = (project.findProperty("ciSign") as String?)?.toBoolean() ?: false
+val groqKey = (project.findProperty("groqKey") as String?) ?: ""
+
+android {
+    namespace = "id.notula.app"
+    compileSdk = 34
+    ndkVersion = "27.3.13750724"
+
+    signingConfigs {
+        if (ciSign) {
+            create("release") {
+                storeFile = rootProject.file("ci-keystore.jks")
+                storePassword = "notula-public"
+                keyAlias = "notula"
+                keyPassword = "notula-public"
+            }
+        } else if (keystoreProps.getProperty("storeFile") != null) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
+    defaultConfig {
+        applicationId = "id.notula.app"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = 24
+        versionName = "1.23"
+
+        buildConfigField("boolean", "PUBLIC_BUILD", publicBuild.toString())
+        buildConfigField("String", "GITHUB_OWNER", "\"$ghOwner\"")
+        buildConfigField("String", "GITHUB_REPO", "\"$ghRepo\"")
+        buildConfigField("String", "GROQ_API_KEY", "\"$groqKey\"")
+        resourceConfigurations += listOf("in", "en")
+
+        externalNativeBuild {
+            cmake {
+                arguments += listOf(
+                    "-DWHISPER_BUILD_EXAMPLES=OFF",
+                    "-DWHISPER_BUILD_TESTS=OFF",
+                    "-DWHISPER_BUILD_SERVER=OFF",
+                    "-DGGML_OPENMP=OFF",
+                    "-DGGML_LLAMAFILE=OFF",
+                    "-DCMAKE_BUILD_TYPE=Release"
+                )
+                cppFlags += listOf("-O3", "-fexceptions", "-frtti")
+            }
+        }
+        ndk {
+            // Build arm64-only untuk rilis agar ukuran APK di bawah 50 MB.
+            val override = (project.findProperty("abi") as String?)
+                ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
+            abiFilters += (override ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64"))
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // libsherpa-onnx + libonnxruntime ikut dikompres agar APK tetap < 50 MB
+        jniLibs.useLegacyPackaging = true
+    }
+}
+
+dependencies {
+    val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
+    implementation(composeBom)
+
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-service:2.8.7")
+
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-graphics")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // Terjemahan on-device (gratis, offline setelah model diunduh)
+    implementation("com.google.mlkit:translate:17.0.3")
+    implementation("com.google.mlkit:language-id:17.0.6")
+
+    debugImplementation("androidx.compose.ui:ui-tooling")
+}

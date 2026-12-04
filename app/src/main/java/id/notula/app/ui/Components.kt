@@ -1,0 +1,508 @@
+package id.notula.app.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import id.notula.app.core.CaptureMode
+import id.notula.app.core.Prefs
+import id.notula.app.core.TranscriptLine
+import id.notula.app.ui.theme.Amber
+import id.notula.app.ui.theme.Coral
+import id.notula.app.ui.theme.Ink
+import id.notula.app.ui.theme.Line
+import id.notula.app.ui.theme.Mint
+import id.notula.app.ui.theme.Surface1
+import id.notula.app.ui.theme.Surface2
+import id.notula.app.ui.theme.Surface3
+import id.notula.app.ui.theme.TextHigh
+import id.notula.app.ui.theme.TextLow
+import id.notula.app.ui.theme.TextMid
+import id.notula.app.ui.theme.Violet
+import id.notula.app.ui.theme.VioletSoft
+import id.notula.app.util.Fmt
+import kotlin.math.abs
+import kotlin.math.sin
+
+@Composable
+fun NotulaBackground(content: @Composable () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF15102A), Color(0xFF0C0B14), Ink)
+                )
+            )
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(360.dp)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Violet.copy(alpha = 0.30f), Color.Transparent),
+                        center = Offset(220f, 40f),
+                        radius = 700f
+                    )
+                )
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(420.dp)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Mint.copy(alpha = 0.10f), Color.Transparent),
+                        center = Offset(40f, 260f),
+                        radius = 620f
+                    )
+                )
+        )
+        content()
+    }
+}
+
+@Composable
+fun LiveDot(active: Boolean, color: Color = Mint, size: Dp = 9.dp) {
+    val transition = rememberInfiniteTransition(label = "dot")
+    val pulse by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "pulse"
+    )
+    Box(
+        Modifier
+            .size(size)
+            .alpha(if (active) pulse else 0.5f)
+            .background(color, CircleShape)
+    )
+}
+
+@Composable
+fun StatusPill(text: String, active: Boolean, tone: Color = Mint) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(tone.copy(alpha = 0.10f))
+            .border(1.dp, tone.copy(alpha = 0.30f), RoundedCornerShape(50))
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        LiveDot(active = active, color = tone, size = 7.dp)
+        Spacer(Modifier.width(7.dp))
+        Text(text, color = tone, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+fun SectionCard(
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    subtitle: String? = null,
+    accent: Color = Violet,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(Surface1.copy(alpha = 0.86f))
+            .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(22.dp))
+            .padding(16.dp)
+    ) {
+        if (title != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(6.dp)
+                        .background(accent, CircleShape)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(title, color = TextHigh, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+            if (subtitle != null) {
+                Spacer(Modifier.height(4.dp))
+                Text(subtitle, color = TextLow, fontSize = 12.sp, lineHeight = 17.sp)
+                Spacer(Modifier.height(12.dp))
+            } else {
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+        content()
+    }
+}
+
+@Composable
+fun Waveform(amplitude: Float, active: Boolean, modifier: Modifier = Modifier, color: Color = Mint) {
+    val transition = rememberInfiniteTransition(label = "wave")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.283f,
+        animationSpec = infiniteRepeatable(tween(3200, easing = LinearEasing)),
+        label = "phase"
+    )
+    // Haluskan level supaya bar tidak "getar" mengikuti noise per frame.
+    val smooth by animateFloatAsState(
+        targetValue = if (active) amplitude.coerceIn(0f, 1f) else 0f,
+        animationSpec = tween(180, easing = LinearEasing),
+        label = "amplitude"
+    )
+    val level = kotlin.math.sqrt((smooth * 2.6f).coerceIn(0f, 1f))
+    androidx.compose.foundation.Canvas(modifier) {
+        val bars = 46
+        val ratio = 1.35f
+        val gap = size.width / (bars * ratio + (bars - 1))
+        val barWidth = gap * ratio
+        val midY = size.height / 2f
+        val maxH = size.height * 0.9f
+        for (i in 0 until bars) {
+            val wave = sin(i * 0.45f + phase) * 0.65f + sin(i * 0.21f - phase * 0.8f) * 0.35f
+            val seed = (wave * 0.5f + 0.5f).coerceIn(0f, 1f)
+            val idle = 0.18f + 0.22f * seed
+            val target = if (active) (0.18f + level * 0.95f) * (0.45f + 0.55f * seed) else idle
+            val h = (target.coerceIn(0.08f, 1f) * maxH).coerceAtLeast(6f)
+            drawRoundRect(
+                color = color.copy(alpha = if (active) 0.35f + 0.65f * seed else 0.30f + 0.2f * seed),
+                topLeft = Offset(i * (barWidth + gap), midY - h / 2),
+                size = androidx.compose.ui.geometry.Size(barWidth, h),
+                cornerRadius = CornerRadius(barWidth / 2, barWidth / 2)
+            )
+        }
+    }
+}
+
+private fun DrawScope.bar() = Unit
+
+@Composable
+fun RecordButton(recording: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        label = "press"
+    )
+    val transition = rememberInfiniteTransition(label = "glow")
+    val glow by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.75f,
+        animationSpec = infiniteRepeatable(tween(1400), RepeatMode.Reverse),
+        label = "glow"
+    )
+    val ring = if (recording) Coral else Violet
+    Box(
+        Modifier
+            .scale(scale)
+            .size(96.dp)
+            .clip(CircleShape)
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        ring.copy(alpha = if (recording) glow else 0.55f),
+                        Mint.copy(alpha = if (recording) 0.35f else 0.35f)
+                    )
+                )
+            )
+            .padding(5.dp)
+            .clickable(interactionSource = source, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(Color(0xFF1B1729), Color(0xFF15131F))))
+                .border(1.dp, ring.copy(alpha = 0.5f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (recording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                contentDescription = if (recording) "Berhenti" else "Mulai merekam",
+                tint = if (recording) Coral else TextHigh,
+                modifier = Modifier.size(36.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun ModeChips(selected: CaptureMode, enabled: Boolean = true, onSelect: (CaptureMode) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Surface1.copy(alpha = 0.7f))
+            .border(1.dp, Line.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        CaptureMode.entries.forEach { mode ->
+            val active = mode == selected
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(if (active) Violet.copy(alpha = 0.22f) else Color.Transparent)
+                    .border(
+                        1.dp,
+                        if (active) Violet.copy(alpha = 0.6f) else Color.Transparent,
+                        RoundedCornerShape(13.dp)
+                    )
+                    .clickable(enabled = enabled) { onSelect(mode) }
+                    .padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    mode.label,
+                    color = if (active) VioletSoft else TextMid,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SourceBadge(text: String, icon: ImageBitmap? = null, color: Color = Mint) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(color.copy(alpha = 0.10f))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Image(icon, contentDescription = null, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(5.dp))
+        } else {
+            Icon(Icons.Rounded.GraphicEq, null, tint = color, modifier = Modifier.size(12.dp))
+            Spacer(Modifier.width(4.dp))
+        }
+        Text(text, color = color, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+@Composable
+fun TranscriptRow(line: TranscriptLine, prefs: Prefs, appIcon: ImageBitmap? = null, isLast: Boolean = false) {
+    AnimatedVisibility(
+        visible = true,
+        enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 3 }
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Surface1.copy(alpha = 0.55f))
+                .border(1.dp, Line.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (prefs.showTimestamps) {
+                    Text(
+                        Fmt.duration(line.offsetMs),
+                        color = TextLow,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                line.source?.let { src ->
+                    SourceBadge(
+                        text = src.label.ifBlank { "Mikrofon" },
+                        icon = appIcon,
+                        color = if (src.pkg.isBlank()) VioletSoft else Mint
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                Spacer(Modifier.weight(1f))
+                if (line.text.isNotBlank()) {
+                    Icon(
+                        Icons.Rounded.GraphicEq, null,
+                        tint = TextLow, modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(7.dp))
+            Text(
+                text = line.text,
+                color = TextHigh,
+                fontSize = prefs.fontSize.sp,
+                fontFamily = Fonts.family(prefs.fontId),
+                fontWeight = FontWeight(prefs.fontWeight),
+                letterSpacing = prefs.letterSpacing.sp,
+                lineHeight = (prefs.fontSize * prefs.lineHeight).sp
+            )
+        }
+    }
+}
+
+@Composable
+fun SliderRow(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    valueText: String,
+    onChange: (Float) -> Unit
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = TextMid, fontSize = 12.5.sp)
+            Spacer(Modifier.weight(1f))
+            Text(valueText, color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = VioletSoft,
+                activeTrackColor = Violet,
+                inactiveTrackColor = Surface3
+            )
+        )
+    }
+}
+
+@Composable
+fun InfoBanner(
+    title: String,
+    body: String,
+    tone: Color = Amber,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(tone.copy(alpha = 0.08f))
+            .border(1.dp, tone.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+            .padding(14.dp)
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = tone, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Text(body, color = TextMid, fontSize = 12.sp, lineHeight = 17.sp)
+            if (actionLabel != null && onAction != null) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    actionLabel,
+                    color = tone,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onAction() }
+                        .padding(horizontal = 2.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun IconChip(
+    text: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tone: Color = VioletSoft,
+    onClick: (() -> Unit)? = null,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Surface2.copy(alpha = 0.8f))
+            .border(1.dp, Line.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .padding(contentPadding),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = tone, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text, color = TextHigh, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+@Composable
+fun DividerLine() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(Line.copy(alpha = 0.55f))
+    )
+}
+
+@Composable
+fun SectionHeader(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text.uppercase(),
+        modifier = modifier.padding(start = 4.dp, bottom = 8.dp),
+        color = TextLow,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.2.sp
+    )
+}
+
+@Suppress("unused")
+private fun previewMagnitude(a: Float) = abs(a)

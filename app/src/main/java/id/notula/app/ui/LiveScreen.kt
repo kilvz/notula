@@ -1,0 +1,606 @@
+package id.notula.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Waves
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.notula.app.capture.Tracker
+import id.notula.app.core.CaptureMode
+import id.notula.app.core.CaptureStatus
+import id.notula.app.core.Engine
+import id.notula.app.core.History
+import id.notula.app.core.Prefs
+import id.notula.app.core.SessionBus
+import id.notula.app.service.CaptureService
+import id.notula.app.ui.theme.Amber
+import id.notula.app.ui.theme.Coral
+import id.notula.app.ui.theme.Ink
+import id.notula.app.ui.theme.Line
+import id.notula.app.ui.theme.Mint
+import id.notula.app.ui.theme.Surface1
+import id.notula.app.ui.theme.Surface2
+import id.notula.app.ui.theme.TextHigh
+import id.notula.app.ui.theme.TextLow
+import id.notula.app.ui.theme.TextMid
+import id.notula.app.ui.theme.Violet
+import id.notula.app.ui.theme.VioletSoft
+import id.notula.app.util.Fmt
+import id.notula.app.util.toImageBitmap
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun LiveScreen(
+    prefs: Prefs,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenApps: () -> Unit,
+    onOpenFont: () -> Unit,
+    onImportFile: () -> Unit,
+    onDownloadModel: () -> Unit,
+    onToggleOverlay: () -> Unit = {},
+    overlayActive: Boolean = false,
+    tuningMessage: String? = null
+) {
+    val ctx = LocalContext.current
+    val lines by SessionBus.lines.collectAsStateWithLifecycle()
+    val status by SessionBus.status.collectAsStateWithLifecycle()
+    val statusText by SessionBus.statusText.collectAsStateWithLifecycle()
+    val amplitude by SessionBus.amplitude.collectAsStateWithLifecycle()
+    val elapsed by SessionBus.elapsedMs.collectAsStateWithLifecycle()
+    val interim by SessionBus.interim.collectAsStateWithLifecycle()
+    val currentApp by Tracker.foreground.collectAsStateWithLifecycle()
+    val fallbackNote by SessionBus.fallbackNote.collectAsStateWithLifecycle()
+    val fileJob by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    var confirmClear by remember { mutableStateOf(false) }
+
+    val running = status == CaptureStatus.RUNNING || status == CaptureStatus.STARTING
+    val fileBusy = fileJob.active
+    val recording = running && !fileBusy
+    val modelReady = prefs.engine != Engine.LOCAL || History.prefs.modelPath(Engine.LOCAL) != null
+    val engineReady = when {
+        prefs.engine == Engine.LOCAL -> modelReady
+        prefs.engine == Engine.BUILTIN -> true
+        prefs.engine == Engine.QWEN -> id.notula.app.stt.QwenManager.isInstalled(ctx)
+        prefs.engine == Engine.ANDROID -> true
+        prefs.engine == Engine.CUSTOM -> prefs.customBaseUrl.isNotBlank() && prefs.keyOf(Engine.CUSTOM).isNotBlank()
+        else -> prefs.keyOf(prefs.engine).isNotBlank()
+    }
+
+    LaunchedEffect(lines.size) {
+        if (prefs.autoScroll && lines.isNotEmpty()) {
+            listState.animateScrollToItem(lines.lastIndex)
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+    ) {
+        // ---------------------------------------------------------- header
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Brush.linearGradient(listOf(Violet, Mint)))
+                    .padding(1.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(Color(0xFF131020)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Waves, null, tint = VioletSoft, modifier = Modifier.size(21.dp))
+                }
+            }
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Notula",
+                    color = TextHigh,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.4).sp
+                )
+                Text(
+                    "suara ke teks, langsung",
+                    color = TextLow,
+                    fontSize = 11.sp
+                )
+            }
+            StatusPill(
+                text = when {
+                    fileBusy -> "Memproses"
+                    status == CaptureStatus.RUNNING -> "Merekam"
+                    status == CaptureStatus.STARTING -> "Menyiapkan"
+                    status == CaptureStatus.ERROR -> "Gagal"
+                    else -> "Siap"
+                },
+                active = recording,
+                tone = when {
+                    fileBusy -> VioletSoft
+                    status == CaptureStatus.ERROR -> Coral
+                    status == CaptureStatus.RUNNING || status == CaptureStatus.STARTING -> Mint
+                    else -> TextMid
+                }
+            )
+            IconButton(onClick = onOpenSettings) {
+                Icon(Icons.Rounded.Settings, "Pengaturan", tint = TextMid)
+            }
+        }
+
+        // ---------------------------------------------------------- controls
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            ModeChips(
+                selected = prefs.mode,
+                enabled = !running,
+                onSelect = { m -> History.prefs.update { it.copy(mode = m) } }
+            )
+            Spacer(Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconChip(
+                    text = when (prefs.engine) {
+                        Engine.LOCAL -> "Whisper ${prefs.localModelId}"
+                        else -> prefs.engine.title + if (prefs.engine.online) " · online" else ""
+                    },
+                    icon = Icons.Rounded.AutoAwesome,
+                    tone = VioletSoft,
+                    onClick = onOpenSettings
+                )
+                IconChip(
+                    text = if (prefs.language == "auto") "Auto bahasa" else languageLabel(prefs.language),
+                    icon = Icons.Rounded.GraphicEq,
+                    tone = Mint,
+                    onClick = onOpenSettings
+                )
+                if (prefs.filterApps) {
+                    IconChip(
+                        text = currentApp?.label ?: "Filter app",
+                        icon = Icons.Rounded.Apps,
+                        tone = Amber,
+                        onClick = onOpenApps
+                    )
+                }
+                IconChip(
+                    text = "File",
+                    icon = Icons.Rounded.UploadFile,
+                    tone = Mint,
+                    onClick = onImportFile
+                )
+                IconChip(
+                    text = if (overlayActive) "Overlay ON" else "Overlay",
+                    icon = Icons.Rounded.Subtitles,
+                    tone = if (overlayActive) Mint else VioletSoft,
+                    onClick = onToggleOverlay
+                )
+                IconChip(
+                    text = "Hapus",
+                    icon = Icons.Rounded.Delete,
+                    tone = Coral,
+                    onClick = { confirmClear = true }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // ---------------------------------------------------------- warnings
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!engineReady) {
+                if (prefs.engine == Engine.QWEN) {
+                    val mb = id.notula.app.stt.QwenManager.installedBytes(ctx) / 1024 / 1024
+                    InfoBanner(
+                        title = "Model Qwen3-ASR belum lengkap",
+                        body = if (mb > 0)
+                            "Terunduh $mb dari 941 MB. Buka Pengaturan > Lokal > Qwen > Lanjutkan."
+                        else
+                            "Belum ada berkas. Unduh ±941 MB di Pengaturan > Lokal > Qwen.",
+                        tone = Amber,
+                        actionLabel = "Buka pengaturan",
+                        onAction = onOpenSettings
+                    )
+                } else if (prefs.engine == Engine.LOCAL) {
+                    InfoBanner(
+                        title = "Model lokal belum ada",
+                        body = "Unduh model Whisper sekali saja (±142 MB untuk Base). Setelah itu transkripsi berjalan offline tanpa internet.",
+                        tone = Amber,
+                        actionLabel = "Unduh sekarang",
+                        onAction = onDownloadModel
+                    )
+                } else {
+                    InfoBanner(
+                        title = "API key belum diisi",
+                        body = "${prefs.engine.title} butuh kunci API. Buka pengaturan mesin untuk menempelkannya.",
+                        tone = Amber,
+                        actionLabel = "Buka pengaturan",
+                        onAction = onOpenSettings
+                    )
+                }
+            }
+            if (status == CaptureStatus.ERROR && statusText.isNotBlank()) {
+                InfoBanner(
+                    title = "Tidak bisa melanjutkan",
+                    body = statusText,
+                    tone = Coral
+                )
+            }
+            if (fallbackNote != null) {
+                InfoBanner(
+                    title = "Mode fallback",
+                    body = fallbackNote ?: "",
+                    tone = Amber
+                )
+            }
+            if (tuningMessage != null) {
+                InfoBanner(
+                    title = "Menyiapkan model lokal",
+                    body = tuningMessage,
+                    tone = VioletSoft
+                )
+            }
+            if (fileJob.active) {
+                InfoBanner(
+                    title = "Memproses ${fileJob.fileName}",
+                    body = if (fileJob.total > 0) "Bagian ${fileJob.done}/${fileJob.total} · ${statusText}"
+                    else statusText,
+                    tone = VioletSoft
+                )
+            }
+            if (fileJob.finished && !fileJob.active) {
+                InfoBanner(
+                    title = "File selesai diproses",
+                    body = "${lines.size} baris transkrip tersimpan di Riwayat.",
+                    tone = Mint
+                )
+            }
+            if (fileJob.error != null && !fileJob.active) {
+                InfoBanner(
+                    title = "Gagal memproses file",
+                    body = fileJob.error ?: "",
+                    tone = Coral
+                )
+            }
+            if (prefs.mode != CaptureMode.MIC && prefs.filterApps && prefs.selectedApps.isEmpty() &&
+                currentApp != null && status == CaptureStatus.IDLE
+            ) {
+                InfoBanner(
+                    title = "Filter aplikasi aktif",
+                    body = "Daftar masih kosong, jadi semua aplikasi ikut ditranskrip. Pilih aplikasi tertentu kalau mau dibatasi.",
+                    tone = Amber,
+                    actionLabel = "Pilih aplikasi",
+                    onAction = onOpenApps
+                )
+            }
+        }
+
+        // ---------------------------------------------------------- transcript
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(top = 12.dp)
+        ) {
+            if (lines.isEmpty()) {
+                EmptyTranscript(
+                    running = running,
+                    fileBusy = fileBusy,
+                    fileDone = fileJob.done,
+                    fileTotal = fileJob.total,
+                    mode = prefs.mode,
+                    statusText = statusText,
+                    onOpenApps = onOpenApps
+                )
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(lines, key = { it.id }) { line ->
+                        val icon = remember(line.source?.pkg) {
+                            line.source?.pkg?.takeIf { it.isNotBlank() }?.let { pkg ->
+                                runCatching {
+                                    ctx.packageManager.getApplicationIcon(pkg).toImageBitmap()
+                                }.getOrNull()
+                            }
+                        }
+                        TranscriptRow(line = line, prefs = prefs, appIcon = icon)
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------- live bar
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Ink.copy(alpha = 0.92f), Ink)
+                    )
+                )
+                .padding(horizontal = 16.dp)
+                .navigationBarsPadding()
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Surface1.copy(alpha = 0.92f))
+                    .border(1.dp, Line.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.weight(1f)) {
+                    Waveform(
+                        amplitude = amplitude,
+                        active = running,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp),
+                        color = if (status == CaptureStatus.ERROR) Coral else Mint
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    Fmt.duration(elapsed),
+                    color = if (running) TextHigh else TextLow,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.width(48.dp),
+                    textAlign = TextAlign.End
+                )
+            }
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                QuickAction("Aa", Icons.Rounded.TextFields, "Font", onOpenFont)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    if (fileBusy) {
+                        Box(
+                            Modifier
+                                .size(96.dp)
+                                .clickable { id.notula.app.stt.FileJob.cancel() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                progress = {
+                                    if (fileJob.total > 0) fileJob.done.toFloat() / fileJob.total else 0.15f
+                                },
+                                modifier = Modifier.size(88.dp),
+                                color = VioletSoft,
+                                trackColor = id.notula.app.ui.theme.Surface3,
+                                strokeWidth = 3.dp
+                            )
+                            Text(
+                                if (fileJob.total > 0) "${(fileJob.done * 100 / fileJob.total)}%"
+                                else "…",
+                                color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else {
+                        RecordButton(recording = running) {
+                            if (running) onStop() else onStart()
+                        }
+                    }
+                }
+                QuickAction("Apps", Icons.Rounded.Apps, "Aplikasi", onOpenApps)
+            }
+
+            Text(
+                when {
+                    interim.isNotBlank() -> interim
+                    fileBusy -> "Mentranskripsi file… ${fileJob.done}/${fileJob.total} · ketuk lingkaran untuk batal"
+                    running && statusText.isNotBlank() -> statusText
+                    running -> "Mendengarkan…"
+                    else -> prefs.mode.tagline
+                },
+                color = if (interim.isNotBlank()) TextHigh else TextLow,
+                fontSize = 11.5.sp,
+                maxLines = 2,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+            )
+        }
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Hapus semua transkrip?") },
+            text = { Text("Layar transkrip dan seluruh riwayat akan dihapus permanen.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    SessionBus.clearLines()
+                    History.store.clearAllSync()
+                    confirmClear = false
+                }) { Text("Hapus", color = Coral) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("Batal") }
+            },
+            containerColor = Surface1
+        )
+    }
+}
+
+@Composable
+private fun QuickAction(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, hint: String, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .width(64.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onClick() }
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(icon, hint, tint = TextMid, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.height(4.dp))
+        Text(label, color = TextLow, fontSize = 10.5.sp, maxLines = 1)
+    }
+}
+
+@Composable
+private fun EmptyTranscript(
+    running: Boolean,
+    fileBusy: Boolean,
+    fileDone: Int,
+    fileTotal: Int,
+    mode: CaptureMode,
+    statusText: String,
+    onOpenApps: () -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            Modifier
+                .size(74.dp)
+                .clip(CircleShape)
+                .background(Violet.copy(alpha = 0.12f))
+                .border(1.dp, Violet.copy(alpha = 0.3f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.GraphicEq, null, tint = VioletSoft, modifier = Modifier.size(32.dp))
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            when {
+                fileBusy -> "Mentranskripsi file..."
+                running -> "Menunggu suara…"
+                else -> "Belum ada transkrip"
+            },
+            color = TextHigh,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            when {
+                fileBusy -> if (fileTotal > 0) "Bagian $fileDone dari $fileTotal" else "Menyiapkan audio…"
+                running && statusText.isNotBlank() -> statusText
+                running -> when (mode) {
+                    CaptureMode.MIC -> "Bicara atau putar suara di dekat HP."
+                    CaptureMode.DEVICE -> "Putar video atau voice note di aplikasi lain."
+                    CaptureMode.DUAL -> "Mic dan audio aplikasi direkam bersamaan."
+                }
+                else -> when (mode) {
+                    CaptureMode.MIC -> "Tekan tombol mic untuk mulai. Semua bahasa didukung lewat mesin yang kamu pilih."
+                    CaptureMode.DEVICE -> "Tekan tombol mic, izinkan sistem menangkap audio, lalu putar video atau voice note."
+                    CaptureMode.DUAL -> "Rekam mic sekaligus audio aplikasi — cocok untuk rapat online dan panggilan speaker."
+                }
+            },
+            color = TextMid,
+            fontSize = 12.5.sp,
+            lineHeight = 19.sp,
+            textAlign = TextAlign.Center
+        )
+
+    }
+}
+
+fun languageLabel(code: String): String = when (code) {
+    "auto" -> "Otomatis"
+    "id" -> "Indonesia"
+    "en" -> "Inggris"
+    "ms" -> "Melayu"
+    "ar" -> "Arab"
+    "zh" -> "Mandarin"
+    "ja" -> "Jepang"
+    "ko" -> "Korea"
+    "es" -> "Spanyol"
+    "fr" -> "Prancis"
+    "de" -> "Jerman"
+    "pt" -> "Portugis"
+    "ru" -> "Rusia"
+    "hi" -> "Hindi"
+    "th" -> "Thai"
+    "vi" -> "Vietnam"
+    "tr" -> "Turki"
+    "nl" -> "Belanda"
+    "it" -> "Italia"
+    "fil" -> "Filipino"
+    "jv" -> "Jawa"
+    "su" -> "Sunda"
+    else -> code.uppercase()
+}

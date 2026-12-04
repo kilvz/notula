@@ -1,0 +1,56 @@
+package id.notula.app.core
+
+/** Riwayat perubahan yang ditampilkan di Tentang. */
+object Changelog {
+    data class Entry(val version: String, val notes: List<String>)
+
+    val entries = listOf(
+        Entry(
+            "1.23", listOf(
+                "Build publik tanpa model Built-in bawaan",
+                "Pemeriksa pembaruan dari GitHub Releases",
+                "Changelog di layar Tentang"
+            )
+        ),
+        Entry(
+            "1.22", listOf(
+                "Bahasa aplikasi (output) + terjemahan on-device ML Kit",
+                "Teks Cina/Rusia/Arab otomatis jadi huruf Latin"
+            )
+        ),
+        Entry(
+            "1.21", listOf(
+                "Tombol Hapus di baris chip",
+                "Hapus riwayat ikut membersihkan layar transkrip",
+                "Section impor file di Pengaturan dihapus"
+            )
+        ),
+        Entry(
+            "1.20", listOf(
+                "Banner Qwen yang salah sudah diperbaiki",
+                "Karakter panah yang tampil sebagai ñ diganti"
+            )
+        ),
+        Entry(
+            "1.19", listOf(
+                "Model disimpan di /Notula/models (tahan update & uninstall)",
+                "Uji kecepatan otomatis dihapus"
+            )
+        ),
+        Entry(
+            "1.18", listOf(
+                "Satu daftar model (Whisper + Qwen)",
+                "Status unduhan Qwen lebih jelas"
+            )
+        ),
+        Entry(
+            "1.17", listOf(
+                "Unduhan di background + notifikasi progres",
+                "Resume HTTP Range + verifikasi SHA-256"
+            )
+        ),
+        Entry(
+            "1.16", listOf("Checksum, lanjutkan unduhan, badge AKTIF yang benar")
+        )
+    )
+}

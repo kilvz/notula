@@ -1,0 +1,464 @@
+package id.notula.app.ui
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.notula.app.capture.Tracker
+import id.notula.app.core.CaptureMode
+import id.notula.app.core.CaptureStatus
+import id.notula.app.core.Engine
+import id.notula.app.core.EngineResolver
+import id.notula.app.core.History
+import id.notula.app.core.LocalModels
+import id.notula.app.core.SessionBus
+import id.notula.app.service.CaptureService
+import id.notula.app.overlay.OverlayService
+import id.notula.app.overlay.OverlayState
+import id.notula.app.stt.FileJob
+import id.notula.app.stt.ModelManager
+import id.notula.app.stt.QwenManager
+import id.notula.app.update.UpdateChecker
+import id.notula.app.ui.theme.Line
+import id.notula.app.ui.theme.Mint
+import id.notula.app.ui.theme.Surface1
+import id.notula.app.ui.theme.TextHigh
+import id.notula.app.ui.theme.TextLow
+import id.notula.app.ui.theme.TextMid
+import id.notula.app.ui.theme.Violet
+import id.notula.app.ui.theme.VioletSoft
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private const val TAB_LIVE = 0
+private const val TAB_HISTORY = 1
+private const val TAB_SETTINGS = 2
+
+@Composable
+fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
+    val ctx = LocalContext.current
+    val prefs by History.prefs.state.collectAsStateWithLifecycle()
+    val status by SessionBus.status.collectAsStateWithLifecycle()
+    val modelProgress by ModelManager.progress.collectAsStateWithLifecycle()
+
+    var tab by remember { mutableStateOf(TAB_LIVE) }
+    var showApps by remember { mutableStateOf(false) }
+    var showFont by remember { mutableStateOf(false) }
+    var showOverlay by remember { mutableStateOf(false) }
+    var pendingStart by remember { mutableStateOf(false) }
+    val overlayActive by OverlayState.active.collectAsStateWithLifecycle()
+    var overlayPermitted by remember { mutableStateOf(Settings.canDrawOverlays(ctx)) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                overlayPermitted = Settings.canDrawOverlays(ctx)
+                if (id.notula.app.core.ModelPaths.isPublicActive()) {
+                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                        runCatching { id.notula.app.core.ModelPaths.migrateToPublic(ctx) }
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    fun toast(msg: String) {
+        scope.launch { snackbar.showSnackbar(msg) }
+    }
+
+    LaunchedEffect(Unit) {
+        History.store.load()
+        Tracker.setEnabled(Tracker.isServiceEnabled(ctx))
+        if (!id.notula.app.BuildConfig.PUBLIC_BUILD) {
+            val version = runCatching {
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
+            }.getOrNull() ?: "1.0"
+            UpdateChecker.check(version).onSuccess { info ->
+                if (info != null) toast("Versi ${info.version} tersedia — buka Atur > Tentang")
+            }
+        }
+    }
+
+    // Unduh model sesuai profil perangkat (tanpa uji kecepatan yang lama).
+    LaunchedEffect(prefs.autoDownloadLocal) {
+        if (!prefs.autoDownloadLocal) return@LaunchedEffect
+        if (LocalModels.ALL.any { ModelManager.isInstalled(ctx, it.id) }) return@LaunchedEffect
+        if (ModelManager.progress.value.active) return@LaunchedEffect
+        if (!isUnmetered(ctx)) return@LaunchedEffect
+        ModelManager.download(ctx, LocalModels.recommended(ctx).id)
+    }
+
+    LaunchedEffect(prefs.keepScreenOn, status) {
+        onKeepScreenOn(prefs.keepScreenOn && status == CaptureStatus.RUNNING)
+    }
+
+    LaunchedEffect(modelProgress.done) {
+        if (modelProgress.done) {
+            if (modelProgress.manual) {
+                History.prefs.update {
+                    it.copy(
+                        localModelId = modelProgress.modelId.ifBlank { it.localModelId },
+                        autoModel = false
+                    )
+                }
+                toast("Model lokal siap — pilih mesin Lokal kapan saja")
+            }
+            ModelManager.clearMessage()
+        }
+    }
+
+    val projectionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            CaptureService.start(ctx, result.resultCode, data)
+        } else {
+            toast("Izin audio aplikasi dibatalkan")
+        }
+    }
+
+    fun launchCapture() {
+        if (prefs.overlayEnabled && Settings.canDrawOverlays(ctx) && !OverlayState.active.value) {
+            OverlayService.start(ctx)
+        }
+        val needsDevice = prefs.mode != CaptureMode.MIC
+        if (needsDevice) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                toast("Audio aplikasi butuh Android 10 ke atas. Pakai mode Mikrofon.")
+                return
+            }
+            val mgr = ctx.getSystemService(MediaProjectionManager::class.java)
+            if (mgr == null) {
+                toast("Perangkat ini tidak mendukung tangkapan audio")
+                return
+            }
+            runCatching { projectionLauncher.launch(mgr.createScreenCaptureIntent()) }
+                .onFailure { toast("Tidak bisa membuka izin tangkapan audio: ${it.message}") }
+        } else {
+            CaptureService.start(ctx)
+        }
+    }
+
+    fun engineReady(engine: Engine = prefs.engine): Boolean = when (engine) {
+        Engine.LOCAL -> History.prefs.modelPath(Engine.LOCAL) != null
+        Engine.BUILTIN -> true
+        Engine.QWEN -> QwenManager.isInstalled(ctx)
+        Engine.ANDROID -> true
+        Engine.CUSTOM -> prefs.customBaseUrl.isNotBlank() && prefs.keyOf(Engine.CUSTOM).isNotBlank()
+        else -> prefs.keyOf(engine).isNotBlank()
+    }
+
+    val overlayLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        overlayPermitted = Settings.canDrawOverlays(ctx)
+        if (overlayPermitted) {
+            History.prefs.update { it.copy(overlayEnabled = true) }
+            OverlayService.start(ctx)
+        } else {
+            toast("Izin overlay belum diberikan")
+        }
+    }
+
+    fun toggleOverlay() {
+        if (OverlayState.active.value) {
+            History.prefs.update { it.copy(overlayEnabled = false) }
+            OverlayService.stop(ctx)
+            return
+        }
+        if (Settings.canDrawOverlays(ctx)) {
+            overlayPermitted = true
+            History.prefs.update { it.copy(overlayEnabled = true) }
+            OverlayService.start(ctx)
+            if (SessionBus.status.value == CaptureStatus.IDLE) {
+                pendingStart = true
+            }
+        } else {
+            runCatching {
+                overlayLauncher.launch(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName))
+                )
+            }.onFailure { toast("Tidak bisa membuka izin overlay: ${it.message}") }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (prefs.overlayEnabled && Settings.canDrawOverlays(ctx) && !OverlayState.active.value) {
+            OverlayService.start(ctx)
+        }
+    }
+
+    val notifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        if (grants[Manifest.permission.RECORD_AUDIO] == true) launchCapture()
+        else toast("Izin mikrofon diperlukan untuk transkripsi")
+    }
+
+    fun start() {
+        FileJob.clear()
+        // Fallback: online → lokal → Android built-in. Hanya berhenti bila tidak ada
+        // mesin yang benar-benar siap.
+        val choice = EngineResolver.resolve(ctx, prefs)
+        if (choice.engine == prefs.engine && !engineReady(choice.engine)) {
+            tab = TAB_SETTINGS
+            toast(
+                when (prefs.engine) {
+                    Engine.LOCAL -> "Unduh model lokal dulu"
+                    Engine.QWEN -> "Unduh model Qwen dulu (eksperimental)"
+                    else -> "Isi API key ${prefs.engine.title} dulu"
+                }
+            )
+            return
+        }
+        choice.message?.let { toast(it) }
+        if (prefs.engine == Engine.ANDROID && prefs.mode != CaptureMode.MIC) {
+            toast("Engine Android hanya untuk mikrofon — pilih Whisper atau API")
+            tab = TAB_SETTINGS
+            return
+        }
+        val toAsk = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            toAsk += Manifest.permission.RECORD_AUDIO
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            toAsk += Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (toAsk.isEmpty()) launchCapture() else permissionLauncher.launch(toAsk.toTypedArray())
+    }
+
+    LaunchedEffect(pendingStart) {
+        if (pendingStart) {
+            pendingStart = false
+            start()
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val name = runCatching {
+            ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+            }
+        }.getOrNull() ?: "file audio"
+        FileJob.start(ctx, uri, name)
+        tab = TAB_LIVE
+    }
+
+    fun importAudio() = importLauncher.launch(arrayOf("audio/*"))
+
+    val modelImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(ctx.filesDir, "models").apply { mkdirs() }
+                    val target = File(dir, "custom-${System.currentTimeMillis()}.bin")
+                    ctx.contentResolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { out -> input.copyTo(out) }
+                    }
+                    if (target.length() < 1_000_000) error("Berkas terlalu kecil")
+                    History.prefs.update { it.copy(customModelPath = target.absolutePath, localModelId = "custom", autoModel = false, engine = Engine.LOCAL) }
+                    true
+                }.getOrElse { false }
+            }
+            toast(if (ok) "Model kustom diimpor" else "Gagal mengimpor model")
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f)) {
+                when (tab) {
+                    TAB_LIVE -> LiveScreen(
+                        prefs = prefs,
+                        onStart = { start() },
+                        onStop = { CaptureService.stop(ctx) },
+                        onOpenSettings = { tab = TAB_SETTINGS },
+                        onOpenApps = { showApps = true },
+                        onOpenFont = { showFont = true },
+                        onImportFile = { importAudio() },
+                        onToggleOverlay = { toggleOverlay() },
+                        overlayActive = overlayActive,
+
+                        onDownloadModel = {
+                            ModelManager.download(ctx, prefs.localModelId)
+                            tab = TAB_SETTINGS
+                        }
+                    )
+
+                    TAB_HISTORY -> HistoryScreen(onBack = { tab = TAB_LIVE })
+
+                    else -> SettingsScreen(
+                        prefs = prefs,
+                        onOpenFont = { showFont = true },
+                        onOpenApps = { showApps = true },
+                        onToggleOverlay = { toggleOverlay() },
+                        onOpenOverlay = { showOverlay = true },
+                        overlayActive = overlayActive,
+                        overlayPermitted = overlayPermitted,
+                        onPickModel = { modelImportLauncher.launch(arrayOf("*/*")) },
+                        onDownloadModel = { id -> ModelManager.download(ctx, id) },
+                        onBack = { tab = TAB_LIVE }
+                    )
+                }
+            }
+            BottomNav(current = tab, onSelect = { tab = it })
+        }
+
+        SnackbarHost(
+            hostState = snackbar,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 84.dp, start = 16.dp, end = 16.dp)
+        )
+
+        if (showApps) {
+            AppPickerSheet(prefs = prefs, onDismiss = { showApps = false })
+        }
+        if (showFont) {
+            FontSheet(prefs = prefs, onDismiss = { showFont = false })
+        }
+        if (showOverlay) {
+            OverlaySheet(prefs = prefs, onDismiss = { showOverlay = false })
+        }
+    }
+}
+
+private fun hasNetwork(context: android.content.Context): Boolean = runCatching {
+    val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+    val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+    caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+}.getOrDefault(false)
+
+private fun isUnmetered(context: android.content.Context): Boolean = runCatching {
+    val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+    val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+    caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+}.getOrDefault(false)
+
+@Composable
+private fun BottomNav(current: Int, onSelect: (Int) -> Unit) {
+    val items = listOf(
+        Triple(TAB_LIVE, "Transkrip", Icons.Rounded.Mic),
+        Triple(TAB_HISTORY, "Riwayat", Icons.Rounded.History),
+        Triple(TAB_SETTINGS, "Atur", Icons.Rounded.Settings)
+    )
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(Surface1.copy(alpha = 0.94f))
+            .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+            .padding(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        items.forEach { (index, label, icon) ->
+            val active = current == index
+            Row(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(if (active) Violet.copy(alpha = 0.18f) else Color.Transparent)
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    icon, label,
+                    tint = if (active) VioletSoft else TextLow,
+                    modifier = Modifier.size(19.dp)
+                )
+                if (active) {
+                    Spacer(Modifier.width(7.dp))
+                    Text(label, color = TextHigh, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}

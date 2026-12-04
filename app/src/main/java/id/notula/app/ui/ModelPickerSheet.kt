@@ -1,0 +1,290 @@
+package id.notula.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import id.notula.app.core.Engine
+import id.notula.app.core.History
+import id.notula.app.stt.ApiModel
+import id.notula.app.stt.ModelCatalog
+import id.notula.app.ui.theme.Amber
+import id.notula.app.ui.theme.Coral
+import id.notula.app.ui.theme.Line
+import id.notula.app.ui.theme.Mint
+import id.notula.app.ui.theme.Surface1
+import id.notula.app.ui.theme.Surface2
+import id.notula.app.ui.theme.TextHigh
+import id.notula.app.ui.theme.TextLow
+import id.notula.app.ui.theme.TextMid
+import id.notula.app.ui.theme.Violet
+import id.notula.app.ui.theme.VioletSoft
+
+/**
+ * Daftar model diambil langsung dari penyedia memakai API key pengguna.
+ * Pengguna tinggal memilih; input manual tetap tersedia sebagai cadangan.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ModelPickerSheet(
+    engine: Engine,
+    apiKey: String,
+    baseUrl: String,
+    current: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var models by remember { mutableStateOf<List<ApiModel>>(emptyList()) }
+    var manual by remember { mutableStateOf("") }
+    var reload by remember { mutableStateOf(0) }
+
+    LaunchedEffect(reload) {
+        loading = true
+        error = null
+        val result = ModelCatalog.fetch(engine, apiKey, baseUrl)
+        result.onSuccess { list ->
+            models = list.ifEmpty { ModelCatalog.fallback(engine) }
+        }.onFailure { e ->
+            error = e.message ?: "Gagal mengambil daftar model"
+            models = ModelCatalog.fallback(engine)
+        }
+        loading = false
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Surface1,
+        contentColor = TextHigh
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Pilih model", color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${engine.title} · daftar diambil langsung dari penyedia",
+                        color = TextLow, fontSize = 11.5.sp
+                    )
+                }
+                Box(
+                    Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Surface2)
+                        .clickable { reload++ },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Refresh, "Muat ulang", tint = TextMid, modifier = Modifier.size(17.dp))
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            when {
+                loading -> Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 26.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = VioletSoft, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Mengambil daftar model…", color = TextMid, fontSize = 12.5.sp)
+                }
+
+                else -> {
+                    if (error != null) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Amber.copy(alpha = 0.10f))
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.CloudOff, null, tint = Amber, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text("Memakai daftar cadangan", color = Amber, fontSize = 11.5.sp)
+                                Text(error ?: "", color = TextLow, fontSize = 10.sp, maxLines = 1)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+
+                    LazyColumn(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 380.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        items(models, key = { it.id }) { model ->
+                            ModelRow(model = model, engine = engine, selected = model.id == current) {
+                                onSelect(model.id)
+                                onDismiss()
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    DividerLine()
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = manual,
+                        onValueChange = { manual = it },
+                        label = { Text("Atau ketik model manual", fontSize = 11.5.sp) },
+                        placeholder = { Text(current.ifBlank { "whisper-1" }, fontSize = 12.sp) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            imeAction = ImeAction.Done
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(13.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Violet,
+                            unfocusedBorderColor = Line,
+                            focusedContainerColor = Surface2,
+                            unfocusedContainerColor = Surface2
+                        ),
+                        trailingIcon = {
+                            if (manual.isNotBlank()) {
+                                Text(
+                                    "Pakai",
+                                    color = Mint,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clickable {
+                                            onSelect(manual.trim())
+                                            onDismiss()
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    )
+                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.navigationBarsPadding())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelRow(model: ApiModel, engine: Engine, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(13.dp))
+            .background(if (selected) Violet.copy(alpha = 0.16f) else Surface2.copy(alpha = 0.55f))
+            .border(
+                1.dp,
+                if (selected) Violet.copy(alpha = 0.55f) else Line.copy(alpha = 0.6f),
+                RoundedCornerShape(13.dp)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(16.dp)
+                .clip(CircleShape)
+                .background(if (selected) Violet else Color.Transparent)
+                .border(1.5.dp, if (selected) Violet else TextLow, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (selected) Icon(Icons.Rounded.Check, null, tint = Color(0xFF0B0B12), modifier = Modifier.size(11.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (engine == Engine.GROQ && model.id == id.notula.app.core.BuiltIn.GROQ_MODEL)
+                        id.notula.app.core.BuiltIn.GROQ_NAME else model.id,
+                    color = TextHigh,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (model.recommended) FontWeight.SemiBold else FontWeight.Normal
+                )
+                if (model.recommended) {
+                    Spacer(Modifier.width(6.dp))
+                    Badge("Rekomendasi", VioletSoft)
+                }
+                if (model.free) {
+                    Spacer(Modifier.width(5.dp))
+                    Badge("Gratis", Mint)
+                }
+            }
+            if (model.note.isNotBlank()) {
+                Text(model.note, color = TextLow, fontSize = 10.sp)
+            }
+        }
+        if (model.recommended) {
+            Icon(Icons.Rounded.AutoAwesome, null, tint = VioletSoft, modifier = Modifier.size(14.dp))
+        }
+    }
+}
+
+@Composable
+private fun Badge(text: String, tone: Color) {
+    Text(
+        text,
+        color = tone,
+        fontSize = 8.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(tone.copy(alpha = 0.14f))
+            .padding(horizontal = 5.dp, vertical = 2.dp)
+    )
+}
