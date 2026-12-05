@@ -6,6 +6,9 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.25", listOf("Lima chip sumber dalam satu baris penuh (lebar sama)")
+        ),
+        Entry(
             "1.24", listOf(
                 "Deteksi bunyi on-device (YAMNet): hujan, benturan, tepuk tangan, dll.",
                 "Bunyi tampil huruf kecil dengan timing, bisa dimatikan"
