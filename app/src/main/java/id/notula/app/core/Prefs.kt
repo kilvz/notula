@@ -35,6 +35,7 @@ class PrefsStore(context: Context) {
             language = sp.getString("language", "auto") ?: "auto",
             outputLanguage = sp.getString("output_language", "id") ?: "id",
             translateAlways = sp.getBoolean("translate_always", true),
+            translationEngine = sp.getString("translation_engine", "auto") ?: "auto",
             mode = CaptureMode.entries.firstOrNull { it.name == sp.getString("mode", null) } ?: CaptureMode.MIC,
             filterApps = sp.getBoolean("filter_apps", false),
             selectedApps = sp.getStringSet("selected_apps", emptySet())?.toSet() ?: emptySet(),
@@ -92,6 +93,7 @@ class PrefsStore(context: Context) {
             putString("language", p.language)
             putString("output_language", p.outputLanguage)
             putBoolean("translate_always", p.translateAlways)
+            putString("translation_engine", p.translationEngine)
             putString("mode", p.mode.name)
             putBoolean("filter_apps", p.filterApps)
             putStringSet("selected_apps", p.selectedApps)
