@@ -58,7 +58,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.notula.app.core.CaptureStatus
 import id.notula.app.core.History
+import id.notula.app.core.SessionBus
 import id.notula.app.stt.SpeakerIdentifier
 import id.notula.app.stt.SpeakerModel
 import id.notula.app.stt.VoiceProfile
@@ -172,6 +174,10 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val profiles by History.voices.profiles.collectAsStateWithLifecycle()
     val progress by SpeakerModel.progress.collectAsStateWithLifecycle()
+    val sessionStatus by SessionBus.status.collectAsStateWithLifecycle()
+    val fileBusy by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
+    val captureBusy = sessionStatus == CaptureStatus.RUNNING ||
+        sessionStatus == CaptureStatus.STARTING || fileBusy.active
     var installed by remember { mutableStateOf(SpeakerModel.installed(ctx)) }
     var recording by remember { mutableStateOf(false) }
     var pendingEmb by remember { mutableStateOf<FloatArray?>(null) }
@@ -188,6 +194,17 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
     }
 
     fun startRecording() {
+        val session = SessionBus.status.value
+        if (session == CaptureStatus.RUNNING || session == CaptureStatus.STARTING ||
+            id.notula.app.stt.FileJob.state.value.active
+        ) {
+            Toast.makeText(
+                ctx,
+                "Hentikan transkripsi dulu, lalu rekam sampel suara.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -201,7 +218,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
         recording = true
         pendingEmb = null
         scope.launch {
-            val pcm = recordSample(5)
+            val pcm = runCatching { recordSample(5) }.getOrNull()
             recording = false
             if (pcm == null) {
                 Toast.makeText(ctx, "Gagal merekam suara", Toast.LENGTH_SHORT).show()
@@ -280,7 +297,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         .clip(RoundedCornerShape(13.dp))
                         .background(Mint.copy(alpha = 0.10f))
                         .border(1.dp, Mint.copy(alpha = 0.35f), RoundedCornerShape(13.dp))
-                        .clickable(enabled = !recording) { startRecording() }
+                        .clickable(enabled = !recording && !captureBusy) { startRecording() }
                         .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -291,12 +308,20 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                     Spacer(Modifier.width(9.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            if (recording) "Merekam… bicara 5 detik" else "Daftarkan suara baru",
-                            color = TextHigh, fontSize = 12.5.sp, fontWeight = FontWeight.Medium
+                            when {
+                                recording -> "Merekam… bicara 5 detik"
+                                captureBusy -> "Transkripsi sedang berjalan"
+                                else -> "Daftarkan suara baru"
+                            },
+                            color = if (captureBusy) TextMid else TextHigh,
+                            fontSize = 12.5.sp, fontWeight = FontWeight.Medium
                         )
                         Text(
-                            if (recording) "Ucapkan kalimat pendek dengan suara normal."
-                            else "Rekam 5 detik, lalu beri nama.",
+                            when {
+                                recording -> "Ucapkan kalimat pendek dengan suara normal."
+                                captureBusy -> "Hentikan transkripsi dulu, lalu rekam sampel suara."
+                                else -> "Rekam 5 detik, lalu beri nama."
+                            },
                             color = TextLow, fontSize = 10.5.sp
                         )
                     }
@@ -350,12 +375,20 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                                     val name = pendingName
                                     busy = true
                                     scope.launch {
-                                        History.voices.enroll(name, pendingGender ?: "?", emb)
+                                        val ok = runCatching {
+                                            History.voices.enroll(name, pendingGender ?: "?", emb)
+                                        }.getOrNull() != null
                                         busy = false
-                                        pendingEmb = null
-                                        pendingName = ""
-                                        rev++
-                                        Toast.makeText(ctx, "Profil suara disimpan", Toast.LENGTH_SHORT).show()
+                                        if (ok) {
+                                            pendingEmb = null
+                                            pendingName = ""
+                                            rev++
+                                        }
+                                        Toast.makeText(
+                                            ctx,
+                                            if (ok) "Profil suara disimpan" else "Gagal menyimpan profil",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     }
                                 }
                                 .padding(horizontal = 14.dp, vertical = 8.dp)
@@ -398,7 +431,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                     items(profiles, key = { it.id }) { p ->
                         ProfileRow(p) {
                             scope.launch {
-                                History.voices.delete(p.id)
+                                runCatching { History.voices.delete(p.id) }
                                 rev++
                             }
                         }
