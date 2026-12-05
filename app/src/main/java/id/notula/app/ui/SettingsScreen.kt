@@ -62,7 +62,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -77,6 +79,8 @@ import id.notula.app.update.UpdateState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import id.notula.app.core.DeviceDetect
+import id.notula.app.core.Diagnostics
+import id.notula.app.util.Fmt
 import id.notula.app.core.Engine
 import id.notula.app.core.History
 import id.notula.app.core.LocalModels
@@ -127,6 +131,9 @@ fun SettingsScreen(
     var deleteRequest by remember { mutableStateOf<LocalModels.Model?>(null) }
     var modelsRev by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var showSpeakers by remember { mutableStateOf(false) }
+    var diagRev by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val diagReport = remember(diagRev) { Diagnostics.collect(ctx) }
+    val clipboard = LocalClipboardManager.current
     val speakerProgress by SpeakerModel.progress.collectAsStateWithLifecycle()
     val voiceCount by History.voices.profiles.collectAsStateWithLifecycle()
 
@@ -852,6 +859,64 @@ fun SettingsScreen(
                     subtitle = "Saat merekam berlangsung",
                     checked = prefs.keepScreenOn
                 ) { v -> History.prefs.update { it.copy(keepScreenOn = v) } }
+            }
+        }
+
+        // ------------------------------------------------------ diagnostics
+        item {
+            SectionCard(
+                title = "Diagnostik",
+                subtitle = "Catatan lokal mengapa aplikasi terakhir tertutup. Tidak dikirim ke mana pun.",
+                accent = Coral
+            ) {
+                val exit = diagReport.lastExit
+                if (!diagReport.hasContent) {
+                    Text(
+                        "Belum ada catatan. Kalau aplikasi tiba-tiba tertutup, buka layar ini lagi " +
+                            "lalu salin laporannya.",
+                        color = TextLow, fontSize = 11.sp, lineHeight = 16.sp
+                    )
+                } else {
+                    if (exit != null) {
+                        Text(
+                            "${exit.reason} · ${Fmt.fullStamp(exit.at)}",
+                            color = Coral, fontSize = 12.sp, fontWeight = FontWeight.Medium
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(exit.description, color = TextMid, fontSize = 10.5.sp, lineHeight = 15.sp)
+                    }
+                    if (!diagReport.crashLog.isNullOrBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Ada exception terakhir yang tercatat.",
+                            color = TextMid, fontSize = 10.5.sp
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Salin laporan",
+                        color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Violet.copy(alpha = 0.14f))
+                            .border(1.dp, Violet.copy(alpha = 0.4f), RoundedCornerShape(11.dp))
+                            .clickable {
+                                clipboard.setText(AnnotatedString(diagReport.asText()))
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                    Text(
+                        "Muat ulang",
+                        color = TextMid, fontSize = 12.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Surface2)
+                            .clickable { diagRev++ }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
             }
         }
 

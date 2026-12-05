@@ -54,6 +54,10 @@ class SpeakerIdentifier(context: Context) : Closeable {
         val gender = genderOf(pcm)
         val emb = if (extractor != null && !closed && pcm.size >= 16000) embedding(pcm) else null
         val profile = emb?.let { History.voices.match(it) }
+        android.util.Log.d(
+            "SpeakerId",
+            "identify: ${pcm.size / 16000.0}s gender=$gender emb=${emb?.size} profile=${profile?.name}"
+        )
         return SpeakerGuess(profile = profile, gender = profile?.gender ?: gender, emb = emb)
     }
 
