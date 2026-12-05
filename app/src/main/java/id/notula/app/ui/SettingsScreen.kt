@@ -690,6 +690,20 @@ fun SettingsScreen(
                         )
                     }
                 }
+                if (prefs.speakerId && prefs.diarize) {
+                    Spacer(Modifier.height(8.dp))
+                    SliderRow(
+                        label = "Kepekaan pengelompokan",
+                        value = prefs.diarizeThreshold,
+                        range = 0.25f..0.65f,
+                        valueText = "${(prefs.diarizeThreshold * 100).toInt()}%"
+                    ) { v -> History.prefs.update { it.copy(diarizeThreshold = v) } }
+                    Text(
+                        "Turunkan kalau satu orang terpecah jadi beberapa label; naikkan kalau " +
+                            "orang berbeda malah tergabung.",
+                        color = TextLow, fontSize = 10.sp, lineHeight = 14.sp
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 Row(
                     Modifier

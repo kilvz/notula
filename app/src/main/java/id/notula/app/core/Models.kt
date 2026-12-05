@@ -166,6 +166,7 @@ data class Prefs(
     val soundDetection: Boolean = false,
     val speakerId: Boolean = true,
     val diarize: Boolean = true,
+    val diarizeThreshold: Float = 0.42f,
     val soundThreshold: Float = 0.35f,
     val autoDownloadLocal: Boolean = true,
     val autoTuneDone: Boolean = false,

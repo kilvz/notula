@@ -11,14 +11,15 @@ import java.util.concurrent.ConcurrentHashMap
  * Satu segmen dianggap satu pembicara (belum memisah pembicara yang
  * berbicara bersamaan).
  */
-class SessionDiarizer {
+class SessionDiarizer(private val threshold: Float = 0.42f) {
 
     private data class Cluster(
         var label: String,
         var gender: String?,
         var centroid: FloatArray,
         var samples: Int,
-        var profileId: String?
+        var profileId: String?,
+        val vectors: MutableList<FloatArray> = ArrayList()
     )
 
     private val clusters = ArrayList<Cluster>()
@@ -49,7 +50,7 @@ class SessionDiarizer {
                     centroid = VoiceStore.normalize(emb.copyOf()),
                     samples = 1,
                     profileId = profile.id
-                )
+                ).also { it.vectors += emb.copyOf() }
                 byProfile[profile.id] = clusters.lastIndex
                 clusters.lastIndex
             }
@@ -78,14 +79,29 @@ class SessionDiarizer {
         var bestIdx = -1
         var bestScore = 0f
         for (i in clusters.indices) {
-            val s = VoiceStore.cosine(emb, clusters[i].centroid)
+            // jangan satukan pria dan wanita yang jelas berbeda
+            val c = clusters[i]
+            if (guess.gender != null && c.gender != null &&
+                guess.gender != c.gender
+            ) continue
+            var s = VoiceStore.cosine(emb, c.centroid)
+            for (v in c.vectors) {
+                val x = VoiceStore.cosine(emb, v)
+                if (x > s) s = x
+            }
             if (s > bestScore) {
                 bestScore = s
                 bestIdx = i
             }
         }
+        android.util.Log.d(
+            "Diarizer",
+            "assign ${"%.2f".format(bestScore)} clusters=${clusters.size} " +
+                "gender=${guess.gender} idx=$bestIdx"
+        )
 
-        if (bestIdx >= 0 && bestScore >= THRESHOLD) {
+        val limit = if (guess.gender == null) (threshold + 0.06f) else threshold
+        if (bestIdx >= 0 && bestScore >= limit) {
             val c = clusters[bestIdx]
             updateCentroid(c, emb)
             if ((c.gender == null || c.gender == "?") && guess.gender != null) {
@@ -109,7 +125,7 @@ class SessionDiarizer {
             centroid = VoiceStore.normalize(emb.copyOf()),
             samples = 1,
             profileId = id
-        )
+        ).also { it.vectors += emb.copyOf() }
         clusters += c
         return Turn(name = c.label, gender = c.gender, profileId = c.profileId, emb = emb)
     }
@@ -122,6 +138,7 @@ class SessionDiarizer {
     }
 
     private fun updateCentroid(c: Cluster, emb: FloatArray) {
+        if (c.vectors.size < 8) c.vectors += emb.copyOf()
         val w = c.samples.coerceAtMost(8).toFloat()
         val avg = FloatArray(c.centroid.size) { i -> (c.centroid[i] * w + emb[i]) / (w + 1f) }
         c.centroid = VoiceStore.normalize(avg)
@@ -135,8 +152,8 @@ class SessionDiarizer {
     }
 
     companion object {
-        /** Ambang cosine untuk menganggap suara sama antar segmen. */
-        const val THRESHOLD = 0.50f
+        /** Ambang bawaan; bisa diatur pengguna lewat pengaturan. */
+        const val THRESHOLD = 0.42f
 
         fun resetNames() = ClusterNames.clear()
     }

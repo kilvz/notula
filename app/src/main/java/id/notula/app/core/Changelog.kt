@@ -6,6 +6,14 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.38", listOf(
+                "Diarization: satu orang tidak lagi mudah terpecah jadi Pria 1/2/3",
+                "Ambang pengelompokan diturunkan ke 42% dan bisa diatur (Atur > Pembicara > Kepekaan pengelompokan)",
+                "Klaster dibandingkan dengan semua sampel suara, bukan hanya rata-rata",
+                "Pria dan wanita yang jelas berbeda tidak digabung jadi satu label"
+            )
+        ),
+        Entry(
             "1.37", listOf(
                 "Perbaikan utama: crash (SIGSEGV) saat pengenalan suara — tipe stream native salah",
                 "Label pembicara & profil suara sekarang benar-benar berfungsi",

@@ -74,6 +74,7 @@ class PrefsStore(context: Context) {
             soundDetection = sp.getBoolean("sound_detection", false),
             speakerId = sp.getBoolean("speaker_id", true),
             diarize = sp.getBoolean("diarize", true),
+            diarizeThreshold = sp.getFloat("diarize_threshold", 0.42f),
             soundThreshold = sp.getFloat("sound_threshold", 0.35f),
             autoDownloadLocal = sp.getBoolean("auto_download_local", true),
             autoTuneDone = sp.getBoolean("auto_tune_done", false),
@@ -133,6 +134,7 @@ class PrefsStore(context: Context) {
             putBoolean("sound_detection", p.soundDetection)
             putBoolean("speaker_id", p.speakerId)
             putBoolean("diarize", p.diarize)
+            putFloat("diarize_threshold", p.diarizeThreshold)
             putFloat("sound_threshold", p.soundThreshold)
             putBoolean("auto_download_local", p.autoDownloadLocal)
             putBoolean("auto_tune_done", p.autoTuneDone)
