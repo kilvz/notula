@@ -1,0 +1,156 @@
+package id.notula.app.stt
+
+import android.content.Context
+import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractor
+import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig
+import id.notula.app.core.History
+import java.io.Closeable
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+/** Hasil analisis satu segmen suara. */
+data class SpeakerGuess(
+    val profile: VoiceProfile?,
+    val gender: String?,
+    val emb: FloatArray?
+) {
+    /** Nama yang ditampilkan: nama profil, atau "Suara Wanita/Pria". */
+    val name: String?
+        get() = profile?.name ?: VoiceStore.label(gender)
+
+    val embB64: String?
+        get() = emb?.let { VoiceStore.encodeEmb(it) }
+}
+
+/**
+ * Pengenal pembicara: gender dari pitch (tanpa model) dan identitas dari
+ * embedding sherpa-onnx (bila model sudah diunduh).
+ */
+class SpeakerIdentifier(context: Context) : Closeable {
+
+    private val appCtx = context.applicationContext
+    private val extractor: SpeakerEmbeddingExtractor? = runCatching {
+        val file = SpeakerModel.file(appCtx) ?: return@runCatching null
+        SpeakerEmbeddingExtractor(
+            config = SpeakerEmbeddingExtractorConfig(
+                model = file.absolutePath,
+                numThreads = 1,
+                debug = false,
+                provider = "cpu"
+            )
+        )
+    }.getOrNull()
+
+    val hasModel: Boolean get() = extractor != null
+
+    /**
+     * Analisis segmen 16 kHz mono. Selalu mencoba gender; identitas hanya
+     * bila model tersedia dan audio cukup panjang.
+     */
+    fun identify(pcm: FloatArray): SpeakerGuess {
+        val gender = genderOf(pcm)
+        val emb = if (extractor != null && pcm.size >= 16000) embedding(pcm) else null
+        val profile = emb?.let { History.voices.match(it) }
+        return SpeakerGuess(profile = profile, gender = profile?.gender ?: gender, emb = emb)
+    }
+
+    private fun embedding(pcm: FloatArray): FloatArray? = runCatching {
+        val stream = extractor!!.createStream()
+        try {
+            stream.acceptWaveform(pcm, 16000)
+            if (!extractor.isReady(stream)) return@runCatching null
+            VoiceStore.normalize(extractor.compute(stream))
+        } finally {
+            stream.release()
+        }
+    }.getOrNull()
+
+    override fun close() {
+        runCatching { extractor?.release() }
+    }
+
+    companion object {
+
+        /**
+         * Estimasi gender dari frekuensi dasar (F0) memakai autokorelasi.
+         * Pria ±85–165 Hz, wanita ±165–255 Hz. Null bila tidak yakin
+         * (bisikan, musik, suara anak, audio terlalu pelan).
+         */
+        fun genderOf(pcm: FloatArray): String? {
+            // Turunkan ke 8 kHz agar autokorelasi ringan (tetap cukup untuk F0).
+            if (pcm.size < 16000) return null
+            val rate = 8000
+            val ds = FloatArray(pcm.size / 2)
+            for (i in ds.indices) ds[i] = (pcm[i * 2] + pcm[i * 2 + 1]) * 0.5f
+
+            val frame = 256      // 32 ms
+            val hop = 160        // 20 ms
+            val minLag = 23      // ±348 Hz
+            val maxLag = 114     // ±70 Hz
+
+            val f0s = ArrayList<Float>(96)
+            var i = 0
+            while (i + frame <= ds.size) {
+                var energy = 0.0
+                var mean = 0.0
+                for (j in 0 until frame) {
+                    val v = ds[i + j].toDouble()
+                    energy += v * v
+                    mean += v
+                }
+                mean /= frame
+                val rms = sqrt(energy / frame)
+                if (rms > 0.010) {
+                    var norm0 = 0.0
+                    for (j in 0 until frame) {
+                        val v = ds[i + j] - mean
+                        norm0 += v * v
+                    }
+                    if (norm0 > 1e-9) {
+                        var bestLag = 0
+                        var bestNorm = 0.0
+                        for (lag in minLag..maxLag) {
+                            var corr = 0.0
+                            var normL = 0.0
+                            var k = 0
+                            while (k + lag < frame) {
+                                val a = ds[i + k] - mean
+                                val b = ds[i + k + lag] - mean
+                                corr += a * b
+                                normL += b * b
+                                k++
+                            }
+                            val denom = sqrt(norm0 * normL)
+                            if (denom > 1e-9) {
+                                val r = corr / denom
+                                if (r > bestNorm) {
+                                    bestNorm = r
+                                    bestLag = lag
+                                }
+                            }
+                        }
+                        if (bestNorm >= 0.40 && bestLag > 0) {
+                            val f0 = rate.toFloat() / bestLag
+                            if (f0 in 70f..350f) f0s += f0
+                        }
+                    }
+                }
+                i += hop
+            }
+            if (f0s.size < 12) return null
+            f0s.sort()
+            val median = f0s[f0s.size / 2]
+            val stable = f0s.filter { abs(it - median) < 40f }
+            if (stable.size < 10) return null
+            val finalF0 = stable.sorted()[stable.size / 2]
+            return when {
+                finalF0 < 155f -> "M"
+                finalF0 > 185f -> "W"
+                else -> {
+                    val mean = stable.average().toFloat()
+                    if (mean < 170f) "M" else "W"
+                }
+            }
+        }
+    }
+}

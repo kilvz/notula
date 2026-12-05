@@ -77,11 +77,15 @@ object FileJob {
                 if (segments.isEmpty()) error("Tidak ada suara yang terdeteksi di file ini")
 
                 _state.value = _state.value.copy(total = segments.size)
+                val speaker = if (prefs.speakerId) {
+                    runCatching { SpeakerIdentifier(context) }.getOrNull()
+                } else null
                 var elapsedAudioMs = 0L
                 segments.forEachIndexed { index, seg ->
                     if (cancelled) {
                         engine.close()
                         SessionBus.status("Dibatalkan")
+                        runCatching { speaker?.close() }
                         _state.value = _state.value.copy(active = false, error = "Dibatalkan oleh pengguna")
                         return@launch
                     }
@@ -92,17 +96,26 @@ object FileJob {
                     }
                     if (text.isNotBlank()) {
                         val out = Translator.process(text, prefs)
+                        val guess = speaker?.let {
+                            runCatching { it.identify(FloatArray(seg.size) { i -> seg[i] / 32768f }) }
+                                .getOrNull()
+                        }
                         SessionBus.addLine(
                             text = out,
                             source = SourceApp("file", "Berkas audio"),
                             engine = engine.label,
-                            audioOffsetMs = elapsedAudioMs
+                            audioOffsetMs = elapsedAudioMs,
+                            speaker = guess?.name,
+                            speakerGender = guess?.gender,
+                            speakerEmb = guess?.embB64,
+                            speakerProfileId = guess?.profile?.id
                         )
                     }
                     elapsedAudioMs += seg.size * 1000L / 16000
                     _state.value = _state.value.copy(done = index + 1)
                 }
 
+                runCatching { speaker?.close() }
                 engine.close()
                 SessionBus.setLines(SessionBus.lines.value)
                 finishedOk = true

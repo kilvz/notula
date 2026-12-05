@@ -6,6 +6,13 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.34", listOf(
+                "Kenali pembicara: label Suara Pria/Wanita otomatis dari pitch",
+                "Profil suara: beri nama pembicara di transkrip, aplikasi belajar dari sampel itu",
+                "Baris lain dengan suara mirip ikut dinamai; label muncul di transkrip & overlay"
+            )
+        ),
+        Entry(
             "1.33", listOf("Transparansi lingkaran overlay bisa diatur")
         ),
         Entry(

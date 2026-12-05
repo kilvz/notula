@@ -522,6 +522,13 @@ class OverlayService : Service() {
                 sb.setSpan(ForegroundColorSpan(Color.parseColor("#7C7B96")), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 sb.setSpan(RelativeSizeSpan(0.72f), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
+            line.speaker?.let { spk ->
+                val s = sb.length
+                sb.append(spk).append(": ")
+                sb.setSpan(ForegroundColorSpan(Color.parseColor("#8FB9FF")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(RelativeSizeSpan(0.8f), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(StyleSpan(Typeface.BOLD), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
             if (line.isSound) {
                 val s = sb.length
                 sb.append("(").append(line.text).append(")")

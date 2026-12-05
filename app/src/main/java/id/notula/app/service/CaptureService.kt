@@ -46,6 +46,7 @@ import id.notula.app.stt.EngineFactory
 import id.notula.app.stt.SttEngine
 import id.notula.app.stt.Translator
 import id.notula.app.stt.SoundDetector
+import id.notula.app.stt.SpeakerIdentifier
 import id.notula.app.stt.VadSegmenter
 import id.notula.app.util.AudioUtil
 import kotlinx.coroutines.CoroutineScope
@@ -97,6 +98,7 @@ class CaptureService : Service() {
     private val prefsStore by lazy { PrefsStore(this) }
     private var prefs: Prefs = Prefs()
     private var engine: SttEngine? = null
+    private var speakerRef: SpeakerIdentifier? = null
     private var projection: MediaProjection? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var speech: SpeechRecognizer? = null
@@ -313,6 +315,18 @@ class CaptureService : Service() {
         val queue = Channel<Segment>(Channel.UNLIMITED)
         val failures = intArrayOf(0)
         val worker = scope.launch {
+            // Pengenal pembicara dimuat di worker agar perekaman bisa mulai duluan.
+            val speaker = if (prefs.speakerId) {
+                runCatching { SpeakerIdentifier(this@CaptureService) }.getOrNull()?.also {
+                    speakerRef = it
+                    if (!it.hasModel) {
+                        SessionBus.setNote(
+                            "Penanda pria/wanita aktif. Unduh model pengenal suara di Pengaturan " +
+                                "agar nama pembicara bisa dikenali."
+                        )
+                    }
+                }
+            } else null
             val batch = ArrayList<Segment>(4)
             while (true) {
                 val first = queue.receiveCatching().getOrNull() ?: break
@@ -340,10 +354,21 @@ class CaptureService : Service() {
                 val seconds = "%.1f".format(Locale.US, merged.size / 16000f)
                 SessionBus.status("Mentranskripsi ${seconds}s…")
                 try {
+                    val guess = speaker?.let {
+                        runCatching { it.identify(toFloat(merged)) }.getOrNull()
+                    }
                     val text = local.transcribe(merged, 16000)
                     if (text.isNotBlank()) {
                         val out = Translator.process(text, prefs)
-                        SessionBus.addLine(out, first.source, local.label)
+                        SessionBus.addLine(
+                            text = out,
+                            source = first.source,
+                            engine = local.label,
+                            speaker = guess?.name,
+                            speakerGender = guess?.gender,
+                            speakerEmb = guess?.embB64,
+                            speakerProfileId = guess?.profile?.id
+                        )
                         failures[0] = 0
                     }
                 } catch (t: Throwable) {
@@ -648,6 +673,12 @@ class CaptureService : Service() {
 
     // ---------------------------------------------------------------- stop
 
+    private fun toFloat(pcm: ShortArray): FloatArray {
+        val out = FloatArray(pcm.size)
+        for (i in pcm.indices) out[i] = pcm[i] / 32768f
+        return out
+    }
+
     private fun concat(parts: List<ShortArray>, total: Int): ShortArray {
         val out = ShortArray(total)
         var off = 0
@@ -680,6 +711,8 @@ class CaptureService : Service() {
         }
         timerJob?.cancel()
         memoryJob?.cancel()
+        runCatching { speakerRef?.close() }
+        speakerRef = null
         engine?.close()
         engine = null
         wakeLock?.let { runCatching { if (it.isHeld) it.release() } }

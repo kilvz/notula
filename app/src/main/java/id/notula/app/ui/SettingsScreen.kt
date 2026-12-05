@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PhoneInTalk
@@ -87,6 +88,7 @@ import id.notula.app.stt.LocalAutoTuner
 import id.notula.app.stt.LocalBench
 import id.notula.app.stt.ModelManager
 import id.notula.app.stt.QwenManager
+import id.notula.app.stt.SpeakerModel
 import id.notula.app.ui.theme.Amber
 import id.notula.app.ui.theme.Coral
 import id.notula.app.ui.theme.Line
@@ -124,6 +126,9 @@ fun SettingsScreen(
     var showModelPicker by remember { mutableStateOf(false) }
     var deleteRequest by remember { mutableStateOf<LocalModels.Model?>(null) }
     var modelsRev by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var showSpeakers by remember { mutableStateOf(false) }
+    val speakerProgress by SpeakerModel.progress.collectAsStateWithLifecycle()
+    val voiceCount by History.voices.profiles.collectAsStateWithLifecycle()
 
     val a11yOn = a11yEnabled || remember { Tracker.isServiceEnabled(ctx) }
 
@@ -629,6 +634,70 @@ fun SettingsScreen(
             }
         }
 
+        // ------------------------------------------------------ speaker
+        item {
+            val installed = SpeakerModel.installed(ctx)
+            SectionCard(
+                title = "Pembicara",
+                subtitle = "Kenali pria/wanita otomatis, dan simpan nama suara (kamu, teman, rekan rapat).",
+                accent = Mint
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Kenali pembicara", color = TextHigh, fontSize = 13.sp)
+                        Text(
+                            "Label suara pria/wanita dari pitch. Nama muncul bila profilnya tersimpan.",
+                            color = TextLow, fontSize = 10.5.sp, lineHeight = 15.sp
+                        )
+                    }
+                    Switch(
+                        checked = prefs.speakerId,
+                        onCheckedChange = { v -> History.prefs.update { it.copy(speakerId = v) } },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color(0xFF0B0B12),
+                            checkedTrackColor = Mint,
+                            uncheckedTrackColor = Surface2,
+                            uncheckedBorderColor = Line
+                        )
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Surface2.copy(alpha = 0.6f))
+                        .clickable { showSpeakers = true }
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Person, null, tint = Mint, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(9.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Profil suara", color = TextHigh, fontSize = 12.5.sp)
+                        Text(
+                            when {
+                                speakerProgress.active ->
+                                    "Mengunduh model… ${(speakerProgress.fraction * 100).toInt()}%"
+                                installed && voiceCount.isNotEmpty() ->
+                                    "${voiceCount.size} profil · model siap"
+                                installed -> "Model siap · belum ada profil"
+                                else -> "Unduh model pengenal (30 MB) · sekali saja"
+                            },
+                            color = TextLow, fontSize = 10.5.sp
+                        )
+                    }
+                    Text("Atur", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    "Saat kamu mengganti nama pembicara di transkrip, sampel suara baris itu " +
+                        "disimpan sebagai profil agar dikenali lain kali. Embedding tetap di HP.",
+                    color = TextLow, fontSize = 10.sp, lineHeight = 14.sp
+                )
+            }
+        }
+
         // ------------------------------------------------------ overlay
         item {
             SectionCard(
@@ -935,6 +1004,10 @@ fun SettingsScreen(
             },
             containerColor = Surface1
         )
+    }
+
+    if (showSpeakers) {
+        SpeakerSheet(onDismiss = { showSpeakers = false })
     }
 
     if (confirmReset) {
