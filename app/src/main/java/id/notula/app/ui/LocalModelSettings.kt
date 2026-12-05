@@ -112,6 +112,17 @@ fun LocalModelsCard(
         subtitle = "Pilih satu model (Whisper atau Qwen). Radio = dipakai, Hapus = buang berkas.",
         accent = Mint
     ) {
+        Text(
+            when {
+                prefs.engine == Engine.QWEN && QwenManager.isInstalled(ctx) -> "Mesin aktif: Qwen3-ASR"
+                prefs.engine == Engine.LOCAL -> "Mesin aktif: Whisper " +
+                    (LocalModels.byId(prefs.localModelId)?.title ?: prefs.localModelId)
+                else -> "Mesin lokal: pilih radio di bawah"
+            },
+            color = Mint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(6.dp))
+
         // ---------------- profil perangkat ----------------
         Row(
             Modifier

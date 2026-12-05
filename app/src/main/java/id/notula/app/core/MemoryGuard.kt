@@ -35,24 +35,56 @@ object MemoryGuard {
         val info = info(context)
         val need = requiredMb(modelId)
         if (info.lowMemory) return false
-        return info.availMb > (need * 1.15).toLong() && info.totalMb > (need * 1.05).toLong()
+        // "reservasi" lunak: sisakan headroom 25% di atas perkiraan puncak
+        return info.availMb > (need * 1.25).toLong() && info.totalMb > (need * 1.1).toLong()
     }
 
+    data class LocalChoice(val id: String, val note: String?)
+
+    private val ORDER = listOf(
+        "turbo-q5", "turbo", "medium-q5", "small-q5", "small", "base-q5", "base", "tiny"
+    )
+
     /**
-     * Model terpasang terbaik yang muat di memori saat ini.
-     * Urutan kualitas: turbo → medium → small → base → tiny.
+     * Pilih model lokal untuk sesi ini.
+     *
+     * Aturan penting: **tidak boleh menaikkan** model dari yang dipilih pengguna.
+     * Kalau pilihan tidak muat, turun ke model yang LEBIH KECIL saja.
      */
-    fun bestInstalledModel(context: Context, prefs: Prefs): String? {
-        val order = listOf("turbo-q5", "turbo", "medium-q5", "small-q5", "small", "base-q5", "base", "tiny")
-        for (id in order) {
-            val installed = LocalModels.isComplete(LocalModels.fileFor(context, id), id)
-            if (!installed) continue
-            if (!canLoad(context, id)) continue
-            if (prefs.rejectedModels.contains(id)) continue
-            return id
+    fun resolveLocalModel(context: Context, prefs: Prefs): LocalChoice? {
+        fun ok(id: String): Boolean {
+            if (prefs.rejectedModels.contains(id)) return false
+            if (!LocalModels.isComplete(LocalModels.fileFor(context, id), id)) return false
+            return canLoad(context, id)
         }
-        return null
+
+        val preferred = if (prefs.autoModel && !prefs.bestModelId.isNullOrBlank())
+            prefs.bestModelId!! else prefs.localModelId
+        val preferredIndex = ORDER.indexOf(preferred)
+
+        if (preferredIndex >= 0) {
+            if (ok(preferred)) return LocalChoice(preferred, null)
+            // hanya boleh turun
+            for (i in (preferredIndex + 1) until ORDER.size) {
+                val id = ORDER[i]
+                if (ok(id)) {
+                    val name = LocalModels.byId(id)?.title ?: id
+                    val old = LocalModels.byId(preferred)?.title ?: preferred
+                    return LocalChoice(id, "RAM terbatas — memakai $name (bukan $old).")
+                }
+            }
+            return null
+        }
+
+        // Model pilihan tidak dikenal (mis. terhapus): pakai yang terpasang & muat.
+        val any = ORDER.firstOrNull { ok(it) } ?: return null
+        val name = LocalModels.byId(any)?.title ?: any
+        return LocalChoice(any, "Model pilihan tidak tersedia — memakai $name.")
     }
+
+    /** Dipertahankan untuk kompatibilitas. */
+    fun bestInstalledModel(context: Context, prefs: Prefs): String? =
+        resolveLocalModel(context, prefs)?.id
 
     fun summary(context: Context): String {
         val i = info(context)
