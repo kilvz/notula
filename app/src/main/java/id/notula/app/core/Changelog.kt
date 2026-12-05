@@ -6,6 +6,12 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.26", listOf(
+                "Cek izin otomatis saat aplikasi dibuka/di-resume",
+                "Kartu Izin aplikasi + tombol minta izin"
+            )
+        ),
+        Entry(
             "1.25", listOf("Lima chip sumber dalam satu baris penuh (lebar sama)")
         ),
         Entry(

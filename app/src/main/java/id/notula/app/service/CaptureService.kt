@@ -165,6 +165,15 @@ class CaptureService : Service() {
 
         SessionBus.start(engineTitle(prefs), fallbackNote)
 
+        if (needsMic && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            SessionBus.fail("Izin mikrofon dicabut. Buka Notula untuk memberikannya kembali.")
+            running = false
+            stopSelf()
+            return
+        }
+
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Notula:capture").apply {
             setReferenceCounted(false)
