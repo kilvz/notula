@@ -142,14 +142,7 @@ class OverlayService : Service() {
         val circle = FrameLayout(this).apply {
             val size = dp(44)
             layoutParams = LinearLayout.LayoutParams(size, size)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#8B6CFF"), Color.parseColor("#6EE7C8"))
-            ).apply {
-                shape = GradientDrawable.OVAL
-                alpha = 150 // transparan agar tidak mengganggu film
-            }
-            alpha = 0.75f
+            background = circleBackground()
         }
         val icon = ImageView(this).apply {
             setImageResource(R.drawable.ic_stat_wave)
@@ -438,6 +431,14 @@ class OverlayService : Service() {
 
     // ------------------------------------------------------------------ style
 
+    private fun circleBackground(): GradientDrawable = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR,
+        intArrayOf(Color.parseColor("#8B6CFF"), Color.parseColor("#6EE7C8"))
+    ).apply {
+        shape = GradientDrawable.OVAL
+        alpha = (prefs.overlayBubbleAlpha.coerceIn(0.1f, 1f) * 255).toInt()
+    }
+
     private fun panelBackground(): GradientDrawable {
         val alpha = (prefs.overlayBgAlpha.coerceIn(0.15f, 1f) * 255).toInt()
         val base = prefs.overlayBgColor
@@ -477,6 +478,7 @@ class OverlayService : Service() {
         caption.setTextColor(prefs.overlayTextColor)
         caption.gravity = if (prefs.overlayCenter) Gravity.CENTER_HORIZONTAL else Gravity.START
         panel?.background = panelBackground()
+        bubble?.background = circleBackground()
         render()
     }
 

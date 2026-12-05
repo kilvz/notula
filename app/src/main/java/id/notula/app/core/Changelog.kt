@@ -6,6 +6,9 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.33", listOf("Transparansi lingkaran overlay bisa diatur")
+        ),
+        Entry(
             "1.32", listOf(
                 "Overlay baru: lingkaran kecil transparan tetap tampil di aplikasi",
                 "Panel teks mengembang dari lingkaran dengan animasi halus"
