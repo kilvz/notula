@@ -1,0 +1,521 @@
+suara
+suara anak
+percakapan
+narasi, monolog
+mengoceh
+suara sintetis
+teriakan
+raungan
+Aduh
+Berteriak
+Anak-anak berteriak
+Berteriak
+bisikan
+tawa
+Tawa bayi
+Terkikik
+Terkekeh
+Perut tertawa
+Terkekeh, terkekeh
+Menangis, terisak
+Tangisan bayi, tangisan bayi
+Merengek
+Meratap, mengerang
+Huh
+Bernyanyi
+paduan suara
+bernyanyi yodel
+Nyanyian
+Mantra
+Nyanyian anak-anak
+Nyanyian sintetis
+nge-rap
+Bersenandung
+Mengerang
+mendengus
+Bersiul
+napas
+Mengi
+mendengkur
+Terkesiap
+Celana
+Mendengus
+Batuk
+Membersihkan tenggorokan
+Bersin
+Mengendus
+Jalankan
+Acak
+Berjalan, langkah kaki
+Mengunyah, mengunyah
+Menggigit
+Berkumur
+Perut keroncongan
+Bersendawa, bersendawa
+Cegukan
+kentut
+Tangan
+Menjentikan jari
+Bertepuk tangan
+Bunyi jantung, detak jantung
+Gumaman jantung
+Bersorak
+Tepuk tangan
+Obrolan
+Kerumunan
+Keriuhan, kebisingan ucapan, celoteh ucapan
+Anak-anak bermain
+Hewan
+Hewan peliharaan, hewan peliharaan
+Anjing
+Menggonggong
+Yap
+Melolong
+Bow-wow
+Menggeram
+Merengek (anjing)
+Kucing
+Mendengkur
+mengeong
+mendesis
+Caterwaul
+Ternak, hewan ternak, hewan pekerja
+Kuda
+Klip-klop
+Neighbour, cengeng
+Sapi, sapi
+Moo
+lonceng sapi
+Babi
+Oke
+Kambing
+Mengembik
+Domba
+Unggas
+Ayam, ayam jago
+Keok
+Berkokok, ayam-a-doodle-doo
+Turki
+Melahap
+Bebek
+dukun
+Angsa
+Klakson
+Hewan liar
+Kucing yang mengaum (singa, harimau)
+Mengaum
+Burung
+Vokalisasi burung, panggilan burung, nyanyian burung
+Kicauan, tweet
+Berkoak
+Merpati, merpati
+keren
+Gagak
+Gagal
+burung hantu
+Hoo
+Penerbangan burung, mengepakkan sayap
+Canidae, anjing, serigala
+Hewan pengerat, tikus, mencit
+Tikus
+Derai
+serangga
+Kriket
+Nyamuk
+Terbang, lalat
+Buzz
+Lebah, tawon, dll.
+Katak
+serak
+Ular
+mainan
+Vokalisasi paus
+Musik
+Alat musik
+Alat musik dawai yang dipetik
+Gitar
+Gitar listrik
+gitar bass
+Gitar akustik
+Gitar baja, gitar geser
+Mengetuk (teknik gitar)
+memetik
+Banjo
+sitar
+Mandolin
+sitar
+Ukulele
+Papan ketik (musikal)
+piano
+Piano listrik
+Organ
+Organ elektronik
+Organ Hammond
+penyintesis
+Pengambil sampel
+Harpsichord
+Perkusi
+perlengkapan drum
+mesin drum
+gendang
+Snare drum
+rimshot
+gulungan drum
+Bass drum
+Timpani
+Tabla
+simbal
+Hai, topi
+Balok kayu
+Rebana
+Mainan (instrumen)
+Maraca
+Gong
+Lonceng berbentuk tabung
+Perkusi palu
+Marimba, gambang
+Glockenspiel
+telepon getar
+panci baja
+Orkestra
+Instrumen kuningan
+Tanduk Perancis
+Terompet
+trombon
+Alat musik gesek membungkuk
+Bagian tali
+Biola, biola
+pizza
+selo
+Bass ganda
+Alat musik tiup, alat musik tiup kayu
+seruling
+Saksofon
+Klarinet
+Harpa
+bel
+Lonceng gereja
+Lonceng jingle
+Bel sepeda
+Garpu tala
+Berpadu
+Lonceng angin
+Ganti dering (campanology)
+Harmonika
+Akordeon
+Bagpipe
+Didgeridoo
+Shofar
+Di sana
+Mangkuk bernyanyi
+Menggaruk (teknik pertunjukan)
+Musik pop
+Musik hip hop
+Beatbox
+Musik rock
+Logam berat
+punk rock
+Grunge
+Batuan progresif
+Rock and roll
+Batu psikedelik
+Irama dan blues
+Musik jiwa
+Reggae
+Negara
+Ayunan musik
+rumput biru
+aneh
+Musik rakyat
+musik Timur Tengah
+jaz
+Disko
+Musik klasik
+Opera
+Musik elektronik
+Musik rumah
+Tekno
+dubstep
+Drum dan bass
+Elektronika
+Musik dansa elektronik
+Musik sekitar
+Musik trance
+Musik Amerika Latin
+musik salsa
+Flamenco
+biru
+Musik untuk anak-anak
+Musik zaman baru
+Musik vokal
+Sebuah kapel
+Musik Afrika
+Afrobeat
+musik Kristen
+Musik Injil
+Musik Asia
+Musik Karnatik
+Musik Bollywood
+Ska
+Musik tradisional
+Musik independen
+Lagu
+Musik latar
+Musik tema
+Jingle (musik)
+Musik soundtrack
+lagu pengantar tidur
+Musik permainan video
+musik Natal
+Musik dansa
+Musik pernikahan
+Musik yang menyenangkan
+Musik sedih
+Musik yang lembut
+Musik yang menarik
+Musik yang marah
+Musik yang menakutkan
+Angin
+Daun gemerisik
+Suara angin (mikrofon)
+Badai petir
+Guntur
+Air
+Hujan
+Tetesan hujan
+Hujan di permukaan
+Aliran
+Air terjun
+Lautan
+Ombak, selancar
+Uap
+Berdeguk
+Api
+Kresek
+Kendaraan
+Perahu, Kendaraan air
+Perahu layar, kapal layar
+Perahu dayung, kano, kayak
+Perahu motor, perahu cepat
+Kapal
+Kendaraan bermotor (jalan raya)
+Mobil
+Klakson kendaraan, klakson mobil, klakson
+terlalu banyak
+Alarm mobil
+Power window, jendela listrik
+Penyaradan
+Jeritan ban
+Mobil lewat
+Mobil balap, balap mobil
+Truk
+Rem udara
+Klakson udara, klakson truk
+Membalikkan bunyi bip
+Truk es krim, van es krim
+Bis
+Kendaraan darurat
+Mobil polisi (sirene)
+Ambulans (sirene)
+Mobil pemadam kebakaran, truk pemadam kebakaran (sirene)
+Sepeda motor
+Kebisingan lalu lintas, kebisingan jalan raya
+Transportasi kereta api
+Kereta api
+Peluit kereta api
+Klakson kereta api
+Gerbong kereta api, gerbong kereta api
+Roda kereta berdecit
+Kereta bawah tanah, metro, bawah tanah
+Pesawat terbang
+Mesin pesawat
+mesin jet
+Baling-baling, sekrup udara
+Helikopter
+Pesawat sayap tetap, pesawat terbang
+Sepeda
+Sepatu luncur
+Mesin
+Mesin ringan (frekuensi tinggi)
+Bor gigi, bor dokter gigi
+Mesin pemotong rumput
+Gergaji mesin
+Mesin sedang (frekuensi menengah)
+Mesin berat (frekuensi rendah)
+Ketukan mesin
+Mesin dihidupkan
+Pemalasan
+Mempercepat, berputar, vroom
+Pintu
+Bel pintu
+Ding-dong
+Pintu geser
+Membanting
+Ketuk
+Ketuk
+Mencicit
+Lemari terbuka atau tertutup
+Laci terbuka atau tertutup
+Piring, panci, dan wajan
+Peralatan makan, peralatan perak
+Memotong (makanan)
+Menggoreng (makanan)
+oven microwave
+pencampur
+Keran air, keran
+Wastafel (mengisi atau mencuci)
+Bak mandi (mengisi atau mencuci)
+Pengering rambut
+Siram toilet
+Sikat gigi
+Sikat gigi elektrik
+Penyedot debu
+Ritsleting (pakaian)
+Kunci bergemerincing
+Koin (jatuh)
+Gunting
+Alat cukur listrik, pisau cukur listrik
+Mengacak kartu
+Mengetik
+Mesin tik
+Papan ketik komputer
+Menulis
+Alarm
+Telepon
+Bel telepon berbunyi
+Nada dering
+Panggilan telepon, DTMF
+Nada panggil
+Sinyal sibuk
+Jam alarm
+sirene
+Sirene pertahanan sipil
+Bel
+Detektor asap, alarm asap
+Alarm kebakaran
+peluit kabut
+Peluit
+Peluit uap
+Mekanisme
+Ratchet, pawl
+Jam
+Centang
+Tik-tok
+Roda gigi
+Katrol
+Mesin jahit
+Kipas mekanis
+AC
+Mesin kasir
+pencetak
+Kamera
+Kamera refleks lensa tunggal
+Alat
+Palu
+Jackhammer
+Menggergaji
+Pengarsipan (serak)
+Pengamplasan
+Alat listrik
+Bor
+Ledakan
+Tembakan, tembakan
+Senapan mesin
+Fusilade
+Tembakan artileri
+pistol topi
+Kembang api
+Petasan
+Meledak, pop
+Letusan
+ledakan
+Kayu
+Memotong
+serpihan
+Retak
+Kaca
+Celah, denting
+Hancur
+Cair
+Percikan, percikan
+Sial
+remas
+Tetes
+Tuang
+Tetesan, giring bola
+Semburan
+Isi (dengan cairan)
+Semprotkan
+Pompa (cair)
+Aduk
+Mendidih
+Sonar
+Panah
+Desir, desir, desir
+Buk, Buk
+Terima kasih
+Penyetel elektronik
+Satuan efek
+Efek paduan suara
+Bola basket memantul
+Bang
+Tampar, pukul
+Pukul, pukul
+Hancur, hancur
+Melanggar
+Memantul
+cambuk
+Tutup
+Goresan
+Mengikis
+Gosok
+Gulung
+Menghancurkan
+Remuk, berkerut
+Merobek
+Bip, bip
+Ping
+Ding
+Dentang
+Menjerit
+Berderit
+gemerisik
+desiran
+Gemerincing
+Mendesis
+Mengklik
+Klik-klak
+Gemuruh
+Celepuk
+Jingle, denting
+bersenandung
+Semangat
+boing
+Kegentingan
+Diam
+Gelombang sinus
+Harmonis
+Nada kicauan
+Efek suara
+Denyut nadi
+Di dalam, ruangan kecil
+Di dalam, ruangan atau aula besar
+Di dalam, ruang publik
+Di luar, perkotaan atau buatan manusia
+Di luar, pedesaan atau alam
+Gema
+Gema
+Kebisingan
+Kebisingan lingkungan
+Statis
+Listrik bersenandung
+Distorsi
+Nada samping
+hiruk-pikuk
+Kebisingan putih
+Kebisingan merah muda
+Berdenyut
+Getaran
+Televisi
+Radio
+Rekaman lapangan

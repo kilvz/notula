@@ -44,8 +44,8 @@ android {
         applicationId = "id.notula.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 30
-        versionName = "1.29"
+        versionCode = 32
+        versionName = "1.31"
 
         buildConfigField("boolean", "PERSONAL", personalBuild.toString())
         buildConfigField("String", "GITHUB_OWNER", "\"$ghOwner\"")
@@ -100,6 +100,12 @@ android {
         compose = true
         buildConfig = true
     }
+    lint {
+        // lintVital memakai Kotlin 1.9 bawaan AGP dan mengeluh soal metadata 2.1
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
         // libsherpa-onnx + libonnxruntime ikut dikompres agar APK tetap < 50 MB
