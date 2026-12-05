@@ -9,6 +9,7 @@ import id.notula.app.core.Prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -49,9 +50,10 @@ object Translator {
     suspend fun process(text: String, prefs: Prefs): String {
         if (!needsTranslation(text, prefs)) return text
         return withContext(Dispatchers.Default) {
-            runCatching { translateOnDevice(text, prefs.outputLanguage) }.getOrNull()
-                ?.takeIf { it.isNotBlank() }
-                ?: text
+            runCatching {
+                // jangan menahan transkripsi terlalu lama (mis. unduh model pertama kali)
+                withTimeoutOrNull(8_000) { translateOnDevice(text, prefs.outputLanguage) }
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: text
         }
     }
 

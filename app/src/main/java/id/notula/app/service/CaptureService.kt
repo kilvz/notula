@@ -102,6 +102,7 @@ class CaptureService : Service() {
     private var speech: SpeechRecognizer? = null
     private var mainHandler: Handler? = null
     private var timerJob: Job? = null
+    private var memoryJob: Job? = null
     private val records = mutableListOf<AudioRecord>()
 
     @Volatile private var running = false
@@ -187,6 +188,19 @@ class CaptureService : Service() {
             }
         }
 
+        // Pantau RAM; hentikan dengan rapi sebelum sistem membunuh aplikasi.
+        memoryJob = scope.launch {
+            while (isActive && running) {
+                delay(4_000)
+                val mem = MemoryGuard.info(this@CaptureService)
+                if (mem.availMb < 200) {
+                    SessionBus.fail("RAM menipis (${mem.availMb} MB). Sesi dihentikan agar tidak crash.")
+                    shutdown("RAM menipis")
+                    break
+                }
+            }
+        }
+
         if (needsDevice) {
             val code = intent?.getIntExtra(EXTRA_CODE, 0) ?: 0
             val data: Intent? = if (Build.VERSION.SDK_INT >= 33) {
@@ -249,27 +263,41 @@ class CaptureService : Service() {
         var memoryNote: String? = null
         val modelPath: String?
         if (prefs.engine == Engine.LOCAL) {
-            val best = MemoryGuard.bestInstalledModel(this, prefs)
-                ?: throw IllegalStateException(
-                    "Tidak ada model lokal yang bisa dipakai (${MemoryGuard.summary(this)}). " +
-                        "Bisa jadi RAM kurang atau berkas model tidak lengkap — unduh ulang Base Q5/Tiny."
+            if (prefs.localModelId == "custom" && prefs.customModelPath != null) {
+                modelPath = prefs.customModelPath
+            } else {
+                val choice = MemoryGuard.resolveLocalModel(this, prefs)
+                    ?: throw IllegalStateException(
+                        "Tidak ada model lokal yang bisa dipakai (${MemoryGuard.summary(this)}). " +
+                            "Tutup aplikasi lain atau pakai model yang lebih kecil (Base Q5/Tiny)."
+                    )
+                val file = LocalModels.fileFor(this, choice.id)
+                if (!LocalModels.isComplete(file, choice.id)) {
+                    throw IllegalStateException("Berkas model tidak lengkap. Unduh ulang model lokal di Pengaturan.")
+                }
+                modelPath = file?.absolutePath
+                memoryNote = choice.note
+                android.util.Log.d(
+                    "MemoryGuard",
+                    "preferred=${prefs.localModelId} chosen=${choice.id} avail=${MemoryGuard.info(this).availMb}MB"
                 )
-            val file = LocalModels.fileFor(this, best)
-            if (!LocalModels.isComplete(file, best)) {
-                throw IllegalStateException("Berkas model tidak lengkap. Unduh ulang model lokal di Pengaturan.")
             }
-            modelPath = file?.absolutePath
-            memoryNote = if (best != prefs.localModelId) {
-                "RAM terbatas — memakai ${LocalModels.byId(best)?.title ?: best}."
-            } else null
         } else if (prefs.engine == Engine.QWEN) {
-            val free = MemoryGuard.info(this).availMb
-            if (free < 1600) {
-                throw IllegalStateException(
-                    "RAM bebas hanya ${free} MB. Qwen butuh ±1,4 GB. Tutup aplikasi lain atau pakai Whisper."
-                )
+            val mem = MemoryGuard.info(this)
+            if (mem.availMb < 2200 || mem.totalMb < 5500) {
+                val localPrefs = prefs.copy(engine = Engine.LOCAL)
+                val fallback = MemoryGuard.resolveLocalModel(this, localPrefs)
+                    ?: throw IllegalStateException(
+                        "RAM tidak cukup untuk Qwen (bebas ${mem.availMb} MB) dan tidak ada model Whisper " +
+                            "yang muat. Tutup aplikasi lain."
+                    )
+                prefs = localPrefs
+                modelPath = LocalModels.fileFor(this, fallback.id)?.absolutePath
+                memoryNote = "RAM tidak cukup untuk Qwen — memakai Whisper " +
+                    (LocalModels.byId(fallback.id)?.title ?: fallback.id) + "."
+            } else {
+                modelPath = prefsStore.modelPath(prefs.engine)
             }
-            modelPath = prefsStore.modelPath(prefs.engine)
         } else {
             modelPath = prefsStore.modelPath(prefs.engine)
         }
@@ -349,7 +377,7 @@ class CaptureService : Service() {
 
         if (needsMic) {
             jobs += scope.launch {
-                val detector = if (prefs.soundDetection)
+                val detector = if (prefs.soundDetection && MemoryGuard.info(this@CaptureService).availMb > 250)
                     runCatching { SoundDetector(this@CaptureService, prefs.soundThreshold) }.getOrNull()
                 else null
                 try {
@@ -372,7 +400,7 @@ class CaptureService : Service() {
 
         if (needsDevice) {
             jobs += scope.launch {
-                val detector = if (prefs.soundDetection)
+                val detector = if (prefs.soundDetection && MemoryGuard.info(this@CaptureService).availMb > 250)
                     runCatching { SoundDetector(this@CaptureService, prefs.soundThreshold) }.getOrNull()
                 else null
                 try {
@@ -607,6 +635,17 @@ class CaptureService : Service() {
         while (running) delay(500)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (!running) return
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            scope.launch {
+                SessionBus.fail("Sistem membutuhkan RAM. Sesi dihentikan dengan aman.")
+                shutdown("RAM menipis")
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- stop
 
     private fun concat(parts: List<ShortArray>, total: Int): ShortArray {
@@ -640,6 +679,7 @@ class CaptureService : Service() {
             records.clear()
         }
         timerJob?.cancel()
+        memoryJob?.cancel()
         engine?.close()
         engine = null
         wakeLock?.let { runCatching { if (it.isHeld) it.release() } }

@@ -25,7 +25,7 @@ class SoundDetector(context: Context, private val threshold: Float = 0.35f) : Cl
     private var filled = 0
     private var sinceRun = 0
 
-    private val hop = 8_000 // ~0.5 detik
+    private val hop = 16_000 // ~1 detik (lebih ringan)
     private val cooldown = HashMap<String, Long>()
 
     init {

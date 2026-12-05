@@ -6,6 +6,13 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.27", listOf(
+                "Pilihan model tidak lagi dinaikkan otomatis (hanya turun)",
+                "Fallback Qwen ke Whisper dengan catatan yang jelas",
+                "Pemantauan RAM & penghentian aman sebelum crash"
+            )
+        ),
+        Entry(
             "1.26", listOf(
                 "Cek izin otomatis saat aplikasi dibuka/di-resume",
                 "Kartu Izin aplikasi + tombol minta izin"

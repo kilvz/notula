@@ -159,7 +159,22 @@ fun SettingsScreen(
                         selected = prefs.engine == engine ||
                             (engine == Engine.LOCAL && prefs.engine == Engine.QWEN),
                         onSelect = {
-                            History.prefs.update { it.copy(engine = engine) }
+                            if (engine == Engine.LOCAL) {
+                                val current = prefs.localModelId
+                                val currentOk = LocalModels.isComplete(
+                                    LocalModels.fileFor(ctx, current), current
+                                )
+                                val fallback = if (currentOk) current else {
+                                    val rec = LocalModels.recommended(ctx).id
+                                    if (LocalModels.isComplete(LocalModels.fileFor(ctx, rec), rec)) rec
+                                    else LocalModels.ALL.firstOrNull {
+                                        LocalModels.isComplete(LocalModels.fileFor(ctx, it.id), it.id)
+                                    }?.id ?: current
+                                }
+                                History.prefs.update { it.copy(engine = engine, localModelId = fallback) }
+                            } else {
+                                History.prefs.update { it.copy(engine = engine) }
+                            }
                         }
                     )
                 }
