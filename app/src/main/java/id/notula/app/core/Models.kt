@@ -164,6 +164,7 @@ data class Prefs(
     val overlayWidth: Int = 0,
     val overlayHeight: Int = 0,
     val soundDetection: Boolean = false,
+    val speakerId: Boolean = true,
     val soundThreshold: Float = 0.35f,
     val autoDownloadLocal: Boolean = true,
     val autoTuneDone: Boolean = false,
@@ -194,7 +195,13 @@ data class TranscriptLine(
     val offsetMs: Long,
     val source: SourceApp?,
     val engine: String,
-    val isSound: Boolean = false
+    val isSound: Boolean = false,
+    /** Nama pembicara ("Budi", "Suara Wanita", …). */
+    val speaker: String? = null,
+    val speakerGender: String? = null,
+    /** Embedding int8 base64 untuk belajar dari perubahan nama di transkrip. */
+    val speakerEmb: String? = null,
+    val speakerProfileId: String? = null
 )
 
 data class Session(

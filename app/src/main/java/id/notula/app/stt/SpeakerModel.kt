@@ -1,0 +1,111 @@
+package id.notula.app.stt
+
+import android.content.Context
+import id.notula.app.core.ModelPaths
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * Model speaker embedding (3D-Speaker CAM++ 16k) untuk mengenali suara siapa.
+ * ±30 MB, diunduh sekali ke folder model Notula lalu dipakai offline.
+ */
+object SpeakerModel {
+
+    const val REL = "speaker/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
+    const val URL =
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/" +
+            "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
+    private const val MIN_BYTES = 20L * 1024 * 1024
+
+    data class Progress(
+        val active: Boolean = false,
+        val downloaded: Long = 0,
+        val total: Long = 0,
+        val done: Boolean = false,
+        val error: String? = null
+    ) {
+        val fraction: Float
+            get() = if (total <= 0) 0f else (downloaded.toFloat() / total).coerceIn(0f, 1f)
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _progress = MutableStateFlow(Progress())
+    val progress: StateFlow<Progress> = _progress.asStateFlow()
+    private var job: Job? = null
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .build()
+
+    fun file(ctx: Context): File? =
+        ModelPaths.find(ctx, REL)?.takeIf { it.length() >= MIN_BYTES }
+
+    fun installed(ctx: Context): Boolean = file(ctx) != null
+
+    fun sizeMb(ctx: Context): Long =
+        (ModelPaths.find(ctx, REL)?.length() ?: 0L) / (1024 * 1024)
+
+    fun download(ctx: Context) {
+        if (job?.isActive == true) return
+        job = scope.launch { run(ctx.applicationContext) }
+    }
+
+    fun cancel() {
+        job?.cancel()
+        _progress.value = Progress()
+    }
+
+    private fun run(ctx: Context) {
+        val target = ModelPaths.target(ctx, REL)
+        val part = File(target.absolutePath + ".part")
+        runCatching {
+            target.parentFile?.mkdirs()
+            val have = if (part.exists()) part.length() else 0L
+            _progress.value = Progress(active = true, downloaded = have, total = 0)
+            val req = Request.Builder().url(URL)
+                .apply { if (have > 0) header("Range", "bytes=$have-") }
+                .build()
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) error("Unduhan gagal (HTTP ${res.code})")
+                val body = res.body ?: error("Respons kosong")
+                val append = have > 0 && res.code == 206
+                val start = if (append) have else 0L
+                if (!append && part.exists()) part.delete()
+                val total = if (body.contentLength() > 0) start + body.contentLength() else 0L
+                java.io.FileOutputStream(part, append).use { out ->
+                    body.byteStream().use { input ->
+                        val buf = ByteArray(256 * 1024)
+                        var read: Int
+                        var sum = 0L
+                        while (input.read(buf).also { read = it } > 0) {
+                            out.write(buf, 0, read)
+                            sum += read
+                            _progress.value = Progress(
+                                active = true, downloaded = start + sum, total = total
+                            )
+                        }
+                    }
+                }
+            }
+            if (part.length() < MIN_BYTES) error("Berkas model tidak lengkap")
+            if (target.exists()) target.delete()
+            if (!part.renameTo(target)) error("Gagal menyimpan model")
+            _progress.value = Progress(
+                active = false, downloaded = target.length(), total = target.length(), done = true
+            )
+        }.onFailure { t ->
+            _progress.value = Progress(active = false, error = t.message ?: "Gagal mengunduh model")
+        }
+    }
+}

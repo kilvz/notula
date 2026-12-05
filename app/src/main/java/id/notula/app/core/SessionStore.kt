@@ -37,7 +37,11 @@ class SessionStore(private val context: Context) {
                         offsetMs = l.optLong("offsetMs"),
                         source = src?.let { SourceApp(it.optString("pkg"), it.optString("label")) },
                         engine = l.optString("engine"),
-                        isSound = l.optBoolean("isSound", false)
+                        isSound = l.optBoolean("isSound", false),
+                        speaker = l.optString("speaker").takeIf { it.isNotBlank() },
+                        speakerGender = l.optString("speakerGender").takeIf { it.isNotBlank() },
+                        speakerEmb = l.optString("speakerEmb").takeIf { it.isNotBlank() },
+                        speakerProfileId = l.optString("speakerProfileId").takeIf { it.isNotBlank() }
                     )
                 }
                 list += Session(
@@ -84,6 +88,10 @@ class SessionStore(private val context: Context) {
                     lo.put("offsetMs", l.offsetMs)
                     lo.put("engine", l.engine)
                     lo.put("isSound", l.isSound)
+                    l.speaker?.let { lo.put("speaker", it) }
+                    l.speakerGender?.let { lo.put("speakerGender", it) }
+                    l.speakerEmb?.let { lo.put("speakerEmb", it) }
+                    l.speakerProfileId?.let { lo.put("speakerProfileId", it) }
                     l.source?.let { src ->
                         lo.put("source", JSONObject().put("pkg", src.pkg).put("label", src.label))
                     }

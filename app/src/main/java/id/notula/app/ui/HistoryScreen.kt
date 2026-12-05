@@ -51,9 +51,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.notula.app.core.History
-import id.notula.app.core.SessionBus
 import id.notula.app.core.CaptureStatus
 import id.notula.app.core.Session
+import id.notula.app.core.SessionBus
+import id.notula.app.core.TranscriptLine
+import id.notula.app.stt.SpeakerActions
 import id.notula.app.ui.theme.Coral
 import id.notula.app.ui.theme.Line
 import id.notula.app.ui.theme.Mint
@@ -129,7 +131,11 @@ fun HistoryScreen(onBack: () -> Unit) {
     }
 
     selected?.let { session ->
-        SessionDetail(session, onDismiss = { selected = null })
+        SessionDetail(
+            session = session,
+            onDismiss = { selected = null },
+            onUpdated = { selected = it }
+        )
     }
 }
 
@@ -172,11 +178,16 @@ private fun SessionCard(session: Session, onClick: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SessionDetail(session: Session, onDismiss: () -> Unit) {
+private fun SessionDetail(
+    session: Session,
+    onDismiss: () -> Unit,
+    onUpdated: (Session) -> Unit = {}
+) {
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var renameLine by remember { mutableStateOf<TranscriptLine?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -227,6 +238,10 @@ private fun SessionDetail(session: Session, onDismiss: () -> Unit) {
                                 Spacer(Modifier.width(8.dp))
                                 Text(it.label.ifBlank { "Mikrofon" }, color = Mint, fontSize = 10.sp)
                             }
+                            line.speaker?.let { spk ->
+                                Spacer(Modifier.width(8.dp))
+                                SpeakerBadge(spk, line.speakerGender) { renameLine = line }
+                            }
                         }
                         Spacer(Modifier.height(2.dp))
                         Text(
@@ -242,6 +257,21 @@ private fun SessionDetail(session: Session, onDismiss: () -> Unit) {
                 item { Spacer(Modifier.height(12.dp)) }
             }
         }
+    }
+
+    renameLine?.let { line ->
+        SpeakerRenameDialog(
+            initial = line.speaker.orEmpty(),
+            genderHint = line.speakerGender,
+            hasVoiceSample = line.speakerEmb != null,
+            onDismiss = { renameLine = null },
+            onConfirm = { name ->
+                renameLine = null
+                scope.launch {
+                    runCatching { onUpdated(SpeakerActions.applySession(session, line, name)) }
+                }
+            }
+        )
     }
 }
 
