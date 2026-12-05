@@ -329,7 +329,9 @@ class CaptureService : Service() {
                     }
                 }
             } else null
-            val diarizer = if (prefs.diarize) SessionDiarizer() else null
+            val diarizer = if (prefs.diarize) {
+                SessionDiarizer(prefs.diarizeThreshold)
+            } else null
             val batch = ArrayList<Segment>(4)
             while (true) {
                 val first = queue.receiveCatching().getOrNull() ?: break
