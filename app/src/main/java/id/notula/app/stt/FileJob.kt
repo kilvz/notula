@@ -80,6 +80,7 @@ object FileJob {
                 val speaker = if (prefs.speakerId) {
                     runCatching { SpeakerIdentifier(context) }.getOrNull()
                 } else null
+                val diarizer = if (prefs.diarize) SessionDiarizer() else null
                 var elapsedAudioMs = 0L
                 segments.forEachIndexed { index, seg ->
                     if (cancelled) {
@@ -100,15 +101,18 @@ object FileJob {
                             runCatching { it.identify(FloatArray(seg.size) { i -> seg[i] / 32768f }) }
                                 .getOrNull()
                         }
+                        val turn = guess?.let { g ->
+                            diarizer?.let { d -> runCatching { d.assign(g) }.getOrNull() }
+                        }
                         SessionBus.addLine(
                             text = out,
                             source = SourceApp("file", "Berkas audio"),
                             engine = engine.label,
                             audioOffsetMs = elapsedAudioMs,
-                            speaker = guess?.name,
-                            speakerGender = guess?.gender,
-                            speakerEmb = guess?.embB64,
-                            speakerProfileId = guess?.profile?.id
+                            speaker = turn?.name ?: guess?.name,
+                            speakerGender = turn?.gender ?: guess?.gender,
+                            speakerEmb = turn?.emb?.let { VoiceStore.encodeEmb(it) } ?: guess?.embB64,
+                            speakerProfileId = turn?.profileId ?: guess?.profile?.id
                         )
                     }
                     elapsedAudioMs += seg.size * 1000L / 16000

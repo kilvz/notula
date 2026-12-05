@@ -6,6 +6,13 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.35", listOf(
+                "Diarization ringan: pembicara tak dikenal otomatis dipisah jadi Pria 1, Wanita 2, Orang 1, …",
+                "Beri nama satu baris, semua baris pembicara yang sama ikut dinamai",
+                "Bisa dimatikan: Atur > Pembicara > Kelompokkan pembicara tak dikenal"
+            )
+        ),
+        Entry(
             "1.34", listOf(
                 "Kenali pembicara: label Suara Pria/Wanita otomatis dari pitch",
                 "Profil suara: beri nama pembicara di transkrip, aplikasi belajar dari sampel itu",

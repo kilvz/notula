@@ -19,11 +19,14 @@ object SpeakerActions {
         val emb = VoiceStore.decodeEmb(line.speakerEmb)
         val profile = History.voices.save(line.speakerProfileId, clean, line.speakerGender ?: "?", emb)
         val display = profile?.name ?: clean
+        line.speakerProfileId?.let { ClusterNames.put(it, display to profile?.id) }
         var changed = 0
         val updated = SessionBus.lines.value.map { l ->
-            val same = l.id == line.id || (profile != null &&
-                (l.speakerProfileId == profile.id ||
-                    VoiceStore.sameSpeaker(emb, VoiceStore.decodeEmb(l.speakerEmb))))
+            val same = l.id == line.id ||
+                (line.speakerProfileId != null && l.speakerProfileId == line.speakerProfileId) ||
+                (profile != null &&
+                    (l.speakerProfileId == profile.id ||
+                        VoiceStore.sameSpeaker(emb, VoiceStore.decodeEmb(l.speakerEmb))))
             if (!same) l else {
                 changed++
                 l.copy(
@@ -44,10 +47,13 @@ object SpeakerActions {
         val emb = VoiceStore.decodeEmb(line.speakerEmb)
         val profile = History.voices.save(line.speakerProfileId, clean, line.speakerGender ?: "?", emb)
         val display = profile?.name ?: clean
+        line.speakerProfileId?.let { ClusterNames.put(it, display to profile?.id) }
         val lines = session.lines.map { l ->
-            val same = l.id == line.id || (profile != null &&
-                (l.speakerProfileId == profile.id ||
-                    VoiceStore.sameSpeaker(emb, VoiceStore.decodeEmb(l.speakerEmb))))
+            val same = l.id == line.id ||
+                (line.speakerProfileId != null && l.speakerProfileId == line.speakerProfileId) ||
+                (profile != null &&
+                    (l.speakerProfileId == profile.id ||
+                        VoiceStore.sameSpeaker(emb, VoiceStore.decodeEmb(l.speakerEmb))))
             if (!same) l else l.copy(
                 speaker = display,
                 speakerProfileId = profile?.id ?: l.speakerProfileId,
