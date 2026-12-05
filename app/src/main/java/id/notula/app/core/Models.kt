@@ -154,6 +154,7 @@ data class Prefs(
     val overlayTextColor: Int = 0xFFFFFFFF.toInt(),
     val overlayBgAlpha: Float = 0.78f,
     val overlayBgColor: Int = 0xFF08080E.toInt(),
+    val overlayBubbleAlpha: Float = 0.6f,
     val overlayLines: Int = 3,
     val overlayCenter: Boolean = false,
     val overlayShowTime: Boolean = false,

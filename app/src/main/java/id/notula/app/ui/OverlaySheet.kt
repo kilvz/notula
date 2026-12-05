@@ -190,6 +190,12 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                 valueText = "${prefs.overlayLines} baris"
             ) { v -> History.prefs.update { it.copy(overlayLines = v.toInt()) } }
             SliderRow(
+                label = "Transparansi lingkaran",
+                value = prefs.overlayBubbleAlpha,
+                range = 0.15f..1f,
+                valueText = "${(prefs.overlayBubbleAlpha * 100).toInt()}%"
+            ) { v -> History.prefs.update { it.copy(overlayBubbleAlpha = v) } }
+            SliderRow(
                 label = "Kepekatan latar",
                 value = prefs.overlayBgAlpha,
                 range = 0.2f..1f,

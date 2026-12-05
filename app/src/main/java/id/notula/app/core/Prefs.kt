@@ -62,6 +62,7 @@ class PrefsStore(context: Context) {
             overlayTextColor = sp.getInt("overlay_text_color", 0xFFFFFFFF.toInt()),
             overlayBgAlpha = sp.getFloat("overlay_bg_alpha", 0.78f),
             overlayBgColor = sp.getInt("overlay_bg_color", 0xFF08080E.toInt()),
+            overlayBubbleAlpha = sp.getFloat("overlay_bubble_alpha", 0.6f),
             overlayLines = sp.getInt("overlay_lines", 3),
             overlayCenter = sp.getBoolean("overlay_center", false),
             overlayShowTime = sp.getBoolean("overlay_show_time", false),
@@ -118,6 +119,7 @@ class PrefsStore(context: Context) {
             putInt("overlay_text_color", p.overlayTextColor)
             putFloat("overlay_bg_alpha", p.overlayBgAlpha)
             putInt("overlay_bg_color", p.overlayBgColor)
+            putFloat("overlay_bubble_alpha", p.overlayBubbleAlpha)
             putInt("overlay_lines", p.overlayLines)
             putBoolean("overlay_center", p.overlayCenter)
             putBoolean("overlay_show_time", p.overlayShowTime)
