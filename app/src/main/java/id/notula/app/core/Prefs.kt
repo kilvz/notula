@@ -72,6 +72,7 @@ class PrefsStore(context: Context) {
             overlayWidth = sp.getInt("overlay_width", 0),
             overlayHeight = sp.getInt("overlay_height", 0),
             soundDetection = sp.getBoolean("sound_detection", false),
+            speakerId = sp.getBoolean("speaker_id", true),
             soundThreshold = sp.getFloat("sound_threshold", 0.35f),
             autoDownloadLocal = sp.getBoolean("auto_download_local", true),
             autoTuneDone = sp.getBoolean("auto_tune_done", false),
@@ -129,6 +130,7 @@ class PrefsStore(context: Context) {
             putInt("overlay_width", p.overlayWidth)
             putInt("overlay_height", p.overlayHeight)
             putBoolean("sound_detection", p.soundDetection)
+            putBoolean("speaker_id", p.speakerId)
             putFloat("sound_threshold", p.soundThreshold)
             putBoolean("auto_download_local", p.autoDownloadLocal)
             putBoolean("auto_tune_done", p.autoTuneDone)

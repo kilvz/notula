@@ -13,8 +13,10 @@ class NotulaApp : Application() {
         AppCtx.set(this)
         History.store = SessionStore(this)
         History.prefs = PrefsStore(this)
+        History.voices = id.notula.app.stt.VoiceStore(this)
         kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             runCatching { id.notula.app.core.ModelPaths.migrateToPublic(applicationContext) }
+            runCatching { History.voices.load() }
         }
     }
 }

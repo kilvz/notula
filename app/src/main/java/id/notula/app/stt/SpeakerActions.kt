@@ -1,0 +1,61 @@
+package id.notula.app.stt
+
+import id.notula.app.core.History
+import id.notula.app.core.Session
+import id.notula.app.core.SessionBus
+import id.notula.app.core.TranscriptLine
+
+/**
+ * Saat pengguna mengganti nama pembicara pada satu baris transkrip, aplikasi
+ * "belajar": embedding baris itu disimpan sebagai profil suara, dan baris lain
+ * yang suaranya mirip ikut diperbarui.
+ */
+object SpeakerActions {
+
+    /** Perbarui transkrip yang sedang berjalan. */
+    suspend fun applyLive(line: TranscriptLine, name: String): Int {
+        val clean = name.trim().take(40)
+        if (clean.isBlank()) return 0
+        val emb = VoiceStore.decodeEmb(line.speakerEmb)
+        val profile = History.voices.save(line.speakerProfileId, clean, line.speakerGender ?: "?", emb)
+        val display = profile?.name ?: clean
+        var changed = 0
+        val updated = SessionBus.lines.value.map { l ->
+            val same = l.id == line.id || (profile != null &&
+                (l.speakerProfileId == profile.id ||
+                    VoiceStore.sameSpeaker(emb, VoiceStore.decodeEmb(l.speakerEmb))))
+            if (!same) l else {
+                changed++
+                l.copy(
+                    speaker = display,
+                    speakerProfileId = profile?.id ?: l.speakerProfileId,
+                    speakerGender = profile?.gender?.takeIf { it != "?" } ?: l.speakerGender
+                )
+            }
+        }
+        if (changed > 0) SessionBus.setLines(updated)
+        return changed
+    }
+
+    /** Perbarui satu sesi tersimpan di riwayat. */
+    suspend fun applySession(session: Session, line: TranscriptLine, name: String): Session {
+        val clean = name.trim().take(40)
+        if (clean.isBlank()) return session
+        val emb = VoiceStore.decodeEmb(line.speakerEmb)
+        val profile = History.voices.save(line.speakerProfileId, clean, line.speakerGender ?: "?", emb)
+        val display = profile?.name ?: clean
+        val lines = session.lines.map { l ->
+            val same = l.id == line.id || (profile != null &&
+                (l.speakerProfileId == profile.id ||
+                    VoiceStore.sameSpeaker(emb, VoiceStore.decodeEmb(l.speakerEmb))))
+            if (!same) l else l.copy(
+                speaker = display,
+                speakerProfileId = profile?.id ?: l.speakerProfileId,
+                speakerGender = profile?.gender?.takeIf { it != "?" } ?: l.speakerGender
+            )
+        }
+        val updated = session.copy(lines = lines)
+        History.store.save(updated)
+        return updated
+    }
+}

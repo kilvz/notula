@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -65,6 +66,8 @@ import id.notula.app.core.Engine
 import id.notula.app.core.History
 import id.notula.app.core.Prefs
 import id.notula.app.core.SessionBus
+import id.notula.app.core.TranscriptLine
+import id.notula.app.stt.SpeakerActions
 import id.notula.app.service.CaptureService
 import id.notula.app.ui.theme.Amber
 import id.notula.app.ui.theme.Coral
@@ -80,6 +83,7 @@ import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
 import id.notula.app.util.Fmt
 import id.notula.app.util.toImageBitmap
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -110,6 +114,8 @@ fun LiveScreen(
     val fileJob by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     var confirmClear by remember { mutableStateOf(false) }
+    var renameLine by remember { mutableStateOf<TranscriptLine?>(null) }
+    val scope = rememberCoroutineScope()
 
     val running = status == CaptureStatus.RUNNING || status == CaptureStatus.STARTING
     val fileBusy = fileJob.active
@@ -397,7 +403,12 @@ fun LiveScreen(
                                 }.getOrNull()
                             }
                         }
-                        TranscriptRow(line = line, prefs = prefs, appIcon = icon)
+                        TranscriptRow(
+                            line = line,
+                            prefs = prefs,
+                            appIcon = icon,
+                            onSpeakerClick = { renameLine = line }
+                        )
                     }
                 }
             }
@@ -501,6 +512,19 @@ fun LiveScreen(
                     .padding(bottom = 10.dp)
             )
         }
+    }
+
+    renameLine?.let { line ->
+        SpeakerRenameDialog(
+            initial = line.speaker.orEmpty(),
+            genderHint = line.speakerGender,
+            hasVoiceSample = line.speakerEmb != null,
+            onDismiss = { renameLine = null },
+            onConfirm = { name ->
+                renameLine = null
+                scope.launch { runCatching { SpeakerActions.applyLive(line, name) } }
+            }
+        )
     }
 
     if (confirmClear) {

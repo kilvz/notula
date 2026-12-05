@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -343,7 +344,38 @@ fun SourceBadge(text: String, icon: ImageBitmap? = null, color: Color = Mint) {
 }
 
 @Composable
-fun TranscriptRow(line: TranscriptLine, prefs: Prefs, appIcon: ImageBitmap? = null, isLast: Boolean = false) {
+fun SpeakerBadge(
+    name: String,
+    gender: String? = null,
+    onClick: (() -> Unit)? = null
+) {
+    val color = when (gender?.uppercase()) {
+        "W" -> VioletSoft
+        "M" -> Mint
+        else -> TextMid
+    }
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(color.copy(alpha = 0.10f))
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Rounded.Person, null, tint = color, modifier = Modifier.size(11.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(name, color = color, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+@Composable
+fun TranscriptRow(
+    line: TranscriptLine,
+    prefs: Prefs,
+    appIcon: ImageBitmap? = null,
+    isLast: Boolean = false,
+    onSpeakerClick: (() -> Unit)? = null
+) {
     if (line.isSound) {
         Row(
             Modifier
@@ -394,6 +426,10 @@ fun TranscriptRow(line: TranscriptLine, prefs: Prefs, appIcon: ImageBitmap? = nu
                         icon = appIcon,
                         color = if (src.pkg.isBlank()) VioletSoft else Mint
                     )
+                    Spacer(Modifier.width(6.dp))
+                }
+                line.speaker?.let { spk ->
+                    SpeakerBadge(spk, line.speakerGender, onSpeakerClick)
                     Spacer(Modifier.width(6.dp))
                 }
                 Spacer(Modifier.weight(1f))

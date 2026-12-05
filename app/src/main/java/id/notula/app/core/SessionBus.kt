@@ -102,7 +102,16 @@ object SessionBus {
     fun setSource(app: SourceApp?) { _sourceApp.value = app }
     fun setInterim(text: String) { _interim.value = text }
 
-    fun addLine(text: String, source: SourceApp?, engine: String, audioOffsetMs: Long? = null) {
+    fun addLine(
+        text: String,
+        source: SourceApp?,
+        engine: String,
+        audioOffsetMs: Long? = null,
+        speaker: String? = null,
+        speakerGender: String? = null,
+        speakerEmb: String? = null,
+        speakerProfileId: String? = null
+    ) {
         val clean = text.trim()
         if (clean.isBlank()) return
         val start = _startedAt.value ?: System.currentTimeMillis()
@@ -112,7 +121,11 @@ object SessionBus {
             timeMs = System.currentTimeMillis(),
             offsetMs = audioOffsetMs ?: (System.currentTimeMillis() - start).coerceAtLeast(0),
             source = source ?: _sourceApp.value,
-            engine = engine
+            engine = engine,
+            speaker = speaker,
+            speakerGender = speakerGender,
+            speakerEmb = speakerEmb,
+            speakerProfileId = speakerProfileId
         )
         _lines.value = _lines.value + line
         _interim.value = ""

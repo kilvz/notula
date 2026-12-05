@@ -4,4 +4,5 @@ package id.notula.app.core
 object History {
     lateinit var store: SessionStore
     lateinit var prefs: PrefsStore
+    lateinit var voices: id.notula.app.stt.VoiceStore
 }
