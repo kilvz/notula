@@ -488,20 +488,30 @@ fun IconChip(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     tone: Color = VioletSoft,
     onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
 ) {
     Row(
-        Modifier
+        modifier
             .clip(RoundedCornerShape(12.dp))
             .background(Surface2.copy(alpha = 0.8f))
             .border(1.dp, Line.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
             .padding(contentPadding),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
     ) {
-        Icon(icon, null, tint = tone, modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(text, color = TextHigh, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Icon(icon, null, tint = tone, modifier = Modifier.size(13.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text,
+            color = TextHigh,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            softWrap = false
+        )
     }
 }
 
