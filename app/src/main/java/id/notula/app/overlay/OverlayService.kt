@@ -253,13 +253,14 @@ class OverlayService : Service() {
         val grip = TextView(this).apply {
             text = "◢"
             setTextColor(Color.parseColor("#7C7B96"))
-            textSize = 14f
+            textSize = 15f
+            alpha = 0.7f
             gravity = Gravity.END
             setPadding(0, dp(1), 0, 0)
         }
         card.addView(grip, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(16)
+            dp(22)
         ).apply { gravity = Gravity.END })
         makeResizable(card, grip)
 
@@ -301,9 +302,12 @@ class OverlayService : Service() {
         val p = params ?: return
         expanded = true
         // pastikan panel tidak keluar layar
-        val screenW = resources.displayMetrics.widthPixels
-        if (p.x + panelWidthPx > screenW - dp(8)) {
-            p.x = (screenW - panelWidthPx - dp(8)).coerceAtLeast(dp(4))
+        val metrics = resources.displayMetrics
+        if (p.x + panelWidthPx > metrics.widthPixels - dp(8)) {
+            p.x = (metrics.widthPixels - panelWidthPx - dp(8)).coerceAtLeast(dp(4))
+        }
+        if (panelHeightPx > 0 && p.y + panelHeightPx + dp(56) > metrics.heightPixels) {
+            p.y = (metrics.heightPixels - panelHeightPx - dp(56)).coerceAtLeast(dp(4))
         }
         runCatching { wm.updateViewLayout(root, p) }
 
@@ -345,45 +349,89 @@ class OverlayService : Service() {
     private fun makeResizable(card: LinearLayout, grip: View) {
         var startW = 0
         var startH = 0
-        var startX = 0f
-        var startY = 0f
-        val metrics = resources.displayMetrics
-        val minW = dp(200)
-        val maxW = metrics.widthPixels - dp(16)
-        val minH = dp(72)
-        val maxH = (metrics.heightPixels * 0.7f).toInt()
+        var startRawX = 0f
+        var startRawY = 0f
+        var moved = false
+        var lastTapAt = 0L
+
+        fun layoutNow() {
+            root?.requestLayout()
+            val p = params ?: return
+            runCatching { wm.updateViewLayout(root, p) }
+        }
 
         grip.setOnTouchListener { v, event ->
-            when (event.action) {
+            val p = params ?: return@setOnTouchListener false
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startW = card.width
                     startH = card.height
-                    startX = event.rawX
-                    startY = event.rawY
+                    startRawX = event.rawX
+                    startRawY = event.rawY
+                    moved = false
                     v.parent?.requestDisallowInterceptTouchEvent(true)
+                    // pastikan animasi tidak menyisakan skala
+                    card.animate().cancel()
+                    card.scaleX = 1f
+                    card.scaleY = 1f
+                    card.translationY = 0f
+                    card.alpha = 1f
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val w = (startW + (event.rawX - startX)).toInt().coerceIn(minW, maxW)
-                    val h = (startH + (event.rawY - startY)).toInt().coerceIn(minH, maxH)
-                    card.layoutParams = (card.layoutParams as LinearLayout.LayoutParams).apply {
-                        width = w
-                        height = h
+                    val dx = event.rawX - startRawX
+                    val dy = event.rawY - startRawY
+                    if (kotlin.math.abs(dx) > dp(4) || kotlin.math.abs(dy) > dp(4)) moved = true
+                    val metrics = resources.displayMetrics
+                    val minW = dp(200)
+                    val minH = dp(72)
+                    // jangan sampai panel (dan grip) keluar layar
+                    val maxW = (metrics.widthPixels - p.x - dp(10)).coerceAtLeast(minW)
+                    val maxH = (metrics.heightPixels - p.y - dp(58)).coerceAtLeast(minH)
+                    val w = (startW + dx).toInt().coerceIn(minW, maxW)
+                    val h = (startH + dy).toInt().coerceIn(minH, maxH)
+                    card.layoutParams = LinearLayout.LayoutParams(w, h).apply {
+                        topMargin = dp(6)
                     }
                     panelWidthPx = w
                     panelHeightPx = h
-                    card.requestLayout()
+                    layoutNow()
                     true
                 }
-                MotionEvent.ACTION_UP -> {
-                    History.prefs.update {
-                        it.copy(overlayWidth = panelWidthPx, overlayHeight = panelHeightPx)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                    if (moved) {
+                        History.prefs.update {
+                            it.copy(overlayWidth = panelWidthPx, overlayHeight = panelHeightPx)
+                        }
+                        layoutNow()
+                    } else {
+                        // ketuk dua kali pada grip = kembalikan ukuran awal
+                        val now = System.currentTimeMillis()
+                        if (now - lastTapAt < 350) resetPanelSize(card)
+                        lastTapAt = now
                     }
                     true
                 }
                 else -> false
             }
         }
+    }
+
+    private fun resetPanelSize(card: LinearLayout) {
+        val w = dp(300)
+        panelWidthPx = w
+        panelHeightPx = 0
+        (card.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            lp.width = w
+            lp.height = LinearLayout.LayoutParams.WRAP_CONTENT
+            card.layoutParams = lp
+        }
+        History.prefs.update { it.copy(overlayWidth = w, overlayHeight = 0) }
+        root?.requestLayout()
+        val p = params ?: return
+        runCatching { wm.updateViewLayout(root, p) }
+        render()
     }
 
     // ------------------------------------------------------------------ drag

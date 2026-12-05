@@ -41,15 +41,18 @@ class SpeakerIdentifier(context: Context) : Closeable {
         )
     }.getOrNull()
 
-    val hasModel: Boolean get() = extractor != null
+    val hasModel: Boolean get() = extractor != null && !closed
+
+    @Volatile private var closed = false
 
     /**
      * Analisis segmen 16 kHz mono. Selalu mencoba gender; identitas hanya
      * bila model tersedia dan audio cukup panjang.
      */
+    @Synchronized
     fun identify(pcm: FloatArray): SpeakerGuess {
         val gender = genderOf(pcm)
-        val emb = if (extractor != null && pcm.size >= 16000) embedding(pcm) else null
+        val emb = if (extractor != null && !closed && pcm.size >= 16000) embedding(pcm) else null
         val profile = emb?.let { History.voices.match(it) }
         return SpeakerGuess(profile = profile, gender = profile?.gender ?: gender, emb = emb)
     }
@@ -65,7 +68,10 @@ class SpeakerIdentifier(context: Context) : Closeable {
         }
     }.getOrNull()
 
+    @Synchronized
     override fun close() {
+        if (closed) return
+        closed = true
         runCatching { extractor?.release() }
     }
 
