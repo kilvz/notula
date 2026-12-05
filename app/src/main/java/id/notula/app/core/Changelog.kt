@@ -6,6 +6,12 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.32", listOf(
+                "Overlay baru: lingkaran kecil transparan tetap tampil di aplikasi",
+                "Panel teks mengembang dari lingkaran dengan animasi halus"
+            )
+        ),
+        Entry(
             "1.31", listOf("Perbaikan istilah label bunyi (child speech = suara anak, dll.)")
         ),
         Entry(

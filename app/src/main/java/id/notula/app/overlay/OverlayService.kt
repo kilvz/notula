@@ -1,18 +1,16 @@
 package id.notula.app.overlay
 
+import android.Manifest
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
-import android.widget.Toast
-import androidx.core.content.ContextCompat
-import android.Manifest
-import android.content.pm.PackageManager
 import android.provider.Settings
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -23,18 +21,21 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import id.notula.app.MainActivity
 import id.notula.app.R
+import id.notula.app.core.CaptureMode
 import id.notula.app.core.CaptureStatus
 import id.notula.app.core.History
 import id.notula.app.core.Prefs
 import id.notula.app.core.SessionBus
-import id.notula.app.core.CaptureMode
 import id.notula.app.service.CaptureService
 import id.notula.app.ui.Fonts
 import id.notula.app.util.Fmt
@@ -43,21 +44,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 object OverlayState {
     val active = MutableStateFlow(false)
-
-    /** true saat aplikasi Notula sendiri sedang terbuka. */
     val appVisible = MutableStateFlow(false)
 }
 
 /**
- * Caption mengambang di atas aplikasi lain: cocok untuk menonton film/video.
- * Bisa dipindah, diatur huruf/ukuran/warnanya, dan disembunyikan tanpa menutup transkripsi.
+ * Overlay satu kesatuan: lingkaran kecil transparan + panel teks yang
+ * mengembang dari lingkaran saat diketuk.
  */
 class OverlayService : Service() {
 
@@ -75,16 +73,18 @@ class OverlayService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var wm: WindowManager
+    private var root: LinearLayout? = null
     private var bubble: FrameLayout? = null
     private var panel: LinearLayout? = null
     private var captionView: TextView? = null
-    private var recButton: TextView? = null
     private var dotView: View? = null
-    private var prefs: Prefs = Prefs()
-    private var panelVisible = true
+    private var recButton: TextView? = null
+    private var params: WindowManager.LayoutParams? = null
 
-    private var bubbleParams: WindowManager.LayoutParams? = null
-    private var panelParams: WindowManager.LayoutParams? = null
+    private var prefs: Prefs = Prefs()
+    private var expanded = false
+    private var panelWidthPx = 0
+    private var panelHeightPx = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -96,26 +96,21 @@ class OverlayService : Service() {
         }
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         prefs = History.prefs.prefs
-        buildBubble()
-        buildPanel()
+        panelWidthPx = if (prefs.overlayWidth in dp(200)..(resources.displayMetrics.widthPixels - dp(24)))
+            prefs.overlayWidth else dp(300)
+        panelHeightPx = if (prefs.overlayHeight > dp(70)) prefs.overlayHeight else 0
+
+        build()
         OverlayState.active.value = true
 
         scope.launch {
-            combine(SessionBus.lines, SessionBus.interim, SessionBus.statusText) { lines, interim, status ->
-                Triple(lines, interim, status)
-            }.collect {
-                withContext(Dispatchers.Main) { render() }
-            }
+            combine(SessionBus.lines, SessionBus.interim, SessionBus.statusText) { a, b, c ->
+                Triple(a, b, c)
+            }.collect { withContext(Dispatchers.Main) { render() } }
         }
         scope.launch {
-            SessionBus.status.collect { st -> withContext(Dispatchers.Main) { updateRecButton(st) } }
-        }
-        scope.launch {
-            OverlayState.appVisible.collect { visible ->
-                withContext(Dispatchers.Main) {
-                    bubble?.visibility = if (visible) View.GONE else View.VISIBLE
-                    panel?.visibility = if (visible || !panelVisible) View.GONE else View.VISIBLE
-                }
+            SessionBus.status.collect { st ->
+                withContext(Dispatchers.Main) { updateRecButton(st) }
             }
         }
         scope.launch {
@@ -128,7 +123,6 @@ class OverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "stop") {
-            prefs = History.prefs.prefs
             History.prefs.update { it.copy(overlayEnabled = false) }
             stopSelf()
             return START_NOT_STICKY
@@ -136,57 +130,46 @@ class OverlayService : Service() {
         return START_STICKY
     }
 
-    // ------------------------------------------------------------------ bubble
+    // ------------------------------------------------------------------ build
 
-    private fun buildBubble() {
-        val size = dp(54)
-        val root = FrameLayout(this)
-        val bg = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(Color.parseColor("#8B6CFF"), Color.parseColor("#6EE7C8"))
-        ).apply { shape = GradientDrawable.OVAL }
-        root.background = bg
-
-        val icon = ImageView(this)
-        icon.setImageResource(R.drawable.ic_stat_wave)
-        icon.setColorFilter(Color.WHITE)
-        val ip = FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)
-        root.addView(icon, ip)
-
-        val p = WindowManager.LayoutParams(
-            size, size,
-            overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = if (prefs.overlayX > 0) prefs.overlayX else dp(12)
-            y = if (prefs.overlayY > 0) prefs.overlayY else dp(180)
+    private fun build() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.START
         }
-        bubbleParams = p
-        attachDrag(
-            root, p,
-            onTap = { togglePanel() },
-            onLongPress = { toggleRecording() },
-            onDragEnd = { saveBubblePosition() }
-        )
-        wm.addView(root, p)
-        bubble = root
-    }
 
-    private fun saveBubblePosition() {
-        val p = bubbleParams ?: return
-        History.prefs.update { it.copy(overlayX = p.x, overlayY = p.y) }
-    }
+        // ---------------- lingkaran kecil (tetap terlihat) ----------------
+        val circle = FrameLayout(this).apply {
+            val size = dp(44)
+            layoutParams = LinearLayout.LayoutParams(size, size)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#8B6CFF"), Color.parseColor("#6EE7C8"))
+            ).apply {
+                shape = GradientDrawable.OVAL
+                alpha = 150 // transparan agar tidak mengganggu film
+            }
+            alpha = 0.75f
+        }
+        val icon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_stat_wave)
+            setColorFilter(Color.WHITE)
+            alpha = 0.95f
+        }
+        circle.addView(icon, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+        bubble = circle
 
-    // ------------------------------------------------------------------ panel
-
-    private fun buildPanel() {
+        // ---------------- panel teks (mengembang dari lingkaran) ----------------
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(11), dp(14), dp(13))
+            setPadding(dp(13), dp(10), dp(13), dp(11))
             background = panelBackground()
+            visibility = View.GONE
+            alpha = 0f
+            layoutParams = LinearLayout.LayoutParams(
+                panelWidthPx,
+                if (panelHeightPx > 0) panelHeightPx else LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
         }
 
         val header = LinearLayout(this).apply {
@@ -194,8 +177,7 @@ class OverlayService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val dot = View(this)
-        val dp6 = dp(6)
-        header.addView(dot, LinearLayout.LayoutParams(dp6, dp6).apply { marginEnd = dp(6) })
+        header.addView(dot, LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(6) })
         dotView = dot
 
         val title = TextView(this).apply {
@@ -207,25 +189,23 @@ class OverlayService : Service() {
         }
         header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        fun toolButton(label: String, size: Float = 12f, action: () -> Unit): TextView =
+        fun tool(label: String, size: Float = 11.5f, action: () -> Unit): TextView =
             TextView(this).apply {
                 text = label
                 setTextColor(Color.parseColor("#B9A6FF"))
                 textSize = size
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setPadding(dp(7), dp(4), dp(7), dp(4))
+                setPadding(dp(6), dp(4), dp(6), dp(4))
                 setOnClickListener { action() }
             }
 
-        header.addView(toolButton("A−") {
-            val next = (prefs.overlayFontSize - 2f).coerceAtLeast(10f)
-            History.prefs.update { it.copy(overlayFontSize = next) }
+        header.addView(tool("A−") {
+            History.prefs.update { it.copy(overlayFontSize = (prefs.overlayFontSize - 2f).coerceAtLeast(10f)) }
         })
-        header.addView(toolButton("A+") {
-            val next = (prefs.overlayFontSize + 2f).coerceAtMost(40f)
-            History.prefs.update { it.copy(overlayFontSize = next) }
+        header.addView(tool("A+") {
+            History.prefs.update { it.copy(overlayFontSize = (prefs.overlayFontSize + 2f).coerceAtMost(40f)) }
         })
-        header.addView(toolButton("Aa", 11f) {
+        header.addView(tool("Aa", 10.5f) {
             val choices = Fonts.choices
             val idx = choices.indexOfFirst { it.id == prefs.overlayFontId }
             val next = choices[(idx + 1).coerceAtLeast(0) % choices.size]
@@ -233,49 +213,40 @@ class OverlayService : Service() {
             Toast.makeText(this, "Font: ${next.title}", Toast.LENGTH_SHORT).show()
         })
 
-        val record = TextView(this).apply {
+        val rec = TextView(this).apply {
             text = "REC"
             setTextColor(Color.parseColor("#6EE7C8"))
             textSize = 9.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             letterSpacing = 0.08f
-            setPadding(dp(9), dp(5), dp(9), dp(5))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(9).toFloat()
-                setColor(Color.parseColor("#1A6EE7C8"))
-                setStroke(dp(1), Color.parseColor("#556EE7C8"))
-            }
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            background = pillBackground(false)
             setOnClickListener { toggleRecording() }
         }
-        recButton = record
-        header.addView(
-            record,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(4) }
-        )
+        recButton = rec
+        header.addView(rec, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { marginEnd = dp(2) })
 
         val close = TextView(this).apply {
             text = "×"
             setTextColor(Color.parseColor("#8B8AA6"))
             textSize = 18f
-            setPadding(dp(8), 0, dp(2), 0)
+            setPadding(dp(7), 0, dp(2), 0)
             setOnClickListener {
                 History.prefs.update { it.copy(overlayEnabled = false) }
                 stopSelf()
             }
         }
         header.addView(close)
-
         card.addView(header)
-        val spacer = View(this)
-        card.addView(spacer, LinearLayout.LayoutParams(1, dp(6)))
+        card.addView(View(this), LinearLayout.LayoutParams(1, dp(5)))
 
         val caption = TextView(this).apply {
             setTextColor(Color.WHITE)
-            textSize = 17f
-            maxLines = 3
+            textSize = 16.5f
+            maxLines = if (panelHeightPx > 0) 12 else 3
             ellipsize = android.text.TextUtils.TruncateAt.END
             setLineSpacing(dp(3).toFloat(), 1f)
             setShadowLayer(7f, 0f, 1f, Color.parseColor("#CC000000"))
@@ -289,48 +260,183 @@ class OverlayService : Service() {
         val grip = TextView(this).apply {
             text = "◢"
             setTextColor(Color.parseColor("#7C7B96"))
-            textSize = 15f
+            textSize = 14f
             gravity = Gravity.END
-            setPadding(0, dp(2), 0, 0)
+            setPadding(0, dp(1), 0, 0)
         }
-        card.addView(
-            grip,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(18)
-            ).apply { gravity = Gravity.END }
-        )
+        card.addView(grip, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(16)
+        ).apply { gravity = Gravity.END })
         makeResizable(card, grip)
 
-        val maxW = resources.displayMetrics.widthPixels - dp(24)
-        val width = if (prefs.overlayWidth in dp(160)..maxW) prefs.overlayWidth else maxW
-        val height = if (prefs.overlayHeight > dp(70)) prefs.overlayHeight
-        else WindowManager.LayoutParams.WRAP_CONTENT
+        panel = card
+        container.addView(circle)
+        container.addView(card)
+
         val p = WindowManager.LayoutParams(
-            width,
-            height,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(12)
-            y = if (prefs.overlayPanelY > 0) prefs.overlayPanelY
-            else (resources.displayMetrics.heightPixels * 0.62f).toInt()
+            x = if (prefs.overlayX > 0) prefs.overlayX else dp(12)
+            y = if (prefs.overlayY > 0) prefs.overlayY else dp(180)
         }
-        panelParams = p
-        attachDrag(card, p, onDragEnd = { savePanelPosition() })
-        wm.addView(card, p)
-        panel = card
+        params = p
+
+        attachDrag(circle, onTap = { togglePanel() }, onLongPress = { toggleRecording() })
+
+        wm.addView(container, p)
+        root = container
+
         applyStyle()
         render()
     }
 
-    private fun savePanelPosition() {
-        val p = panelParams ?: return
-        History.prefs.update { it.copy(overlayPanelY = p.y) }
+    // ------------------------------------------------------------------ panel
+
+    private fun togglePanel() {
+        if (expanded) collapse() else expand()
     }
+
+    private fun expand() {
+        val card = panel ?: return
+        val p = params ?: return
+        expanded = true
+        // pastikan panel tidak keluar layar
+        val screenW = resources.displayMetrics.widthPixels
+        if (p.x + panelWidthPx > screenW - dp(8)) {
+            p.x = (screenW - panelWidthPx - dp(8)).coerceAtLeast(dp(4))
+        }
+        runCatching { wm.updateViewLayout(root, p) }
+
+        card.visibility = View.VISIBLE
+        card.alpha = 0f
+        card.translationY = -dp(10).toFloat()
+        card.scaleX = 0.92f
+        card.scaleY = 0.72f
+        card.pivotX = 0f
+        card.pivotY = 0f
+        card.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(220)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+    }
+
+    private fun collapse() {
+        val card = panel ?: return
+        expanded = false
+        card.animate()
+            .alpha(0f)
+            .translationY(-dp(8).toFloat())
+            .scaleX(0.92f)
+            .scaleY(0.7f)
+            .setDuration(170)
+            .withEndAction { if (!expanded) card.visibility = View.GONE }
+            .start()
+    }
+
+    private fun savePosition() {
+        val p = params ?: return
+        History.prefs.update { it.copy(overlayX = p.x, overlayY = p.y) }
+    }
+
+    private fun makeResizable(card: LinearLayout, grip: View) {
+        var startW = 0
+        var startH = 0
+        var startX = 0f
+        var startY = 0f
+        val metrics = resources.displayMetrics
+        val minW = dp(200)
+        val maxW = metrics.widthPixels - dp(16)
+        val minH = dp(72)
+        val maxH = (metrics.heightPixels * 0.7f).toInt()
+
+        grip.setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startW = card.width
+                    startH = card.height
+                    startX = event.rawX
+                    startY = event.rawY
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val w = (startW + (event.rawX - startX)).toInt().coerceIn(minW, maxW)
+                    val h = (startH + (event.rawY - startY)).toInt().coerceIn(minH, maxH)
+                    card.layoutParams = (card.layoutParams as LinearLayout.LayoutParams).apply {
+                        width = w
+                        height = h
+                    }
+                    panelWidthPx = w
+                    panelHeightPx = h
+                    card.requestLayout()
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    History.prefs.update {
+                        it.copy(overlayWidth = panelWidthPx, overlayHeight = panelHeightPx)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ drag
+
+    private fun attachDrag(view: View, onTap: (() -> Unit)? = null, onLongPress: (() -> Unit)? = null) {
+        var startX = 0
+        var startY = 0
+        var touchX = 0f
+        var touchY = 0f
+        var moved = false
+        var downAt = 0L
+
+        view.setOnTouchListener { _, event ->
+            val p = params ?: return@setOnTouchListener false
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = p.x
+                    startY = p.y
+                    touchX = event.rawX
+                    touchY = event.rawY
+                    moved = false
+                    downAt = System.currentTimeMillis()
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - touchX).toInt()
+                    val dy = (event.rawY - touchY).toInt()
+                    if (kotlin.math.abs(dx) > dp(5) || kotlin.math.abs(dy) > dp(5)) moved = true
+                    p.x = startX + dx
+                    p.y = startY + dy
+                    runCatching { wm.updateViewLayout(root, p) }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val held = System.currentTimeMillis() - downAt
+                    if (moved) savePosition()
+                    else if (held >= 500 && onLongPress != null) onLongPress()
+                    else onTap?.invoke()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ style
 
     private fun panelBackground(): GradientDrawable {
         val alpha = (prefs.overlayBgAlpha.coerceIn(0.15f, 1f) * 255).toInt()
@@ -338,33 +444,39 @@ class OverlayService : Service() {
         val r = (base shr 16) and 0xFF
         val g = (base shr 8) and 0xFF
         val b = base and 0xFF
-        val stroke = Color.argb(
-            (alpha * 0.6f).toInt(),
-            (r + 90).coerceAtMost(255),
-            (g + 80).coerceAtMost(255),
-            (b + 130).coerceAtMost(255)
-        )
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(16).toFloat()
             setColor(Color.argb(alpha, r, g, b))
-            setStroke(dp(1), stroke)
+            setStroke(
+                dp(1),
+                Color.argb(
+                    (alpha * 0.6f).toInt(),
+                    (r + 90).coerceAtMost(255),
+                    (g + 80).coerceAtMost(255),
+                    (b + 130).coerceAtMost(255)
+                )
+            )
         }
+    }
+
+    private fun pillBackground(running: Boolean): GradientDrawable = GradientDrawable().apply {
+        cornerRadius = dp(9).toFloat()
+        setColor(Color.parseColor(if (running) "#1AFF7A9A" else "#1A6EE7C8"))
+        setStroke(
+            dp(1),
+            Color.parseColor(if (running) "#66FF7A9A" else "#556EE7C8")
+        )
     }
 
     private fun applyStyle() {
         val caption = captionView ?: return
-        val tf = fontTypeface(prefs.overlayFontId, prefs.overlayFontWeight)
-        caption.typeface = tf
+        caption.typeface = fontTypeface(prefs.overlayFontId, prefs.overlayFontWeight)
         caption.textSize = prefs.overlayFontSize.coerceIn(10f, 40f)
-        caption.maxLines = if (prefs.overlayHeight > 0) 12 else prefs.overlayLines.coerceIn(1, 6)
+        caption.maxLines = if (panelHeightPx > 0) 12 else prefs.overlayLines.coerceIn(1, 6)
         caption.setTextColor(prefs.overlayTextColor)
         caption.gravity = if (prefs.overlayCenter) Gravity.CENTER_HORIZONTAL else Gravity.START
         panel?.background = panelBackground()
-        dotView?.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(if (SessionBus.status.value == CaptureStatus.RUNNING) Color.parseColor("#6EE7C8") else Color.parseColor("#6E6D86"))
-        }
         render()
     }
 
@@ -383,18 +495,19 @@ class OverlayService : Service() {
 
     private fun render() {
         val caption = captionView ?: return
-        val lines = SessionBus.lines.value.takeLast(prefs.overlayLines.coerceIn(1, 6))
+        val lines = SessionBus.lines.value.takeLast(
+            if (panelHeightPx > 0) 12 else prefs.overlayLines.coerceIn(1, 6)
+        )
         val interim = SessionBus.interim.value
         val sb = SpannableStringBuilder()
 
         if (lines.isEmpty() && interim.isBlank()) {
-            val status = SessionBus.status.value
             caption.setTextColor(Color.parseColor("#A3A2BA"))
-            caption.text = when (status) {
+            caption.text = when (SessionBus.status.value) {
                 CaptureStatus.RUNNING -> "Mendengarkan…"
                 CaptureStatus.STARTING -> "Menyiapkan…"
                 CaptureStatus.ERROR -> "Gagal — buka Notula"
-                else -> "Tekan rekam di Notula, caption muncul di sini."
+                else -> "Ketuk REC untuk mulai."
             }
             return
         }
@@ -407,7 +520,14 @@ class OverlayService : Service() {
                 sb.setSpan(ForegroundColorSpan(Color.parseColor("#7C7B96")), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 sb.setSpan(RelativeSizeSpan(0.72f), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
-            sb.append(line.text)
+            if (line.isSound) {
+                val s = sb.length
+                sb.append("(").append(line.text).append(")")
+                sb.setSpan(ForegroundColorSpan(Color.parseColor("#8E8DA8")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(StyleSpan(Typeface.ITALIC), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            } else {
+                sb.append(line.text)
+            }
             if (line != lines.last()) sb.append("\n")
         }
         if (interim.isNotBlank()) {
@@ -418,131 +538,15 @@ class OverlayService : Service() {
             sb.setSpan(StyleSpan(Typeface.ITALIC), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         caption.text = sb
-        panelParams?.let {
-            // biarkan tinggi mengikuti isi
-            it.height = WindowManager.LayoutParams.WRAP_CONTENT
-            runCatching { wm.updateViewLayout(panel, it) }
-        }
-    }
-
-    private fun togglePanel() {
-        val p = panel ?: return
-        panelVisible = !panelVisible
-        p.visibility = if (panelVisible) View.VISIBLE else View.GONE
-    }
-
-    // ------------------------------------------------------------------ util
-
-    private fun overlayType(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else
-            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
-
-    private fun makeResizable(card: LinearLayout, grip: View) {
-        var startW = 0
-        var startH = 0
-        var startX = 0f
-        var startY = 0f
-        val metrics = resources.displayMetrics
-        val minW = dp(170)
-        val maxW = metrics.widthPixels - dp(24)
-        val minH = dp(72)
-        val maxH = (metrics.heightPixels * 0.65f).toInt()
-
-        grip.setOnTouchListener { _, event ->
-            val params = panelParams ?: return@setOnTouchListener false
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    startW = if (params.width > 0) params.width else card.width
-                    startH = if (params.height > 0) params.height else card.height
-                    startX = event.rawX
-                    startY = event.rawY
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val w = (startW + (event.rawX - startX)).toInt().coerceIn(minW, maxW)
-                    val h = (startH + (event.rawY - startY)).toInt().coerceIn(minH, maxH)
-                    params.width = w
-                    params.height = h
-                    runCatching { wm.updateViewLayout(card, params) }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    History.prefs.update {
-                        it.copy(overlayWidth = params.width, overlayHeight = params.height)
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
-    }
-
-    private fun attachDrag(
-        view: View,
-        params: WindowManager.LayoutParams,
-        onTap: (() -> Unit)? = null,
-        onLongPress: (() -> Unit)? = null,
-        onDragEnd: () -> Unit = {}
-    ) {
-        var startX = 0
-        var startY = 0
-        var touchX = 0f
-        var touchY = 0f
-        var moved = false
-        var downAt = 0L
-
-        view.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    startX = params.x
-                    startY = params.y
-                    touchX = event.rawX
-                    touchY = event.rawY
-                    moved = false
-                    downAt = System.currentTimeMillis()
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - touchX).toInt()
-                    val dy = (event.rawY - touchY).toInt()
-                    if (kotlin.math.abs(dx) > dp(6) || kotlin.math.abs(dy) > dp(6)) moved = true
-                    params.x = startX + dx
-                    params.y = startY + dy
-                    runCatching { wm.updateViewLayout(view, params) }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    val held = System.currentTimeMillis() - downAt
-                    if (!moved) {
-                        if (held >= 500 && onLongPress != null) onLongPress() else onTap?.invoke()
-                    } else {
-                        onDragEnd()
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
     }
 
     private fun updateRecButton(status: CaptureStatus) {
         val running = status == CaptureStatus.RUNNING || status == CaptureStatus.STARTING
         recButton?.text = if (running) "STOP" else "REC"
         recButton?.setTextColor(
-            if (running) Color.parseColor("#FF7A9A") else Color.parseColor("#6EE7C8")
+            Color.parseColor(if (running) "#FF7A9A" else "#6EE7C8")
         )
-        recButton?.background = GradientDrawable().apply {
-            cornerRadius = dp(9).toFloat()
-            setColor(
-                if (running) Color.parseColor("#1AFF7A9A") else Color.parseColor("#1A6EE7C8")
-            )
-            setStroke(
-                dp(1),
-                if (running) Color.parseColor("#66FF7A9A") else Color.parseColor("#556EE7C8")
-            )
-        }
+        recButton?.background = pillBackground(running)
         dotView?.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(if (running) Color.parseColor("#6EE7C8") else Color.parseColor("#6E6D86"))
@@ -559,32 +563,31 @@ class OverlayService : Service() {
         val p = History.prefs.prefs
         if (p.mode != CaptureMode.MIC) {
             Toast.makeText(this, "Buka Notula untuk memberi izin audio aplikasi", Toast.LENGTH_SHORT).show()
-            startActivity(
-                Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
             Toast.makeText(this, "Izin mikrofon belum diberikan", Toast.LENGTH_SHORT).show()
-            startActivity(
-                Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         }
         CaptureService.start(this)
     }
 
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).toInt()
+    private fun overlayType(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        else
+            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
         OverlayState.active.value = false
-        bubble?.let { runCatching { wm.removeView(it) } }
-        panel?.let { runCatching { wm.removeView(it) } }
-        bubble = null
-        panel = null
+        root?.let { runCatching { wm.removeView(it) } }
+        root = null
         scope.cancel()
         super.onDestroy()
     }
