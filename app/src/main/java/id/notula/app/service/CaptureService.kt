@@ -46,7 +46,9 @@ import id.notula.app.stt.EngineFactory
 import id.notula.app.stt.SttEngine
 import id.notula.app.stt.Translator
 import id.notula.app.stt.SoundDetector
+import id.notula.app.stt.SessionDiarizer
 import id.notula.app.stt.SpeakerIdentifier
+import id.notula.app.stt.VoiceStore
 import id.notula.app.stt.VadSegmenter
 import id.notula.app.util.AudioUtil
 import kotlinx.coroutines.CoroutineScope
@@ -327,6 +329,7 @@ class CaptureService : Service() {
                     }
                 }
             } else null
+            val diarizer = if (prefs.diarize) SessionDiarizer() else null
             val batch = ArrayList<Segment>(4)
             while (true) {
                 val first = queue.receiveCatching().getOrNull() ?: break
@@ -357,6 +360,9 @@ class CaptureService : Service() {
                     val guess = speaker?.let {
                         runCatching { it.identify(toFloat(merged)) }.getOrNull()
                     }
+                    val turn = guess?.let { g ->
+                        diarizer?.let { d -> runCatching { d.assign(g) }.getOrNull() }
+                    }
                     val text = local.transcribe(merged, 16000)
                     if (text.isNotBlank()) {
                         val out = Translator.process(text, prefs)
@@ -364,10 +370,10 @@ class CaptureService : Service() {
                             text = out,
                             source = first.source,
                             engine = local.label,
-                            speaker = guess?.name,
-                            speakerGender = guess?.gender,
-                            speakerEmb = guess?.embB64,
-                            speakerProfileId = guess?.profile?.id
+                            speaker = turn?.name ?: guess?.name,
+                            speakerGender = turn?.gender ?: guess?.gender,
+                            speakerEmb = turn?.emb?.let { VoiceStore.encodeEmb(it) } ?: guess?.embB64,
+                            speakerProfileId = turn?.profileId ?: guess?.profile?.id
                         )
                         failures[0] = 0
                     }

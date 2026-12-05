@@ -639,7 +639,7 @@ fun SettingsScreen(
             val installed = SpeakerModel.installed(ctx)
             SectionCard(
                 title = "Pembicara",
-                subtitle = "Kenali pria/wanita otomatis, dan simpan nama suara (kamu, teman, rekan rapat).",
+                subtitle = "Kenali pria/wanita, bedakan pembicara tak dikenal, dan simpan nama suara (kamu, teman, rekan rapat).",
                 accent = Mint
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -660,6 +660,28 @@ fun SettingsScreen(
                             uncheckedBorderColor = Line
                         )
                     )
+                }
+                if (prefs.speakerId) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Kelompokkan pembicara tak dikenal", color = TextHigh, fontSize = 13.sp)
+                            Text(
+                                "Beri label Pria 1, Wanita 2, … agar bisa dibedakan lalu dinamai.",
+                                color = TextLow, fontSize = 10.5.sp, lineHeight = 15.sp
+                            )
+                        }
+                        Switch(
+                            checked = prefs.diarize,
+                            onCheckedChange = { v -> History.prefs.update { it.copy(diarize = v) } },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color(0xFF0B0B12),
+                                checkedTrackColor = Mint,
+                                uncheckedTrackColor = Surface2,
+                                uncheckedBorderColor = Line
+                            )
+                        )
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(
