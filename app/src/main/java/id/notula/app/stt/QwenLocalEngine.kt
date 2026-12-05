@@ -56,7 +56,7 @@ class QwenLocalEngine(
                     topP = 0.8f,
                     seed = 42
                 ),
-                numThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4),
+                numThreads = 2,
                 provider = "cpu",
                 debug = false
             ),
