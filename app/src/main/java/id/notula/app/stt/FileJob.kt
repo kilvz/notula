@@ -80,7 +80,9 @@ object FileJob {
                 val speaker = if (prefs.speakerId) {
                     runCatching { SpeakerIdentifier(context) }.getOrNull()
                 } else null
-                val diarizer = if (prefs.diarize) SessionDiarizer() else null
+                val diarizer = if (prefs.diarize) {
+                    SessionDiarizer(prefs.diarizeThreshold)
+                } else null
                 var elapsedAudioMs = 0L
                 segments.forEachIndexed { index, seg ->
                     if (cancelled) {
