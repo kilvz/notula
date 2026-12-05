@@ -101,12 +101,40 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     var pendingStart by remember { mutableStateOf(false) }
     val overlayActive by OverlayState.active.collectAsStateWithLifecycle()
     var overlayPermitted by remember { mutableStateOf(Settings.canDrawOverlays(ctx)) }
+    var permTick by remember { mutableStateOf(0) }
+    var lastPermRequest by remember { mutableStateOf(0L) }
+    val fixPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { permTick++ }
+
+    fun missingPermissions(): Array<String> {
+        val list = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) list += Manifest.permission.RECORD_AUDIO
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) list += Manifest.permission.POST_NOTIFICATIONS
+        return list.toTypedArray()
+    }
+
+    fun requestMissingPermissions() {
+        val missing = missingPermissions()
+        if (missing.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (now - lastPermRequest < 1500) return
+        lastPermRequest = now
+        fixPermLauncher.launch(missing)
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 overlayPermitted = Settings.canDrawOverlays(ctx)
+                permTick++
+                requestMissingPermissions()
                 if (id.notula.app.core.ModelPaths.isPublicActive()) {
                     kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
                         runCatching { id.notula.app.core.ModelPaths.migrateToPublic(ctx) }
@@ -360,6 +388,8 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                         onImportFile = { importAudio() },
                         onToggleOverlay = { toggleOverlay() },
                         overlayActive = overlayActive,
+                        onRequestPermissions = { requestMissingPermissions() },
+                        permTick = permTick,
 
                         onDownloadModel = {
                             ModelManager.download(ctx, prefs.localModelId)
@@ -374,6 +404,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                         onOpenFont = { showFont = true },
                         onOpenApps = { showApps = true },
                         onToggleOverlay = { toggleOverlay() },
+                        onRequestPermissions = { requestMissingPermissions() },
                         onOpenOverlay = { showOverlay = true },
                         overlayActive = overlayActive,
                         overlayPermitted = overlayPermitted,
