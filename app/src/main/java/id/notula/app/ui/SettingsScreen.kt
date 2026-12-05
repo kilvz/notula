@@ -1,6 +1,11 @@
 package id.notula.app.ui
 
 import android.content.Intent
+import android.os.Build
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import android.provider.Settings as AndroidSettings
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
@@ -77,6 +82,7 @@ import id.notula.app.core.LocalModels
 import id.notula.app.core.MemoryGuard
 import id.notula.app.core.Prefs
 import id.notula.app.core.SessionBus
+import id.notula.app.core.ModelPaths
 import id.notula.app.stt.LocalAutoTuner
 import id.notula.app.stt.LocalBench
 import id.notula.app.stt.ModelManager
@@ -105,7 +111,8 @@ fun SettingsScreen(
     onToggleOverlay: () -> Unit = {},
     onOpenOverlay: () -> Unit = {},
     overlayActive: Boolean = false,
-    overlayPermitted: Boolean = true
+    overlayPermitted: Boolean = true,
+    onRequestPermissions: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val modelProgress by ModelManager.progress.collectAsStateWithLifecycle()
@@ -467,6 +474,72 @@ fun SettingsScreen(
                     title = "Kenapa sebagian suara kosong?",
                     body = "Android hanya mengizinkan rekaman audio media (video, musik, voice note) dan aplikasi bisa menolaknya. Panggilan suara & audio ber-DRM umumnya terkunci — untuk panggilan, pakai mode Mikrofon + speaker.",
                     tone = Amber
+                )
+            }
+        }
+
+        // ------------------------------------------------------ permissions
+        item {
+            SectionCard(
+                title = "Izin aplikasi",
+                subtitle = "Notula mengecek izin saat dibuka dan meminta kembali jika dicabut.",
+                accent = Coral
+            ) {
+                val micOk = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                val notifOk = Build.VERSION.SDK_INT < 33 ||
+                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
+                val overlayOk = AndroidSettings.canDrawOverlays(ctx)
+                val storageOk = ModelPaths.isPublicActive()
+                val a11yOk = Tracker.isServiceEnabled(ctx)
+
+                PermissionRow(
+                    title = "Mikrofon",
+                    granted = micOk,
+                    onAction = onRequestPermissions
+                )
+                PermissionRow(
+                    title = "Notifikasi",
+                    granted = notifOk,
+                    onAction = onRequestPermissions
+                )
+                PermissionRow(
+                    title = "Tampil di atas aplikasi (overlay)",
+                    granted = overlayOk,
+                    onAction = {
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(
+                                    AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:" + ctx.packageName)
+                                )
+                            )
+                        }
+                    }
+                )
+                PermissionRow(
+                    title = "Penyimpanan model (/Notula)",
+                    granted = storageOk,
+                    onAction = {
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(
+                                    AndroidSettings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:" + ctx.packageName)
+                                )
+                            )
+                        }
+                    }
+                )
+                PermissionRow(
+                    title = "Deteksi aplikasi (aksesibilitas)",
+                    granted = a11yOk,
+                    onAction = {
+                        runCatching {
+                            ctx.startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))
+                        }
+                    }
                 )
             }
         }
@@ -933,5 +1006,35 @@ private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChang
                 uncheckedBorderColor = Line
             )
         )
+    }
+}
+
+
+@Composable
+private fun PermissionRow(title: String, granted: Boolean, onAction: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(7.dp).background(if (granted) Mint else Coral, CircleShape))
+        Spacer(Modifier.width(8.dp))
+        Text(title, color = TextHigh, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Text(
+            if (granted) "Diberikan" else "Belum",
+            color = if (granted) Mint else Coral,
+            fontSize = 10.5.sp
+        )
+        Spacer(Modifier.width(8.dp))
+        if (!granted) {
+            Text(
+                "Minta",
+                color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Violet.copy(alpha = 0.14f))
+                    .clickable { onAction() }
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            )
+        }
     }
 }

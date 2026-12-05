@@ -94,7 +94,9 @@ fun LiveScreen(
     onDownloadModel: () -> Unit,
     onToggleOverlay: () -> Unit = {},
     overlayActive: Boolean = false,
-    tuningMessage: String? = null
+    tuningMessage: String? = null,
+    onRequestPermissions: () -> Unit = {},
+    permTick: Int = 0
 ) {
     val ctx = LocalContext.current
     val lines by SessionBus.lines.collectAsStateWithLifecycle()
@@ -113,6 +115,11 @@ fun LiveScreen(
     val fileBusy = fileJob.active
     val recording = running && !fileBusy
     val modelReady = prefs.engine != Engine.LOCAL || History.prefs.modelPath(Engine.LOCAL) != null
+    val micGranted = remember(permTick) {
+        androidx.core.content.ContextCompat.checkSelfPermission(
+            ctx, android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
     val engineReady = when {
         prefs.engine == Engine.LOCAL -> modelReady
         prefs.engine == Engine.MOCAY -> true
@@ -260,6 +267,15 @@ fun LiveScreen(
 
         // ---------------------------------------------------------- warnings
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!micGranted) {
+                InfoBanner(
+                    title = "Izin mikrofon dicabut",
+                    body = "Notula butuh izin mikrofon untuk merekam. Ketuk untuk memberikannya kembali.",
+                    tone = Coral,
+                    actionLabel = "Minta izin",
+                    onAction = onRequestPermissions
+                )
+            }
             if (!engineReady) {
                 if (prefs.engine == Engine.QWEN) {
                     val mb = id.notula.app.stt.QwenManager.installedBytes(ctx) / 1024 / 1024
