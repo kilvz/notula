@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -201,50 +202,56 @@ fun LiveScreen(
                 onSelect = { m -> History.prefs.update { it.copy(mode = m) } }
             )
             Spacer(Modifier.height(10.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 IconChip(
                     text = when (prefs.engine) {
-                        Engine.LOCAL -> "Whisper ${prefs.localModelId}"
-                        else -> prefs.engine.title + if (prefs.engine.online) " · online" else ""
+                        Engine.LOCAL -> "Whisper"
+                        Engine.QWEN -> "Qwen"
+                        Engine.BUILTIN -> "Built-in"
+                        Engine.ANDROID -> "Android"
+                        else -> prefs.engine.title
                     },
                     icon = Icons.Rounded.AutoAwesome,
                     tone = VioletSoft,
-                    onClick = onOpenSettings
+                    onClick = onOpenSettings,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 9.dp)
                 )
                 IconChip(
-                    text = if (prefs.language == "auto") "Auto bahasa" else languageLabel(prefs.language),
+                    text = if (prefs.language == "auto") "Auto" else prefs.language.uppercase(),
                     icon = Icons.Rounded.GraphicEq,
                     tone = Mint,
-                    onClick = onOpenSettings
+                    onClick = onOpenSettings,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 9.dp)
                 )
-                if (prefs.filterApps) {
-                    IconChip(
-                        text = currentApp?.label ?: "Filter app",
-                        icon = Icons.Rounded.Apps,
-                        tone = Amber,
-                        onClick = onOpenApps
-                    )
-                }
                 IconChip(
                     text = "File",
                     icon = Icons.Rounded.UploadFile,
                     tone = Mint,
-                    onClick = onImportFile
+                    onClick = onImportFile,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 9.dp)
                 )
                 IconChip(
-                    text = if (overlayActive) "Overlay ON" else "Overlay",
+                    text = "Overlay",
                     icon = Icons.Rounded.Subtitles,
                     tone = if (overlayActive) Mint else VioletSoft,
-                    onClick = onToggleOverlay
+                    onClick = onToggleOverlay,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 9.dp)
                 )
                 IconChip(
                     text = "Hapus",
                     icon = Icons.Rounded.Delete,
                     tone = Coral,
-                    onClick = { confirmClear = true }
+                    onClick = { confirmClear = true },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 9.dp)
                 )
             }
         }

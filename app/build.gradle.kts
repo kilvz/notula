@@ -44,8 +44,8 @@ android {
         applicationId = "id.notula.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 25
-        versionName = "1.24"
+        versionCode = 26
+        versionName = "1.25"
 
         buildConfigField("boolean", "PUBLIC_BUILD", publicBuild.toString())
         buildConfigField("String", "GITHUB_OWNER", "\"$ghOwner\"")
