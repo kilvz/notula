@@ -56,6 +56,23 @@ object FileJob {
                 val pcm = withContext(Dispatchers.IO) {
                     AudioFileDecoder.decode(context, uri)
                 }
+                if (prefs.soundDetection) {
+                    withContext(Dispatchers.Default) {
+                        runCatching {
+                            SoundDetector(context, prefs.soundThreshold).use { det ->
+                                var i = 0
+                                while (i < pcm.size) {
+                                    val end = minOf(i + 1600, pcm.size)
+                                    val chunk = pcm.copyOfRange(i, end)
+                                    det.feed(chunk, i * 1000L / 16000).forEach { (label, at) ->
+                                        SessionBus.addSound(label, at)
+                                    }
+                                    i = end
+                                }
+                            }
+                        }
+                    }
+                }
                 val segments = withContext(Dispatchers.Default) { split(pcm) }
                 if (segments.isEmpty()) error("Tidak ada suara yang terdeteksi di file ini")
 
@@ -87,6 +104,7 @@ object FileJob {
                 }
 
                 engine.close()
+                SessionBus.setLines(SessionBus.lines.value)
                 finishedOk = true
                 val lines = SessionBus.lines.value
                 if (lines.isNotEmpty()) {

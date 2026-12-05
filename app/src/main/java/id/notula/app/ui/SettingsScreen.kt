@@ -471,6 +471,48 @@ fun SettingsScreen(
             }
         }
 
+        // ------------------------------------------------------ sound events
+        item {
+            SectionCard(
+                title = "Deteksi bunyi (eksperimental)",
+                subtitle = "Tampilkan bunyi non-ucapan (hujan, benturan, tepuk tangan) sebagai teks kecil sesuai waktunya.",
+                accent = Amber
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Aktifkan deteksi bunyi", color = TextHigh, fontSize = 13.sp)
+                        Text(
+                            "Berjalan di perangkat (YAMNet). Bisa dimatikan kapan saja.",
+                            color = TextLow, fontSize = 10.5.sp
+                        )
+                    }
+                    Switch(
+                        checked = prefs.soundDetection,
+                        onCheckedChange = { v -> History.prefs.update { it.copy(soundDetection = v) } },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color(0xFF0B0B12),
+                            checkedTrackColor = Amber,
+                            uncheckedTrackColor = Surface2,
+                            uncheckedBorderColor = Line
+                        )
+                    )
+                }
+                if (prefs.soundDetection) {
+                    Spacer(Modifier.height(6.dp))
+                    SliderRow(
+                        label = "Sensitivitas",
+                        value = prefs.soundThreshold,
+                        range = 0.2f..0.7f,
+                        valueText = "${(prefs.soundThreshold * 100).toInt()}%"
+                    ) { v -> History.prefs.update { it.copy(soundThreshold = v) } }
+                    Text(
+                        "Semakin tinggi = semakin sedikit bunyi yang ditampilkan.",
+                        color = TextLow, fontSize = 10.sp
+                    )
+                }
+            }
+        }
+
         // ------------------------------------------------------ overlay
         item {
             SectionCard(

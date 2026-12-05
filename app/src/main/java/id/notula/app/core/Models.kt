@@ -161,6 +161,8 @@ data class Prefs(
     val overlayPanelY: Int = 0,
     val overlayWidth: Int = 0,
     val overlayHeight: Int = 0,
+    val soundDetection: Boolean = false,
+    val soundThreshold: Float = 0.35f,
     val autoDownloadLocal: Boolean = true,
     val autoTuneDone: Boolean = false,
     val rejectedModels: Set<String> = emptySet(),
@@ -189,7 +191,8 @@ data class TranscriptLine(
     val timeMs: Long,
     val offsetMs: Long,
     val source: SourceApp?,
-    val engine: String
+    val engine: String,
+    val isSound: Boolean = false
 )
 
 data class Session(

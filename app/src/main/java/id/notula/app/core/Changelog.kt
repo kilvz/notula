@@ -6,6 +6,12 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.24", listOf(
+                "Deteksi bunyi on-device (YAMNet): hujan, benturan, tepuk tangan, dll.",
+                "Bunyi tampil huruf kecil dengan timing, bisa dimatikan"
+            )
+        ),
+        Entry(
             "1.23", listOf(
                 "Build publik tanpa model Built-in bawaan",
                 "Pemeriksa pembaruan dari GitHub Releases",

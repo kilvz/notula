@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -343,6 +344,28 @@ fun SourceBadge(text: String, icon: ImageBitmap? = null, color: Color = Mint) {
 
 @Composable
 fun TranscriptRow(line: TranscriptLine, prefs: Prefs, appIcon: ImageBitmap? = null, isLast: Boolean = false) {
+    if (line.isSound) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 6.dp, top = 1.dp, bottom = 1.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("♪", color = TextLow, fontSize = 10.sp)
+            Spacer(Modifier.width(5.dp))
+            Text(
+                line.text,
+                color = TextMid,
+                fontSize = (prefs.fontSize * 0.8f).sp,
+                fontFamily = Fonts.family(prefs.fontId),
+                fontStyle = FontStyle.Italic,
+                letterSpacing = prefs.letterSpacing.sp
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(Fmt.duration(line.offsetMs), color = TextLow, fontSize = 9.sp)
+        }
+        return
+    }
     AnimatedVisibility(
         visible = true,
         enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 3 }
