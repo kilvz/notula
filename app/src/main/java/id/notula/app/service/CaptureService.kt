@@ -45,6 +45,7 @@ import id.notula.app.core.SourceApp
 import id.notula.app.stt.EngineFactory
 import id.notula.app.stt.SttEngine
 import id.notula.app.stt.Translator
+import id.notula.app.stt.SoundDetector
 import id.notula.app.stt.VadSegmenter
 import id.notula.app.util.AudioUtil
 import kotlinx.coroutines.CoroutineScope
@@ -339,24 +340,32 @@ class CaptureService : Service() {
 
         if (needsMic) {
             jobs += scope.launch {
+                val detector = if (prefs.soundDetection)
+                    runCatching { SoundDetector(this@CaptureService, prefs.soundThreshold) }.getOrNull()
+                else null
                 try {
                     val rec = openMic() ?: throw IllegalStateException("Mic tidak bisa dibuka (dipakai aplikasi lain?)")
                     synchronized(records) { records += rec }
                     recordLoop(
                         rec, inputRate = 16000, stereo = false, fromDevice = false,
-                        vad = VadSegmenter(16000)
+                        vad = VadSegmenter(16000), sound = detector
                     ) { pcm -> queue.send(Segment(pcm, SourceApp("", "Mikrofon"), false)) }
                 } catch (t: Throwable) {
                     if (running) {
                         SessionBus.fail(t.message ?: "Mic gagal")
                         shutdown(t.message ?: "Mic gagal")
                     }
+                } finally {
+                    detector?.close()
                 }
             }
         }
 
         if (needsDevice) {
             jobs += scope.launch {
+                val detector = if (prefs.soundDetection)
+                    runCatching { SoundDetector(this@CaptureService, prefs.soundThreshold) }.getOrNull()
+                else null
                 try {
                     val opened = openDevice() ?: throw IllegalStateException(
                         "Audio aplikasi tidak bisa ditangkap. Pastikan izin diberikan dan aplikasi sumber mengizinkan rekaman."
@@ -365,7 +374,7 @@ class CaptureService : Service() {
                     synchronized(records) { records += rec }
                     recordLoop(
                         rec, inputRate = 48000, stereo = opened.second, fromDevice = true,
-                        vad = VadSegmenter(16000)
+                        vad = VadSegmenter(16000), sound = detector
                     ) { pcm ->
                         if (deviceAllowed()) queue.send(Segment(pcm, Tracker.current(), true))
                     }
@@ -374,6 +383,8 @@ class CaptureService : Service() {
                         SessionBus.fail(t.message ?: "Audio aplikasi gagal ditangkap")
                         shutdown(t.message ?: "Audio aplikasi gagal ditangkap")
                     }
+                } finally {
+                    detector?.close()
                 }
             }
         }
@@ -447,6 +458,7 @@ class CaptureService : Service() {
         stereo: Boolean,
         fromDevice: Boolean,
         vad: VadSegmenter,
+        sound: SoundDetector? = null,
         emit: suspend (ShortArray) -> Unit
     ) = withContext(Dispatchers.Default) {
         val channels = if (stereo) 2 else 1
@@ -477,6 +489,14 @@ class CaptureService : Service() {
                     vad.reset()
                     Unit
                     continue
+                }
+                sound?.let { det ->
+                    val offset = (System.currentTimeMillis() - startedAt).coerceAtLeast(0)
+                    runCatching {
+                        det.feed(pcm16, offset).forEach { (label, at) ->
+                            SessionBus.addSound(label, at)
+                        }
+                    }
                 }
                 SessionBus.offerAmplitude(vad.level)
                 val segment = vad.push(pcm16)

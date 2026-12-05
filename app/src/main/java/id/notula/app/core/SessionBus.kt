@@ -118,6 +118,23 @@ object SessionBus {
         _interim.value = ""
     }
 
+    fun addSound(text: String, offsetMs: Long) {
+        val line = TranscriptLine(
+            id = ids.incrementAndGet(),
+            text = text.trim().lowercase(),
+            timeMs = System.currentTimeMillis(),
+            offsetMs = offsetMs,
+            source = null,
+            engine = "bunyi",
+            isSound = true
+        )
+        _lines.value = _lines.value + line
+    }
+
+    fun setLines(lines: List<TranscriptLine>) {
+        _lines.value = lines.sortedBy { it.offsetMs }
+    }
+
     fun clearLines() {
         _lines.value = emptyList()
         _interim.value = ""

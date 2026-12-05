@@ -44,8 +44,8 @@ android {
         applicationId = "id.notula.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 24
-        versionName = "1.23"
+        versionCode = 25
+        versionName = "1.24"
 
         buildConfigField("boolean", "PERSONAL", personalBuild.toString())
         buildConfigField("String", "GITHUB_OWNER", "\"$ghOwner\"")
@@ -129,6 +129,9 @@ dependencies {
     // Terjemahan on-device (gratis, offline setelah model diunduh)
     implementation("com.google.mlkit:translate:17.0.3")
     implementation("com.google.mlkit:language-id:17.0.6")
+
+    // Deteksi bunyi on-device (YAMNet)
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

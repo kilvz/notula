@@ -36,7 +36,8 @@ class SessionStore(private val context: Context) {
                         timeMs = l.optLong("timeMs"),
                         offsetMs = l.optLong("offsetMs"),
                         source = src?.let { SourceApp(it.optString("pkg"), it.optString("label")) },
-                        engine = l.optString("engine")
+                        engine = l.optString("engine"),
+                        isSound = l.optBoolean("isSound", false)
                     )
                 }
                 list += Session(
@@ -82,6 +83,7 @@ class SessionStore(private val context: Context) {
                     lo.put("timeMs", l.timeMs)
                     lo.put("offsetMs", l.offsetMs)
                     lo.put("engine", l.engine)
+                    lo.put("isSound", l.isSound)
                     l.source?.let { src ->
                         lo.put("source", JSONObject().put("pkg", src.pkg).put("label", src.label))
                     }

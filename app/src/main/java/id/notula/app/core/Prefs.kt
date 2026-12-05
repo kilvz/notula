@@ -62,6 +62,8 @@ class PrefsStore(context: Context) {
             overlayPanelY = sp.getInt("overlay_panel_y", 0),
             overlayWidth = sp.getInt("overlay_width", 0),
             overlayHeight = sp.getInt("overlay_height", 0),
+            soundDetection = sp.getBoolean("sound_detection", false),
+            soundThreshold = sp.getFloat("sound_threshold", 0.35f),
             autoDownloadLocal = sp.getBoolean("auto_download_local", true),
             autoTuneDone = sp.getBoolean("auto_tune_done", false),
             rejectedModels = sp.getStringSet("rejected_models", emptySet())?.toSet() ?: emptySet(),
@@ -115,6 +117,8 @@ class PrefsStore(context: Context) {
             putInt("overlay_panel_y", p.overlayPanelY)
             putInt("overlay_width", p.overlayWidth)
             putInt("overlay_height", p.overlayHeight)
+            putBoolean("sound_detection", p.soundDetection)
+            putFloat("sound_threshold", p.soundThreshold)
             putBoolean("auto_download_local", p.autoDownloadLocal)
             putBoolean("auto_tune_done", p.autoTuneDone)
             putStringSet("rejected_models", p.rejectedModels)
