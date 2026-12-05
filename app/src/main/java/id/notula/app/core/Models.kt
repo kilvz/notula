@@ -126,7 +126,7 @@ data class Prefs(
     ) Engine.MOCAY else Engine.LOCAL,
     val language: String = "auto",
     val outputLanguage: String = "id",
-    val translateAlways: Boolean = false,
+    val translateAlways: Boolean = true,
     val mode: CaptureMode = CaptureMode.MIC,
     val filterApps: Boolean = false,
     val selectedApps: Set<String> = emptySet(),
