@@ -6,6 +6,18 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.29", listOf(
+                "Terjemahan selalu aktif (default) agar transkrip full Indonesia",
+                "Label bunyi lebih lengkap dalam bahasa Indonesia"
+            )
+        ),
+        Entry(
+            "1.28", listOf(
+                "Teks Cina/Rusia pendek tetap diterjemahkan (deteksi via aksara)",
+                "Terjemahan diberi waktu unduh model pertama kali"
+            )
+        ),
+        Entry(
             "1.27", listOf(
                 "Pilihan model tidak lagi dinaikkan otomatis (hanya turun)",
                 "Fallback Qwen ke Whisper dengan catatan yang jelas",

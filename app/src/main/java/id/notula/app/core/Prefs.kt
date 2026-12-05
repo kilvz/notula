@@ -10,6 +10,13 @@ class PrefsStore(context: Context) {
 
     private val sp = context.getSharedPreferences("notula_prefs", Context.MODE_PRIVATE)
 
+    init {
+        // migrasi: paksa "selalu terjemahkan" aktif sekali untuk pengguna lama
+        if (sp.getInt("prefs_version", 0) < 2) {
+            sp.edit().putBoolean("translate_always", true).putInt("prefs_version", 2).apply()
+        }
+    }
+
     private val _state = MutableStateFlow(load())
     val state: StateFlow<Prefs> = _state.asStateFlow()
 
@@ -27,7 +34,7 @@ class PrefsStore(context: Context) {
                 ) Engine.BUILTIN else Engine.LOCAL,
             language = sp.getString("language", "auto") ?: "auto",
             outputLanguage = sp.getString("output_language", "id") ?: "id",
-            translateAlways = sp.getBoolean("translate_always", false),
+            translateAlways = sp.getBoolean("translate_always", true),
             mode = CaptureMode.entries.firstOrNull { it.name == sp.getString("mode", null) } ?: CaptureMode.MIC,
             filterApps = sp.getBoolean("filter_apps", false),
             selectedApps = sp.getStringSet("selected_apps", emptySet())?.toSet() ?: emptySet(),
