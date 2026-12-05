@@ -60,6 +60,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.notula.app.core.CaptureStatus
 import id.notula.app.core.History
+import id.notula.app.core.MemoryGuard
 import id.notula.app.core.SessionBus
 import id.notula.app.stt.SpeakerIdentifier
 import id.notula.app.stt.SpeakerModel
@@ -209,6 +210,15 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
             PackageManager.PERMISSION_GRANTED
         ) {
             Toast.makeText(ctx, "Beri izin mikrofon dulu di Pengaturan Android", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val mem = MemoryGuard.info(ctx)
+        if (mem.availMb < 450) {
+            Toast.makeText(
+                ctx,
+                "RAM bebas hanya ${mem.availMb} MB. Tutup aplikasi lain dulu agar proses tidak terhenti.",
+                Toast.LENGTH_LONG
+            ).show()
             return
         }
         if (!SpeakerModel.installed(ctx)) {

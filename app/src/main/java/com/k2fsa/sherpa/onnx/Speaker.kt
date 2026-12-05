@@ -39,13 +39,13 @@ class SpeakerEmbeddingExtractor(
 
     fun release() = finalize()
 
-    fun createStream(): OfflineStream {
+    fun createStream(): OnlineStream {
         val p = createStream(ptr)
-        return OfflineStream(p)
+        return OnlineStream(p)
     }
 
-    fun isReady(stream: OfflineStream) = isReady(ptr, stream.ptr)
-    fun compute(stream: OfflineStream) = compute(ptr, stream.ptr)
+    fun isReady(stream: OnlineStream) = isReady(ptr, stream.ptr)
+    fun compute(stream: OnlineStream) = compute(ptr, stream.ptr)
     fun dim() = dim(ptr)
 
     private external fun newFromAsset(

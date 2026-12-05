@@ -25,7 +25,9 @@ object SpeakerModel {
     const val URL =
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/" +
             "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
-    private const val MIN_BYTES = 20L * 1024 * 1024
+    private const val EXPECTED_SIZE = 29_596_979L
+    private const val EXPECTED_SHA256 =
+        "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5"
 
     data class Progress(
         val active: Boolean = false,
@@ -49,7 +51,7 @@ object SpeakerModel {
         .build()
 
     fun file(ctx: Context): File? =
-        ModelPaths.find(ctx, REL)?.takeIf { it.length() >= MIN_BYTES }
+        ModelPaths.find(ctx, REL)?.takeIf { it.length() == EXPECTED_SIZE }
 
     fun installed(ctx: Context): Boolean = file(ctx) != null
 
@@ -98,7 +100,15 @@ object SpeakerModel {
                     }
                 }
             }
-            if (part.length() < MIN_BYTES) error("Berkas model tidak lengkap")
+            if (part.length() != EXPECTED_SIZE) {
+                part.delete()
+                error("Unduhan tidak lengkap (${part.length()} dari $EXPECTED_SIZE byte). Coba lagi.")
+            }
+            val hash = id.notula.app.util.Hash.sha256(part)
+            if (!hash.equals(EXPECTED_SHA256, ignoreCase = true)) {
+                part.delete()
+                error("Checksum model tidak cocok — unduhan rusak. Coba lagi.")
+            }
             if (target.exists()) target.delete()
             if (!part.renameTo(target)) error("Gagal menyimpan model")
             _progress.value = Progress(

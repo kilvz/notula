@@ -6,6 +6,14 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.37", listOf(
+                "Perbaikan utama: crash (SIGSEGV) saat pengenalan suara — tipe stream native salah",
+                "Label pembicara & profil suara sekarang benar-benar berfungsi",
+                "Diagnostik: lihat alasan aplikasi terakhir tertutup (crash native, memori habis, dll.)",
+                "Verifikasi ukuran + checksum model pengenal suara"
+            )
+        ),
+        Entry(
             "1.36", listOf(
                 "Perbaikan crash saat merekam sampel suara ketika transkripsi masih berjalan",
                 "Rekam profil suara sekarang meminta transkripsi dihentikan dulu",
