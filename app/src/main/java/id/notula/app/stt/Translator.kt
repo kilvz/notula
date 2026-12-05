@@ -51,15 +51,17 @@ object Translator {
         if (!needsTranslation(text, prefs)) return text
         return withContext(Dispatchers.Default) {
             runCatching {
-                // jangan menahan transkripsi terlalu lama (mis. unduh model pertama kali)
-                withTimeoutOrNull(8_000) { translateOnDevice(text, prefs.outputLanguage) }
+                // beri waktu untuk unduh model pertama kali
+                withTimeoutOrNull(20_000) { translateOnDevice(text, prefs.outputLanguage) }
             }.getOrNull()?.takeIf { it.isNotBlank() } ?: text
         }
     }
 
     private suspend fun translateOnDevice(text: String, targetCode: String): String? {
         val target = TranslateLanguage.fromLanguageTag(targetCode) ?: return null
-        val sourceTag = detectLanguage(text) ?: return null
+        // Prioritaskan aksara: teks pendek sering salah dideteksi sebagai "id/en".
+        val scriptTag = guessScriptLanguage(text)
+        val sourceTag = scriptTag ?: detectLanguage(text) ?: return null
         val source = TranslateLanguage.fromLanguageTag(sourceTag) ?: return null
         if (source == target) return text
 
@@ -76,6 +78,24 @@ object Translator {
         translator.downloadModelIfNeeded().await()
         val result = translator.translate(text).await()
         return result.trim()
+    }
+
+    private fun guessScriptLanguage(text: String): String? {
+        for (ch in text) {
+            val c = ch.code
+            return when (c) {
+                in 0x4E00..0x9FFF -> "zh"
+                in 0x3040..0x30FF -> "ja"
+                in 0xAC00..0xD7AF -> "ko"
+                in 0x0400..0x04FF -> "ru"
+                in 0x0600..0x06FF -> "ar"
+                in 0x0E00..0x0E7F -> "th"
+                in 0x0900..0x097F -> "hi"
+                in 0x0590..0x05FF -> "he"
+                else -> continue
+            }
+        }
+        return null
     }
 
     private suspend fun detectLanguage(text: String): String? {
