@@ -15,6 +15,23 @@ class SoundDetector(context: Context, private val threshold: Float = 0.35f) : Cl
     private val labels: List<String> = context.assets.open("yamnet_labels.txt")
         .bufferedReader().use { it.readLines() }.map { it.trim() }
 
+    private val labelsId: List<String>? = runCatching {
+        val id = context.assets.open("yamnet_labels_id.txt")
+            .bufferedReader().use { it.readLines() }.map { it.trim() }
+        if (id.size == labels.size) {
+            val fixes = mapOf(
+                "speech" to "suara",
+                "child speech, kid speaking" to "suara anak",
+                "speech synthesizer" to "suara sintetis",
+                "babbling" to "mengoceh",
+                "bellow" to "raungan"
+            )
+            id.mapIndexed { i, v ->
+                fixes[labels[i].lowercase()] ?: v
+            }
+        } else null
+    }.getOrNull()
+
     private val interpreter: Interpreter
     private val inputSize: Int
     private val scores: FloatArray
@@ -80,7 +97,8 @@ class SoundDetector(context: Context, private val threshold: Float = 0.35f) : Cl
         val raw = labels.getOrNull(best) ?: return null
         if (ignored(raw)) return null
 
-        val label = indonesian(raw)
+        val label = labelsId?.getOrNull(best)?.lowercase()?.takeIf { it.isNotBlank() }
+            ?: indonesian(raw)
         val last = cooldown[label] ?: -10_000L
         if (offsetMs - last < 2_500) return null
         cooldown[label] = offsetMs

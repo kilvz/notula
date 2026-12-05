@@ -127,6 +127,7 @@ data class Prefs(
     val language: String = "auto",
     val outputLanguage: String = "id",
     val translateAlways: Boolean = true,
+    val translationEngine: String = "auto", // auto | google | mlkit
     val mode: CaptureMode = CaptureMode.MIC,
     val filterApps: Boolean = false,
     val selectedApps: Set<String> = emptySet(),

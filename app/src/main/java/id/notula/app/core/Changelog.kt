@@ -6,6 +6,16 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.31", listOf("Perbaikan istilah label bunyi (child speech = suara anak, dll.)")
+        ),
+        Entry(
+            "1.30", listOf(
+                "Terjemahan default Google Translate (lebih natural) + fallback ML Kit offline",
+                "Label bunyi otomatis berbahasa Indonesia (521 label)",
+                "Pesan incompatible Kotlin di build dihilangkan"
+            )
+        ),
+        Entry(
             "1.29", listOf(
                 "Terjemahan selalu aktif (default) agar transkrip full Indonesia",
                 "Label bunyi lebih lengkap dalam bahasa Indonesia"

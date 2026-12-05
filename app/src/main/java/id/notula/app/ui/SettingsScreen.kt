@@ -384,9 +384,37 @@ fun SettingsScreen(
                         )
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                Text("Mesin terjemahan", color = TextMid, fontSize = 11.5.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    listOf(
+                        "auto" to "Otomatis",
+                        "google" to "Google (online)",
+                        "mlkit" to "ML Kit (offline)"
+                    ).forEach { (id, label) ->
+                        val active = prefs.translationEngine == id
+                        Text(
+                            label,
+                            color = if (active) VioletSoft else TextMid,
+                            fontSize = 10.5.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (active) Violet.copy(alpha = 0.16f) else Surface2)
+                                .border(
+                                    1.dp,
+                                    if (active) Violet.copy(alpha = 0.55f) else Line.copy(alpha = 0.6f),
+                                    RoundedCornerShape(9.dp)
+                                )
+                                .clickable { History.prefs.update { it.copy(translationEngine = id) } }
+                                .padding(horizontal = 9.dp, vertical = 6.dp)
+                        )
+                    }
+                }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Terjemahan berjalan di HP (ML Kit), gratis & tanpa API key. Model ±30 MB diunduh sekali; setelah itu offline.",
+                    "Otomatis: Google Translate (lebih natural, butuh internet) lalu ML Kit offline bila gagal. " +
+                        "Teks saja yang dikirim, bukan audio.",
                     color = TextLow, fontSize = 10.sp, lineHeight = 14.sp
                 )
             }

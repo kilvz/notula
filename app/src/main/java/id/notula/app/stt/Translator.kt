@@ -6,6 +6,11 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
 import id.notula.app.core.Prefs
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import java.util.concurrent.TimeUnit
+import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -26,6 +31,11 @@ object Translator {
     )
 
     private val cache = HashMap<String, com.google.mlkit.nl.translate.Translator>()
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .build()
 
     private val NON_LATIN = Regex(
         "[\\u0400-\\u04FF\\u4E00-\\u9FFF\\u3040-\\u30FF\\uAC00-\\uD7AF" +
@@ -49,13 +59,44 @@ object Translator {
     /** Kembalikan terjemahan, atau teks asli bila gagal/tidak perlu. */
     suspend fun process(text: String, prefs: Prefs): String {
         if (!needsTranslation(text, prefs)) return text
+        val target = prefs.outputLanguage
+
+        if (prefs.translationEngine != "mlkit") {
+            googleTranslate(text, target)?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        if (prefs.translationEngine == "google") return text
+
         return withContext(Dispatchers.Default) {
             runCatching {
-                // beri waktu untuk unduh model pertama kali
-                withTimeoutOrNull(20_000) { translateOnDevice(text, prefs.outputLanguage) }
+                withTimeoutOrNull(20_000) { translateOnDevice(text, target) }
             }.getOrNull()?.takeIf { it.isNotBlank() } ?: text
         }
     }
+
+    /** Google Translate gratis (tanpa API key); butuh internet. */
+    private suspend fun googleTranslate(text: String, targetCode: String): String? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = "https://translate.googleapis.com/translate_a/single" +
+                    "?client=gtx&sl=auto&tl=$targetCode&dt=t&q=" + URLEncoder.encode(text, "UTF-8")
+                val req = Request.Builder().url(url)
+                    .header("User-Agent", "Mozilla/5.0 (Android) Notula")
+                    .build()
+                http.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@use null
+                    val body = res.body?.string().orEmpty()
+                    val root = JSONArray(body)
+                    val segs = root.optJSONArray(0) ?: return@use null
+                    val sb = StringBuilder()
+                    for (i in 0 until segs.length()) {
+                        val seg = segs.optJSONArray(i) ?: continue
+                        val part = seg.optString(0)
+                        if (part.isNotBlank()) sb.append(part)
+                    }
+                    sb.toString().trim().takeIf { it.isNotBlank() }
+                }
+            }.getOrNull()
+        }
 
     private suspend fun translateOnDevice(text: String, targetCode: String): String? {
         val target = TranslateLanguage.fromLanguageTag(targetCode) ?: return null
