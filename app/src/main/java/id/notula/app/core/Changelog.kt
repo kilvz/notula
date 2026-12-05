@@ -6,6 +6,15 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.36", listOf(
+                "Perbaikan crash saat merekam sampel suara ketika transkripsi masih berjalan",
+                "Rekam profil suara sekarang meminta transkripsi dihentikan dulu",
+                "Penutupan mesin pengenal suara lebih aman saat sesi berhenti",
+                "Overlay: resize lebih andal, panel tidak bisa keluar layar",
+                "Ketuk dua kali tanda ◢ untuk mengembalikan ukuran overlay"
+            )
+        ),
+        Entry(
             "1.35", listOf(
                 "Diarization ringan: pembicara tak dikenal otomatis dipisah jadi Pria 1, Wanita 2, Orang 1, …",
                 "Beri nama satu baris, semua baris pembicara yang sama ikut dinamai",
