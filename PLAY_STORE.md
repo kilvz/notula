@@ -26,7 +26,11 @@ kunci API apa pun:
 4. Caption mengambang: ketuk **Overlay**, lalu ketuk lingkaran kecil di layar.
    Panel teks mengikuti transkripsi terbaru; pegang (seret) lingkaran untuk
    memindah, seret handle ▸ di sudut kanan bawah panel untuk mengubah ukuran.
-5. Pengenalan pembicara (opsional): unduh model pengenal suara di
+5. Pembatasan per aplikasi (opsional): di Atur → Sumber suara aktifkan
+   “Batasi ke aplikasi tertentu”, pilih aplikasi dari daftar, lalu berikan
+   **Akses penggunaan** bila diminta (pengaturan sistem). Tanpa izin tersebut
+   pembatasan tidak aktif.
+6. Pengenalan pembicara (opsional): unduh model pengenal suara di
    **Atur → Pembicara → Profil suara** (±30 MB, sekali). Rekaman akan diberi
    label “Suara Pria/Wanita” otomatis; ketuk label pada baris transkrip untuk
    memberi nama orangnya, dan nama itu dikenali pada sesi berikutnya.
@@ -66,10 +70,18 @@ mencakup seluruh fungsi inti.
 ## Perbedaan varian Play vs build GitHub
 
 - Tidak ada pemeriksaan/pembaruan dari GitHub (pembaruan lewat Google Play).
-- Model disimpan di penyimpanan internal aplikasi (tanpa izin semua file).
-- Tidak ada layanan aksesibilitas dan tidak ada daftar semua aplikasi;
-  mode suara aplikasi menangkap audio perangkat setelah persetujuan sistem,
-  tanpa penyaringan per-aplikasi.
+- Lokasi model dipilih pengguna: internal aplikasi (default), folder aplikasi
+  di kartu SD (`Android/data`), atau folder pilihan sendiri melalui pemilih
+  folder sistem SAF (izin per-folder yang persisten, tanpa
+  `MANAGE_EXTERNAL_STORAGE`). Unduhan disimpan sementara di internal lalu
+  disalin ke lokasi pilihan; saat dipakai, model dimuat dari salinan
+  sementara di internal (sekali salin, lalu dipakai ulang).
+- Tidak ada layanan aksesibilitas dan tidak ada izin `QUERY_ALL_PACKAGES`.
+  Daftar aplikasi untuk penyaringan sumber suara hanya berisi aplikasi yang
+  bisa diluncurkan, melalui deklarasi `<queries>` ACTION_MAIN/LAUNCHER.
+  Deteksi aplikasi yang sedang tampil memakai **Usage Access** yang diberikan
+  pengguna di Pengaturan sistem (tanpa membaca isi layar); tanpa izin itu,
+  penyaringan per-aplikasi tidak aktif dan audio tetap ditranskrip.
 - Deteksi bunyi (YAMNet/TFLite) dinonaktifkan: library TFLite yang tersedia
   belum mendukung 16 KB page size.
 - Target Android 16 (API 36); semua library native terverifikasi aligned

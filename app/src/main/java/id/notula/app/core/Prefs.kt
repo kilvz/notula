@@ -95,6 +95,8 @@ class PrefsStore(context: Context) {
             speakerId = sp.getBoolean("speaker_id", true),
             diarize = sp.getBoolean("diarize", true),
             diarizeThreshold = sp.getFloat("diarize_threshold", 0.42f),
+            storageChoice = sp.getString("storage_choice", "internal") ?: "internal",
+            storageTreeUri = sp.getString("storage_tree_uri", null),
             soundThreshold = sp.getFloat("sound_threshold", 0.35f),
             autoDownloadLocal = sp.getBoolean("auto_download_local", true),
             autoTuneDone = sp.getBoolean("auto_tune_done", false),
@@ -156,6 +158,8 @@ class PrefsStore(context: Context) {
             putBoolean("speaker_id", p.speakerId)
             putBoolean("diarize", p.diarize)
             putFloat("diarize_threshold", p.diarizeThreshold)
+            putString("storage_choice", p.storageChoice)
+            putString("storage_tree_uri", p.storageTreeUri)
             putFloat("sound_threshold", p.soundThreshold)
             putBoolean("auto_download_local", p.autoDownloadLocal)
             putBoolean("auto_tune_done", p.autoTuneDone)
@@ -191,19 +195,21 @@ class PrefsStore(context: Context) {
     fun modelPath(engine: Engine): String? {
         val ctx = AppCtx.get()
         if (engine == Engine.QWEN) {
-            return if (QwenManager.isInstalled(ctx)) QwenManager.dir(ctx).absolutePath else null
+            if (!QwenManager.isInstalled(ctx)) return null
+            return if (ModelPaths.isSafMode()) "saf://qwen" else QwenManager.dir(ctx).absolutePath
         }
         if (engine != Engine.LOCAL) return null
         if (prefs.localModelId == "custom") {
             return prefs.customModelPath?.takeIf { java.io.File(it).exists() }
         }
         val autoId = prefs.bestModelId
-        if (prefs.autoModel && autoId != null) {
-            val f = LocalModels.fileFor(ctx, autoId)
-            if (LocalModels.isComplete(f, autoId)) return f?.absolutePath
+        if (prefs.autoModel && autoId != null && LocalModels.isInstalled(ctx, autoId)) {
+            return if (ModelPaths.isSafMode()) "saf://$autoId"
+            else LocalModels.fileFor(ctx, autoId)?.absolutePath
         }
-        val f = LocalModels.fileFor(ctx, prefs.localModelId)
-        return if (LocalModels.isComplete(f, prefs.localModelId)) f?.absolutePath else null
+        if (!LocalModels.isInstalled(ctx, prefs.localModelId)) return null
+        return if (ModelPaths.isSafMode()) "saf://${prefs.localModelId}"
+        else LocalModels.fileFor(ctx, prefs.localModelId)?.absolutePath
     }
 }
 
@@ -268,6 +274,17 @@ object LocalModels {
 
     /** Uraian singkat perangkat untuk ditampilkan di UI. */
     fun deviceProfile(ctx: Context): String = DeviceDetect.profile(ctx).summary()
+
+    /** Terpasang lengkap di lokasi aktif mana pun (termasuk folder SAF). */
+    fun isInstalled(ctx: Context, id: String): Boolean {
+        val model = byId(id) ?: return false
+        if (ModelPaths.isSafMode()) {
+            val len = ModelPaths.safLength(ctx, model.file)
+            if (len <= 0) return false
+            return if (model.bytes > 0) len >= (model.bytes * 0.98).toLong() else len > 5_000_000
+        }
+        return isComplete(fileFor(ctx, id), id)
+    }
 
     fun fileFor(ctx: Context, id: String): java.io.File? {
         val model = byId(id) ?: return null

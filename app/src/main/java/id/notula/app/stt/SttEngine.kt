@@ -13,15 +13,49 @@ interface SttEngine {
 
 object EngineFactory {
     fun create(prefs: Prefs, modelPath: String?): SttEngine = when (prefs.engine) {
-        Engine.LOCAL -> WhisperLocalEngine(
-            modelPath = modelPath ?: throw IllegalStateException("Model lokal belum diunduh"),
-            language = prefs.language,
-            label = "Whisper lokal"
-        )
+        Engine.LOCAL -> {
+            val path = modelPath ?: throw IllegalStateException("Model lokal belum diunduh")
+            if (path.startsWith("saf://")) {
+                val modelId = path.removePrefix("saf://")
+                val handle = id.notula.app.core.ModelPaths.openNativeModel(
+                    id.notula.app.core.AppCtx.get(), modelId
+                ) ?: throw IllegalStateException("Model lokal belum diunduh")
+                WhisperLocalEngine(
+                    modelPath = handle.path,
+                    language = prefs.language,
+                    label = "Whisper lokal",
+                    keepAlive = handle
+                )
+            } else {
+                WhisperLocalEngine(
+                    modelPath = path,
+                    language = prefs.language,
+                    label = "Whisper lokal"
+                )
+            }
+        }
 
-        Engine.QWEN -> QwenLocalEngine(
-            dir = java.io.File(modelPath ?: throw IllegalStateException("Model Qwen belum diunduh"))
-        )
+        Engine.QWEN -> {
+            val path = modelPath ?: throw IllegalStateException("Model Qwen belum diunduh")
+            if (path == "saf://qwen") {
+                val opened = QwenManager.openNative(id.notula.app.core.AppCtx.get())
+                    ?: throw IllegalStateException("Model Qwen belum diunduh")
+                QwenLocalEngine(
+                    dir = java.io.File(""),
+                    convPath = opened.conv,
+                    encoderPath = opened.encoder,
+                    decoderPath = opened.decoder,
+                    tokenizerDir = opened.tokenizerDir,
+                    keepAlive = opened.keepAlive,
+                    languageName = id.notula.app.core.LangCodes.qwenName(prefs.language)
+                )
+            } else {
+                QwenLocalEngine(
+                    dir = java.io.File(path),
+                    languageName = id.notula.app.core.LangCodes.qwenName(prefs.language)
+                )
+            }
+        }
 
         Engine.MOCAY -> if (!id.notula.app.BuildConfig.PERSONAL ||
             id.notula.app.BuildConfig.GROQ_API_KEY.isBlank()

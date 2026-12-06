@@ -50,10 +50,15 @@ object ModelManager {
         .build()
 
     fun isInstalled(ctx: Context, id: String): Boolean =
-        LocalModels.isComplete(LocalModels.fileFor(ctx, id), id)
+        LocalModels.isInstalled(ctx, id)
 
-    fun sizeOnDisk(ctx: Context, id: String): Long =
-        LocalModels.fileFor(ctx, id)?.takeIf { it.exists() }?.length() ?: 0L
+    fun sizeOnDisk(ctx: Context, id: String): Long {
+        val model = LocalModels.byId(id) ?: return 0L
+        if (ModelPaths.isSafMode()) {
+            return ModelPaths.safLength(ctx, model.file).coerceAtLeast(0L)
+        }
+        return LocalModels.fileFor(ctx, id)?.takeIf { it.exists() }?.length() ?: 0L
+    }
 
     /** Unduh di latar (untuk tombol manual). */
     @Volatile private var cancelled = false
@@ -121,6 +126,13 @@ object ModelManager {
             }
             if (target.exists()) target.delete()
             part.renameTo(target)
+            if (ModelPaths.isSafMode()) {
+                // Unduhan selesai di staging internal; pindahkan ke folder pilihan.
+                if (!ModelPaths.copyToSaf(ctx, model.file, target)) {
+                    error("Gagal menyalin model ke folder pilihan. Periksa kembali izin foldernya.")
+                }
+                target.delete()
+            }
             History.prefs.update {
                 it.copy(verifiedModels = it.verifiedModels + id, corruptModels = it.corruptModels - id)
             }
@@ -152,6 +164,19 @@ object ModelManager {
     /** Hitung ulang SHA-256 model terpasang dan simpan hasilnya. */
     suspend fun verify(ctx: Context, id: String): Boolean = withContext(Dispatchers.IO) {
         val model = LocalModels.byId(id) ?: return@withContext false
+        if (ModelPaths.isSafMode()) {
+            val doc = ModelPaths.safDocument(ctx, model.file) ?: return@withContext false
+            val hash = runCatching {
+                ctx.contentResolver.openInputStream(doc.uri)?.use { Hash.sha256(it) }
+            }.getOrNull()
+            val okSaf = hash != null &&
+                (model.sha256.isBlank() || hash.equals(model.sha256, ignoreCase = true))
+            History.prefs.update {
+                if (okSaf) it.copy(verifiedModels = it.verifiedModels + id, corruptModels = it.corruptModels - id)
+                else it.copy(corruptModels = it.corruptModels + id, verifiedModels = it.verifiedModels - id)
+            }
+            return@withContext okSaf
+        }
         val file = LocalModels.fileFor(ctx, id) ?: return@withContext false
         if (!file.exists()) return@withContext false
         val hash = Hash.sha256(file)
@@ -184,6 +209,9 @@ object ModelManager {
 
     fun delete(ctx: Context, id: String) {
         val model = LocalModels.byId(id) ?: return
+        if (ModelPaths.isSafMode()) {
+            ModelPaths.deleteSaf(ctx, model.file)
+        }
         ModelPaths.candidates(ctx).forEach { root ->
             runCatching { File(root, model.file).delete() }
             runCatching { File(root, model.file + ".part").delete() }

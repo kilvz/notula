@@ -61,6 +61,8 @@ object LocalAutoTuner {
     }
 
     private suspend fun run(context: Context) {
+        // Benchmark memakai path berkas langsung; lewati bila model ada di folder SAF.
+        if (id.notula.app.core.ModelPaths.isSafMode()) return
         val prefs = History.prefs.prefs
         val preExisting = LocalModels.ALL.filter { ModelManager.isInstalled(context, it.id) }
             .map { it.id }

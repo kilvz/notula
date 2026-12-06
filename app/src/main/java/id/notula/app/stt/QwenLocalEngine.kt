@@ -18,7 +18,13 @@ import java.io.File
  */
 class QwenLocalEngine(
     private val dir: File,
-    override val label: String = "Qwen3-ASR (eksperimental)"
+    override val label: String = "Qwen3-ASR (eksperimental)",
+    private val convPath: String? = null,
+    private val encoderPath: String? = null,
+    private val decoderPath: String? = null,
+    private val tokenizerDir: String? = null,
+    private val keepAlive: java.io.Closeable? = null,
+    private val languageName: String? = null
 ) : SttEngine {
 
     private var recognizer: OfflineRecognizer? = null
@@ -31,9 +37,15 @@ class QwenLocalEngine(
                 val floats = FloatArray(samples.size) { samples[it] / 32768f }
                 val stream = rec.createStream()
                 try {
+                    // Paksa bahasa transkripsi bila pengguna memilihnya
+                    // (sherpa-onnx membaca opsi stream "language" untuk Qwen3-ASR;
+                    // versi lama mengabaikannya dengan aman).
+                    if (!languageName.isNullOrBlank()) {
+                        runCatching { stream.setOption("language", languageName) }
+                    }
                     stream.acceptWaveform(floats, sampleRate)
                     rec.decode(stream)
-                    rec.getResult(stream).text.trim()
+                    cleanResult(rec.getResult(stream).text)
                 } finally {
                     stream.release()
                 }
@@ -41,15 +53,15 @@ class QwenLocalEngine(
         }
 
     private fun build(): OfflineRecognizer {
-        require(dir.isDirectory) { "Model Qwen belum diunduh" }
+        require(convPath != null || dir.isDirectory) { "Model Qwen belum diunduh" }
         val config = OfflineRecognizerConfig(
             featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
             modelConfig = OfflineModelConfig(
                 qwen3Asr = OfflineQwen3AsrModelConfig(
-                    convFrontend = File(dir, "conv_frontend.onnx").absolutePath,
-                    encoder = File(dir, "encoder.int8.onnx").absolutePath,
-                    decoder = File(dir, "decoder.int8.onnx").absolutePath,
-                    tokenizer = File(dir, "tokenizer").absolutePath,
+                    convFrontend = convPath ?: File(dir, "conv_frontend.onnx").absolutePath,
+                    encoder = encoderPath ?: File(dir, "encoder.int8.onnx").absolutePath,
+                    decoder = decoderPath ?: File(dir, "decoder.int8.onnx").absolutePath,
+                    tokenizer = tokenizerDir ?: File(dir, "tokenizer").absolutePath,
                     maxTotalLen = 512,
                     maxNewTokens = 128,
                     temperature = 1e-6f,
@@ -65,8 +77,17 @@ class QwenLocalEngine(
         return OfflineRecognizer(config = config).also { recognizer = it }
     }
 
+    private fun cleanResult(raw: String): String {
+        var t = raw.trim()
+        // Model Qwen kadang mengawali hasil dengan "language <Bahasa><asr_text>"
+        t = t.replace(Regex("(?i)^language\\s+[a-z ]+?<asr_text>\\s*"), "")
+        if (t.startsWith("<asr_text>")) t = t.removePrefix("<asr_text>").trim()
+        return t.trim()
+    }
+
     override fun close() {
         runCatching { recognizer?.release() }
         recognizer = null
+        runCatching { keepAlive?.close() }
     }
 }

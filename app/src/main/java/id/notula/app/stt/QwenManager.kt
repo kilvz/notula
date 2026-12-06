@@ -99,8 +99,12 @@ object QwenManager {
     fun files(context: Context): List<FileState> {
         val root = dir(context)
         return FILES.map { f ->
-            val file = File(root, f.path)
-            FileState(f.path, if (file.exists()) file.length() else 0L, f.bytes)
+            if (ModelPaths.isSafMode()) {
+                FileState(f.path, ModelPaths.safLength(context, "qwen3-asr/${f.path}").coerceAtLeast(0L), f.bytes)
+            } else {
+                val file = File(root, f.path)
+                FileState(f.path, if (file.exists()) file.length() else 0L, f.bytes)
+            }
         }
     }
 
@@ -109,9 +113,46 @@ object QwenManager {
         return states.any { it.have > 0 && it.have < (it.need * 0.95).toLong() }
     }
 
-    fun isVerified(context: Context): Boolean = File(dir(context), ".verified").exists()
+    fun isVerified(context: Context): Boolean =
+        if (ModelPaths.isSafMode()) {
+            ModelPaths.safDocument(context, "qwen3-asr/.verified") != null
+        } else {
+            File(dir(context), ".verified").exists()
+        }
 
     suspend fun verify(context: Context): Boolean = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        if (ModelPaths.isSafMode()) {
+            var okSaf = true
+            for (f in FILES) {
+                val doc = ModelPaths.safDocument(context, "qwen3-asr/${f.path}")
+                if (doc == null || doc.length() < (f.bytes * 0.98).toLong()) {
+                    okSaf = false
+                    break
+                }
+                val hash = runCatching {
+                    context.contentResolver.openInputStream(doc.uri)?.use { Hash.sha256(it) }
+                }.getOrNull()
+                if (hash?.equals(f.sha256, ignoreCase = true) != true) {
+                    okSaf = false
+                    break
+                }
+            }
+            if (okSaf) {
+                val marker = File(dir(context), ".verified")
+                runCatching { marker.writeText("ok") }
+                ModelPaths.copyToSaf(context, "qwen3-asr/.verified", marker)
+                runCatching { marker.delete() }
+                History.prefs.update {
+                    it.copy(verifiedModels = it.verifiedModels + "qwen", corruptModels = it.corruptModels - "qwen")
+                }
+            } else {
+                ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
+                History.prefs.update {
+                    it.copy(corruptModels = it.corruptModels + "qwen", verifiedModels = it.verifiedModels - "qwen")
+                }
+            }
+            return@withContext okSaf
+        }
         val root = dir(context)
         var ok = true
         for (f in FILES) {
@@ -128,6 +169,20 @@ object QwenManager {
         }
         if (ok) {
             File(root, ".verified").writeText("ok")
+            if (ModelPaths.isSafMode()) {
+                // Salin semua berkas hasil unduhan ke folder pilihan pengguna,
+                // lalu bersihkan staging internal.
+                for (f in FILES) {
+                    val stagedFile = File(root, f.path)
+                    if (!ModelPaths.copyToSaf(context.applicationContext, "qwen3-asr/${f.path}", stagedFile)) {
+                        error("Gagal menyalin ${f.path} ke folder pilihan. Periksa kembali izin foldernya.")
+                    }
+                }
+                if (!ModelPaths.copyToSaf(context.applicationContext, "qwen3-asr/.verified", File(root, ".verified"))) {
+                    error("Gagal menyalin model ke folder pilihan. Periksa kembali izin foldernya.")
+                }
+                root.deleteRecursively()
+            }
             History.prefs.update {
                 it.copy(verifiedModels = it.verifiedModels + "qwen", corruptModels = it.corruptModels - "qwen")
             }
@@ -141,6 +196,11 @@ object QwenManager {
     }
 
     fun isInstalled(context: Context): Boolean {
+        if (ModelPaths.isSafMode()) {
+            return FILES.all { f ->
+                ModelPaths.safLength(context, "qwen3-asr/${f.path}") >= (f.bytes * 0.95).toLong()
+            }
+        }
         val root = dir(context)
         return FILES.all { f ->
             val file = File(root, f.path)
@@ -149,8 +209,61 @@ object QwenManager {
     }
 
     fun installedBytes(context: Context): Long {
+        if (ModelPaths.isSafMode()) {
+            return FILES.sumOf { f ->
+                ModelPaths.safLength(context, "qwen3-asr/${f.path}").coerceAtLeast(0L)
+            }
+        }
         val root = dir(context)
         return FILES.sumOf { f -> File(root, f.path).takeIf { it.exists() }?.length() ?: 0L }
+    }
+
+    data class OpenNative(
+        val conv: String,
+        val encoder: String,
+        val decoder: String,
+        val tokenizerDir: String,
+        val keepAlive: java.io.Closeable
+    )
+
+    private fun prepareTokenizer(context: Context): File? {
+        val staged = File(ModelPaths.internalRoot(context), "qwen3-asr/tokenizer")
+        val names = listOf("vocab.json", "merges.txt", "tokenizer_config.json")
+        for (name in names) {
+            val doc = ModelPaths.safDocument(context, "qwen3-asr/tokenizer/$name") ?: return null
+            val out = File(staged, name)
+            if (out.length() != doc.length()) {
+                out.parentFile?.mkdirs()
+                val okCopy = runCatching {
+                    context.contentResolver.openInputStream(doc.uri)?.use { inp ->
+                        out.outputStream().use { inp.copyTo(it) }
+                    }
+                    true
+                }.getOrDefault(false)
+                if (!okCopy) return null
+            }
+        }
+        return staged
+    }
+
+    /** Buka file-file besar Qwen dari folder SAF lewat /proc/self/fd (tokenizer kecil disalin ke staging). */
+    fun openNative(context: Context): OpenNative? {
+        val handles = mutableListOf<ModelPaths.NativeHandle>()
+        fun open(rel: String): String? {
+            val h = ModelPaths.openNative(context, rel) ?: return null
+            handles += h
+            return h.path
+        }
+        val conv = open("qwen3-asr/conv_frontend.onnx")
+        val enc = open("qwen3-asr/encoder.int8.onnx")
+        val dec = open("qwen3-asr/decoder.int8.onnx")
+        val tok = if (conv != null && enc != null && dec != null) prepareTokenizer(context) else null
+        if (conv == null || enc == null || dec == null || tok == null) {
+            handles.forEach { runCatching { it.close() } }
+            return null
+        }
+        val keepAlive = java.io.Closeable { handles.forEach { runCatching { it.close() } } }
+        return OpenNative(conv, enc, dec, tok.absolutePath, keepAlive)
     }
 
     @Volatile private var cancelled = false
@@ -250,6 +363,10 @@ object QwenManager {
     }
 
     fun delete(context: Context) {
+        if (ModelPaths.isSafMode()) {
+            FILES.forEach { ModelPaths.deleteSaf(context, "qwen3-asr/${it.path}") }
+            ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
+        }
         dir(context).deleteRecursively()
         legacyDirs(context).forEach { runCatching { it.deleteRecursively() } }
         History.prefs.update {

@@ -1,6 +1,8 @@
 package id.notula.app.ui
 
 import android.content.Intent
+import android.os.Build
+import id.notula.app.BuildConfig
 import android.content.pm.PackageManager
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -74,18 +76,34 @@ data class InstalledApp(val pkg: String, val label: String)
 suspend fun loadInstalledApps(context: android.content.Context): List<InstalledApp> =
     withContext(Dispatchers.IO) {
         val pm = context.packageManager
+        fun queryPkgs(intent: Intent, flags: Int): List<String> =
+            if (Build.VERSION.SDK_INT >= 33) {
+                pm.queryIntentActivities(
+                    intent,
+                    PackageManager.ResolveInfoFlags.of(flags.toLong())
+                ).map { it.activityInfo.packageName }
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(intent, flags).map { it.activityInfo.packageName }
+            }
+
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val fromLauncher = runCatching {
-            pm.queryIntentActivities(launcherIntent, PackageManager.MATCH_DEFAULT_ONLY)
-                .map { it.activityInfo.packageName }
+            queryPkgs(launcherIntent, PackageManager.MATCH_DEFAULT_ONLY)
         }.getOrDefault(emptyList())
         val fromMain = runCatching {
-            pm.queryIntentActivities(Intent(Intent.ACTION_MAIN), 0)
-                .map { it.activityInfo.packageName }
+            queryPkgs(Intent(Intent.ACTION_MAIN), 0)
         }.getOrDefault(emptyList())
-        val fromInstalled = runCatching {
-            pm.getInstalledApplications(PackageManager.GET_META_DATA).map { it.packageName }
-        }.getOrDefault(emptyList())
+        // Varian Play: tanpa QUERY_ALL_PACKAGES. Daftar hanya dari kueri
+        // MAIN/LAUNCHER di atas (dideklarasikan di <queries> manifest),
+        // itulah satu-satunya daftar aplikasi yang boleh terlihat.
+        val fromInstalled = if (BuildConfig.PLAY) {
+            emptyList()
+        } else {
+            runCatching {
+                pm.getInstalledApplications(PackageManager.GET_META_DATA).map { it.packageName }
+            }.getOrDefault(emptyList())
+        }
 
         val packages = LinkedHashSet<String>()
         packages.addAll(fromLauncher)
