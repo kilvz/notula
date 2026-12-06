@@ -1,5 +1,8 @@
 package id.notula.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.documentfile.provider.DocumentFile
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -92,6 +95,28 @@ fun LocalModelsCard(
     var confirmQwenDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var publicStorage by remember { mutableStateOf(ModelPaths.isPublicActive()) }
+    val safFolderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                ctx.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            History.prefs.update {
+                it.copy(storageChoice = "saf", storageTreeUri = uri.toString())
+            }
+        }
+    }
+    val safFolderName = remember(prefs.storageTreeUri) {
+        prefs.storageTreeUri?.let { tree ->
+            runCatching {
+                DocumentFile.fromTreeUri(ctx, Uri.parse(tree))?.name
+            }.getOrNull()
+        }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
@@ -150,9 +175,18 @@ fun LocalModelsCard(
             Column(Modifier.weight(1f)) {
                 Text("Penyimpanan model", color = TextHigh, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (publicStorage) "Publik: /Notula/models — aman saat update/reinstall"
-                    else "Internal aplikasi — hilang jika aplikasi di-uninstall",
-                    color = if (publicStorage) Mint else Coral, fontSize = 10.sp
+                    when {
+                        publicStorage -> "Publik: /Notula/models — aman saat update/reinstall"
+                        BuildConfig.PLAY && prefs.storageChoice == "saf" ->
+                            "Folder pilihan: ${safFolderName ?: "—"} — tetap ada saat uninstall"
+                        BuildConfig.PLAY && prefs.storageChoice == "external" ->
+                            "Kartu SD: Android/data — tetap ada saat update"
+                        else -> "Internal aplikasi — hilang jika aplikasi di-uninstall"
+                    },
+                    color = if (publicStorage ||
+                        (BuildConfig.PLAY && prefs.storageChoice != "internal")
+                    ) Mint else Coral,
+                    fontSize = 10.sp
                 )
             }
             if (!publicStorage && !BuildConfig.PLAY) {
@@ -180,6 +214,41 @@ fun LocalModelsCard(
                 )
             }
         }
+        if (BuildConfig.PLAY) {
+            Spacer(Modifier.height(10.dp))
+            Text("Lokasi penyimpanan model", color = TextHigh, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            StorageChoiceRow(
+                title = "Internal aplikasi",
+                subtitle = "Di folder data aplikasi (default).",
+                selected = prefs.storageChoice == "internal"
+            ) {
+                History.prefs.update { it.copy(storageChoice = "internal") }
+            }
+            StorageChoiceRow(
+                title = "Kartu SD (folder aplikasi)",
+                subtitle = "Di Android/data aplikasi ini — terlihat dari PC, tetap ada saat update.",
+                selected = prefs.storageChoice == "external"
+            ) {
+                History.prefs.update { it.copy(storageChoice = "external") }
+            }
+            StorageChoiceRow(
+                title = "Folder pilihan di SDcard",
+                subtitle = safFolderName?.let { "Folder terpilih: $it" }
+                    ?: "Pilih folder sendiri (mis. Notula) lewat pemilih sistem.",
+                selected = prefs.storageChoice == "saf"
+            ) {
+                safFolderLauncher.launch(null)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Saat mengunduh dan memakai model dari folder pilihan, aplikasi menyiapkan salinan " +
+                    "sementara di internal agar mesin dapat membacanya. Model yang sudah terunduh " +
+                    "tetap terbaca dari lokasi sebelumnya.",
+                color = TextLow, fontSize = 10.sp, lineHeight = 14.sp
+            )
+        }
+
         Spacer(Modifier.height(10.dp))
 
         // ---------------- unduh otomatis (tanpa uji kecepatan) ----------------
@@ -629,4 +698,42 @@ fun LocalModelsCard(
             containerColor = id.notula.app.ui.theme.Surface1
         )
     }
+}
+
+
+@Composable
+private fun StorageChoiceRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Violet.copy(alpha = 0.12f) else Surface2.copy(alpha = 0.5f))
+            .border(
+                1.dp,
+                if (selected) Violet.copy(alpha = 0.5f) else Line.copy(alpha = 0.5f),
+                RoundedCornerShape(12.dp)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = onClick,
+            colors = RadioButtonDefaults.colors(
+                selectedColor = if (selected) VioletSoft else TextLow
+            )
+        )
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = TextHigh, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = TextLow, fontSize = 10.sp, lineHeight = 14.sp)
+        }
+    }
+    Spacer(Modifier.height(6.dp))
 }

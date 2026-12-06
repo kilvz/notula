@@ -47,6 +47,7 @@ import id.notula.app.stt.EngineFactory
 import id.notula.app.stt.SttEngine
 import id.notula.app.stt.Translator
 import id.notula.app.stt.SoundDetector
+import id.notula.app.capture.UsageTracker
 import id.notula.app.stt.SessionDiarizer
 import id.notula.app.stt.SpeakerIdentifier
 import id.notula.app.stt.VoiceStore
@@ -284,11 +285,14 @@ class CaptureService : Service() {
                         "Tidak ada model lokal yang bisa dipakai (${MemoryGuard.summary(this)}). " +
                             "Tutup aplikasi lain atau pakai model yang lebih kecil (Base Q5/Tiny)."
                     )
-                val file = LocalModels.fileFor(this, choice.id)
-                if (!LocalModels.isComplete(file, choice.id)) {
+                if (!LocalModels.isInstalled(this, choice.id)) {
                     throw IllegalStateException("Berkas model tidak lengkap. Unduh ulang model lokal di Pengaturan.")
                 }
-                modelPath = file?.absolutePath
+                modelPath = if (id.notula.app.core.ModelPaths.isSafMode()) {
+                    "saf://" + choice.id
+                } else {
+                    LocalModels.fileFor(this, choice.id)?.absolutePath
+                }
                 memoryNote = choice.note
                 android.util.Log.d(
                     "MemoryGuard",
@@ -305,7 +309,11 @@ class CaptureService : Service() {
                             "yang muat. Tutup aplikasi lain."
                     )
                 prefs = localPrefs
-                modelPath = LocalModels.fileFor(this, fallback.id)?.absolutePath
+                modelPath = if (id.notula.app.core.ModelPaths.isSafMode()) {
+                    "saf://" + fallback.id
+                } else {
+                    LocalModels.fileFor(this, fallback.id)?.absolutePath
+                }
                 memoryNote = "RAM tidak cukup untuk Qwen — memakai Whisper " +
                     (LocalModels.byId(fallback.id)?.title ?: fallback.id) + "."
             } else {
@@ -467,7 +475,8 @@ class CaptureService : Service() {
                     ) { pcm ->
                         if (deviceAllowed()) {
                             val src = if (BuildConfig.PLAY) {
-                                id.notula.app.core.SourceApp("device", "Suara aplikasi")
+                                UsageTracker.currentSource(this@CaptureService)
+                                    ?: id.notula.app.core.SourceApp("device", "Suara aplikasi")
                             } else {
                                 Tracker.current()
                             }
@@ -545,8 +554,13 @@ class CaptureService : Service() {
     }
 
     private fun deviceAllowed(): Boolean {
-        // Varian Play: tanpa aksesibilitas/daftar aplikasi, tidak ada penyaringan per aplikasi.
-        if (BuildConfig.PLAY) return true
+        if (BuildConfig.PLAY) {
+            if (!prefs.filterApps || prefs.selectedApps.isEmpty()) return true
+            // Tanpa akses penggunaan, penyaringan tidak bisa dilakukan:
+            // jangan blokir audio secara diam-diam, biarkan lewat.
+            val pkg = UsageTracker.currentPackage(this) ?: return true
+            return prefs.selectedApps.contains(pkg)
+        }
         if (!prefs.filterApps || prefs.selectedApps.isEmpty()) return true
         val pkg = Tracker.currentPackage() ?: return false
         return prefs.selectedApps.contains(pkg)
@@ -623,7 +637,8 @@ class CaptureService : Service() {
         val recognizer = SpeechRecognizer.createSpeechRecognizer(this@CaptureService)
         speech = recognizer
 
-        val locale = if (prefs.language == "auto") Locale.getDefault() else Locale.forLanguageTag(prefs.language)
+        val langCode = id.notula.app.core.LangCodes.whisperCode(prefs.language)
+        val locale = if (langCode == null) Locale.getDefault() else Locale.forLanguageTag(langCode)
 
         fun listen() {
             if (!running) return

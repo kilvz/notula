@@ -54,7 +54,7 @@ object MemoryGuard {
     fun resolveLocalModel(context: Context, prefs: Prefs): LocalChoice? {
         fun ok(id: String): Boolean {
             if (prefs.rejectedModels.contains(id)) return false
-            if (!LocalModels.isComplete(LocalModels.fileFor(context, id), id)) return false
+            if (!LocalModels.isInstalled(context, id)) return false
             return canLoad(context, id)
         }
 

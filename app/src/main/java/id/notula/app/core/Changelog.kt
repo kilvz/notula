@@ -8,9 +8,10 @@ object Changelog {
         Entry(
             "1.40", listOf(
                 "Varian Google Play: target Android 16 dengan dukungan perangkat 16 KB page size",
-                "Model tersimpan internal; izin akses semua file tidak lagi diperlukan",
+                "Tanpa izin akses semua file; daftar aplikasi & deteksi sumber suara sesuai kebijakan Play",
                 "Kunci API pengguna kini terenkripsi di perangkat",
                 "Menu Lisensi komponen di Pengaturan > Tentang",
+                "Pilihan lokasi penyimpanan model: internal, kartu SD, atau folder pilihan (SAF)",
                 "Pembaruan melalui Google Play (bukan GitHub)"
             )
         ),

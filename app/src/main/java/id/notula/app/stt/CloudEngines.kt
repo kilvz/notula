@@ -56,7 +56,9 @@ class OpenAiCompatibleEngine(
                 .addFormDataPart("model", model)
                 .addFormDataPart("response_format", "json")
                 .apply {
-                    if (language != "auto") addFormDataPart("language", language)
+                    id.notula.app.core.LangCodes.cloudCode(language)?.let {
+                        addFormDataPart("language", it)
+                    }
                 }
                 .build()
 
@@ -94,7 +96,7 @@ class GeminiEngine(
                 append("Transkripsikan ucapan pada audio ini kata per kata. ")
                 append("Kembalikan HANYA teks transkrip, tanpa penjelasan, tanpa tanda kutip, tanpa label pembicara. ")
                 append("Pertahankan bahasa aslinya. Jika tidak ada ucapan yang jelas, kembalikan string kosong.")
-                if (language != "auto") append(" Audio kemungkinan dalam bahasa: $language.")
+                if (language != "auto") append(" Audio kemungkinan dalam bahasa: ${id.notula.app.core.LangCodes.qwenName(language) ?: language}.")
                 if (translateTo.isNotBlank() && translateTo != "none") {
                     append(" Setelah ditranskrip, terjemahkan hasilnya ke bahasa: $translateTo.")
                 }
@@ -156,7 +158,9 @@ class ElevenLabsEngine(
                 .addFormDataPart("file", "chunk.wav", wav.toRequestBody("audio/wav".toMediaType()))
                 .addFormDataPart("model_id", model)
                 .apply {
-                    if (language != "auto") addFormDataPart("language_code", language)
+                    id.notula.app.core.LangCodes.cloudCode(language)?.let {
+                        addFormDataPart("language_code", it)
+                    }
                 }
                 .build()
 
@@ -186,7 +190,7 @@ class DeepgramEngine(
     override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
         withContext(Dispatchers.IO) {
             val wav = AudioUtil.encodeWav(samples, sampleRate)
-            val lang = if (language == "auto") "multi" else language
+            val lang = id.notula.app.core.LangCodes.cloudCode(language) ?: "multi"
             val url = "https://api.deepgram.com/v1/listen" +
                 "?model=$model&smart_format=true&punctuate=true&language=$lang"
 

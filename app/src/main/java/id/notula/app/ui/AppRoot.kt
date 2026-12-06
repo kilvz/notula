@@ -95,6 +95,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     val modelProgress by ModelManager.progress.collectAsStateWithLifecycle()
 
     var tab by remember { mutableStateOf(TAB_LIVE) }
+    var settingsScrollRequest by remember { mutableStateOf(0) }
     var showApps by remember { mutableStateOf(false) }
     var showFont by remember { mutableStateOf(false) }
     var showOverlay by remember { mutableStateOf(false) }
@@ -383,6 +384,10 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                         onStart = { start() },
                         onStop = { CaptureService.stop(ctx) },
                         onOpenSettings = { tab = TAB_SETTINGS },
+                        onOpenLanguage = {
+                            settingsScrollRequest++
+                            tab = TAB_SETTINGS
+                        },
                         onOpenApps = { showApps = true },
                         onOpenFont = { showFont = true },
                         onImportFile = { importAudio() },
@@ -401,6 +406,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
 
                     else -> SettingsScreen(
                         prefs = prefs,
+                        scrollRequest = settingsScrollRequest,
                         onOpenFont = { showFont = true },
                         onOpenApps = { showApps = true },
                         onToggleOverlay = { toggleOverlay() },

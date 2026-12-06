@@ -1,10 +1,12 @@
 package id.notula.app.stt
 
+import id.notula.app.core.LangCodes
 import id.notula.app.util.AudioUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.Closeable
 import java.io.IOException
 
 /** JNI bridge ke whisper.cpp. */
@@ -21,7 +23,8 @@ object WhisperLib {
 class WhisperLocalEngine(
     private val modelPath: String,
     private val language: String,
-    override val label: String = "Whisper lokal"
+    override val label: String = "Whisper lokal",
+    private val keepAlive: Closeable? = null
 ) : SttEngine {
 
     private var ctx: Long = 0L
@@ -51,7 +54,8 @@ class WhisperLocalEngine(
                     if (ctx == 0L) throw IOException("Model Whisper gagal dimuat. Unduh ulang modelnya.")
                 }
                 val pcm = if (sampleRate == 16000) samples else AudioUtil.resample(samples, sampleRate, 16000)
-                val text = WhisperLib.nativeTranscribe(ctx, AudioUtil.toFloat(pcm), threads, language)
+                val lang = LangCodes.whisperCode(language) ?: "auto"
+                val text = WhisperLib.nativeTranscribe(ctx, AudioUtil.toFloat(pcm), threads, lang)
                 clean(text)
             }
             } finally {
@@ -75,5 +79,6 @@ class WhisperLocalEngine(
             runCatching { WhisperLib.nativeFree(ctx) }
             ctx = 0L
         }
+        runCatching { keepAlive?.close() }
     }
 }

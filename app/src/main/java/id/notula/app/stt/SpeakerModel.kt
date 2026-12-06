@@ -53,10 +53,19 @@ object SpeakerModel {
     fun file(ctx: Context): File? =
         ModelPaths.find(ctx, REL)?.takeIf { it.length() == EXPECTED_SIZE }
 
-    fun installed(ctx: Context): Boolean = file(ctx) != null
+    fun installed(ctx: Context): Boolean =
+        if (ModelPaths.isSafMode()) {
+            ModelPaths.safLength(ctx, REL) == EXPECTED_SIZE
+        } else {
+            file(ctx) != null
+        }
 
     fun sizeMb(ctx: Context): Long =
-        (ModelPaths.find(ctx, REL)?.length() ?: 0L) / (1024 * 1024)
+        if (ModelPaths.isSafMode()) {
+            ModelPaths.safLength(ctx, REL).coerceAtLeast(0L) / (1024 * 1024)
+        } else {
+            (ModelPaths.find(ctx, REL)?.length() ?: 0L) / (1024 * 1024)
+        }
 
     fun download(ctx: Context) {
         if (job?.isActive == true) return
@@ -111,6 +120,12 @@ object SpeakerModel {
             }
             if (target.exists()) target.delete()
             if (!part.renameTo(target)) error("Gagal menyimpan model")
+            if (ModelPaths.isSafMode()) {
+                if (!ModelPaths.copyToSaf(ctx, REL, target)) {
+                    error("Gagal menyalin model ke folder pilihan. Periksa kembali izin foldernya.")
+                }
+                target.delete()
+            }
             _progress.value = Progress(
                 active = false, downloaded = target.length(), total = target.length(), done = true
             )

@@ -29,11 +29,22 @@ data class SpeakerGuess(
 class SpeakerIdentifier(context: Context) : Closeable {
 
     private val appCtx = context.applicationContext
+
+    private val modelHandle: id.notula.app.core.ModelPaths.NativeHandle? = runCatching {
+        if (SpeakerModel.file(appCtx) == null && !id.notula.app.core.ModelPaths.isSafMode()) {
+            null
+        } else {
+            id.notula.app.core.ModelPaths.openNative(appCtx, SpeakerModel.REL)
+        }
+    }.getOrNull()
+
     private val extractor: SpeakerEmbeddingExtractor? = runCatching {
-        val file = SpeakerModel.file(appCtx) ?: return@runCatching null
+        val modelPath = modelHandle?.path
+            ?: SpeakerModel.file(appCtx)?.absolutePath
+            ?: return@runCatching null
         SpeakerEmbeddingExtractor(
             config = SpeakerEmbeddingExtractorConfig(
-                model = file.absolutePath,
+                model = modelPath,
                 numThreads = 1,
                 debug = false,
                 provider = "cpu"
@@ -81,6 +92,7 @@ class SpeakerIdentifier(context: Context) : Closeable {
         if (closed) return
         closed = true
         runCatching { extractor?.release() }
+        runCatching { modelHandle?.close() }
     }
 
     companion object {

@@ -52,6 +52,10 @@ object LocalBench {
     fun isRunning(): Boolean = _state.value.running
 
     fun run(context: Context) {
+        if (id.notula.app.core.ModelPaths.isSafMode()) {
+            _state.value = BenchState(error = "Benchmark tidak tersedia untuk folder pilihan (SAF).")
+            return
+        }
         if (_state.value.running) return
         val installed = LocalModels.ALL.filter { ModelManager.isInstalled(context, it.id) }
         if (installed.isEmpty()) {

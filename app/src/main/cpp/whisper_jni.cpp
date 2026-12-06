@@ -56,7 +56,12 @@ Java_id_notula_app_stt_WhisperLib_nativeTranscribe(
     params.token_timestamps = false;
 
     std::string lang = jstr(env, language);
-    params.language = lang.empty() ? "auto" : lang.c_str();
+    // Kode tak dikenal (mis. "su"/"jv" di versi whisper lama) jangan sampai
+    // membuat decoder gagal total: kembali ke auto-detect.
+    if (lang.empty() || (lang != "auto" && whisper_lang_id(lang.c_str()) == -1)) {
+        lang = "auto";
+    }
+    params.language = lang.c_str();
 
     auto t0 = std::chrono::steady_clock::now();
     LOGI("whisper_full start: samples=%d threads=%d lang=%s", (int) pcm.size(), params.n_threads,

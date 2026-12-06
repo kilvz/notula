@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,6 +56,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,8 +75,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.notula.app.capture.Tracker
+import id.notula.app.capture.UsageTracker
 import id.notula.app.core.CaptureMode
 import id.notula.app.core.Changelog
+import android.widget.Toast
 import id.notula.app.BuildConfig
 import id.notula.app.update.UpdateChecker
 import id.notula.app.update.UpdateState
@@ -116,6 +120,7 @@ fun SettingsScreen(
     onPickModel: () -> Unit,
     onDownloadModel: (String) -> Unit,
     onBack: () -> Unit,
+    scrollRequest: Int = 0,
     onToggleOverlay: () -> Unit = {},
     onOpenOverlay: () -> Unit = {},
     overlayActive: Boolean = false,
@@ -134,16 +139,28 @@ fun SettingsScreen(
     var modelsRev by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var showSpeakers by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
+    var enginesExpanded by remember { mutableStateOf(false) }
     var diagRev by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val diagReport = remember(diagRev) { Diagnostics.collect(ctx) }
     val clipboard = LocalClipboardManager.current
     val speakerProgress by SpeakerModel.progress.collectAsStateWithLifecycle()
+    val captureStatus by SessionBus.status.collectAsStateWithLifecycle()
+    val fileJobState by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
     val voiceCount by History.voices.profiles.collectAsStateWithLifecycle()
 
     val a11yOn = a11yEnabled || remember { Tracker.isServiceEnabled(ctx) }
 
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollRequest) {
+        // 0 header, 1 mesin, 2 konfigurasi mesin, 3 kartu Bahasa audio
+        if (scrollRequest > 0) {
+            runCatching { listState.animateScrollToItem(3) }
+        }
+    }
+
     LazyColumn(
-        Modifier
+        state = listState,
+        modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
@@ -163,32 +180,57 @@ fun SettingsScreen(
                 title = "Mesin transkripsi",
                 subtitle = "Lokal untuk privasi penuh, API untuk akurasi tertinggi."
             ) {
-                Engine.entries.filter {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (enginesExpanded) "Semua mesin" else "Mesin aktif",
+                        color = TextLow, fontSize = 11.sp
+                    )
+                    Text(
+                        if (enginesExpanded) "Tutup \u25B2" else "Ganti mesin \u25BC",
+                        color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable { enginesExpanded = !enginesExpanded }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                val allEngines = Engine.entries.filter {
                     it != Engine.QWEN &&
                         (it != Engine.MOCAY || (id.notula.app.BuildConfig.PERSONAL &&
                             id.notula.app.BuildConfig.GROQ_API_KEY.isNotBlank()))
-                }.forEach { engine ->
+                }
+                val visibleEngines = if (enginesExpanded) allEngines else allEngines.filter { engine ->
+                    engine == prefs.engine || (engine == Engine.LOCAL && prefs.engine == Engine.QWEN)
+                }
+                visibleEngines.forEach { engine ->
                     EngineRow(
                         engine = engine,
                         prefs = prefs,
                         selected = prefs.engine == engine ||
                             (engine == Engine.LOCAL && prefs.engine == Engine.QWEN),
                         onSelect = {
-                            if (engine == Engine.LOCAL) {
+                            if (!enginesExpanded) {
+                                enginesExpanded = true
+                            } else if (engine == Engine.LOCAL) {
                                 val current = prefs.localModelId
-                                val currentOk = LocalModels.isComplete(
-                                    LocalModels.fileFor(ctx, current), current
-                                )
+                                val currentOk = LocalModels.isInstalled(ctx, current)
                                 val fallback = if (currentOk) current else {
                                     val rec = LocalModels.recommended(ctx).id
-                                    if (LocalModels.isComplete(LocalModels.fileFor(ctx, rec), rec)) rec
+                                    if (LocalModels.isInstalled(ctx, rec)) rec
                                     else LocalModels.ALL.firstOrNull {
-                                        LocalModels.isComplete(LocalModels.fileFor(ctx, it.id), it.id)
+                                        LocalModels.isInstalled(ctx, it.id)
                                     }?.id ?: current
                                 }
                                 History.prefs.update { it.copy(engine = engine, localModelId = fallback) }
+                                enginesExpanded = false
                             } else {
                                 History.prefs.update { it.copy(engine = engine) }
+                                enginesExpanded = false
                             }
                         }
                     )
@@ -377,6 +419,31 @@ fun SettingsScreen(
                         }
                     }
                 }
+                if (prefs.outputLanguage != "same" && prefs.language == "auto") {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Bahasa audio masih Otomatis — model bisa salah deteksi pada kata pendek " +
+                            "(mis. \u201Ctolong\u201D terbaca sebagai aksara lain lalu diterjemahkan keliru). " +
+                            "Paksa bahasa audio sesuai bahasa yang Anda ucapkan:",
+                        color = Amber, fontSize = 10.5.sp, lineHeight = 15.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Paksa bahasa audio: " + when (prefs.outputLanguage) {
+                            "en" -> "English"
+                            "ms" -> "Melayu"
+                            else -> "Indonesia"
+                        },
+                        color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Mint.copy(alpha = 0.12f))
+                            .clickable {
+                                History.prefs.update { it.copy(language = prefs.outputLanguage) }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
                 if (prefs.outputLanguage != "same") {
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -443,12 +510,24 @@ fun SettingsScreen(
             ) {
                 ModeChips(
                     selected = prefs.mode,
-                    onSelect = { m -> History.prefs.update { it.copy(mode = m) } }
+                    onSelect = { m ->
+                        val busy = captureStatus == id.notula.app.core.CaptureStatus.RUNNING ||
+                            captureStatus == id.notula.app.core.CaptureStatus.STARTING ||
+                            fileJobState.active
+                        if (busy) {
+                            Toast.makeText(
+                                ctx,
+                                "Hentikan transkripsi dulu untuk berpindah mode.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            History.prefs.update { it.copy(mode = m) }
+                        }
+                    }
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(prefs.mode.tagline, color = TextLow, fontSize = 11.sp)
 
-                if (!BuildConfig.PLAY) {
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -490,19 +569,28 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.ArrowOutward, null, tint = TextLow, modifier = Modifier.size(15.dp))
                     }
                     Spacer(Modifier.height(10.dp))
+                    val detectOn = if (BuildConfig.PLAY) UsageTracker.hasAccess(ctx) else a11yOn
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (a11yOn) Mint.copy(alpha = 0.08f) else Amber.copy(alpha = 0.08f))
+                            .background(if (detectOn) Mint.copy(alpha = 0.08f) else Amber.copy(alpha = 0.08f))
                             .border(
                                 1.dp,
-                                if (a11yOn) Mint.copy(alpha = 0.25f) else Amber.copy(alpha = 0.25f),
+                                if (detectOn) Mint.copy(alpha = 0.25f) else Amber.copy(alpha = 0.25f),
                                 RoundedCornerShape(12.dp)
                             )
                             .clickable {
                                 runCatching {
-                                    ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                    ctx.startActivity(
+                                        Intent(
+                                            if (BuildConfig.PLAY) {
+                                                AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS
+                                            } else {
+                                                Settings.ACTION_ACCESSIBILITY_SETTINGS
+                                            }
+                                        )
+                                    )
                                 }
                             }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -511,24 +599,25 @@ fun SettingsScreen(
                         Box(
                             Modifier
                                 .size(8.dp)
-                                .background(if (a11yOn) Mint else Amber, CircleShape)
+                                .background(if (detectOn) Mint else Amber, CircleShape)
                         )
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                if (a11yOn) "Deteksi aplikasi aktif" else "Aktifkan deteksi aplikasi",
-                                color = if (a11yOn) Mint else Amber, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold
+                                if (detectOn) "Deteksi aplikasi aktif" else "Aktifkan deteksi aplikasi",
+                                color = if (detectOn) Mint else Amber, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                if (a11yOn) "Layanan aksesibilitas berjalan."
-                                else "Notula butuh ini untuk tahu aplikasi mana yang sedang berbunyi.",
+                                if (detectOn) {
+                                    if (BuildConfig.PLAY) "Akses penggunaan aktif (tanpa layanan aksesibilitas)."
+                                    else "Layanan aksesibilitas berjalan."
+                                } else "Notula butuh ini untuk tahu aplikasi mana yang sedang berbunyi.",
                                 color = TextLow, fontSize = 10.5.sp
                             )
                         }
                     }
                 }
 
-                }
                 Spacer(Modifier.height(12.dp))
                 InfoBanner(
                     title = "Kenapa sebagian suara kosong?",
@@ -589,6 +678,15 @@ fun SettingsScreen(
                                     Uri.parse("package:" + ctx.packageName)
                                 )
                             )
+                        }
+                    }
+                )
+                if (BuildConfig.PLAY) PermissionRow(
+                    title = "Deteksi aplikasi (akses penggunaan)",
+                    granted = UsageTracker.hasAccess(ctx),
+                    onAction = {
+                        runCatching {
+                            ctx.startActivity(Intent(AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS))
                         }
                     }
                 )
