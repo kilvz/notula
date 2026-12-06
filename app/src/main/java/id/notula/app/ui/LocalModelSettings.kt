@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.notula.app.BuildConfig
 import id.notula.app.core.Engine
 import id.notula.app.core.History
 import id.notula.app.core.LocalModels
@@ -154,7 +155,7 @@ fun LocalModelsCard(
                     color = if (publicStorage) Mint else Coral, fontSize = 10.sp
                 )
             }
-            if (!publicStorage) {
+            if (!publicStorage && !BuildConfig.PLAY) {
                 Text(
                     "Izinkan",
                     color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
