@@ -157,7 +157,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     LaunchedEffect(Unit) {
         History.store.load()
         Tracker.setEnabled(Tracker.isServiceEnabled(ctx))
-        if (!id.notula.app.BuildConfig.PERSONAL) {
+        if (!id.notula.app.BuildConfig.PLAY && !id.notula.app.BuildConfig.PERSONAL) {
             val version = runCatching {
                 ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
             }.getOrNull() ?: "1.0"
