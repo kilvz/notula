@@ -6,6 +6,17 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.39", listOf(
+                "Overlay: caption otomatis mengikuti baris terbaru saat transkripsi (bisa digulir ke atas untuk membaca sebelumnya)",
+                "Perbaikan handle resize overlay yang tertinggal: panah ◢ kini selalu menempel di sudut kanan bawah panel",
+                "Reset ukuran overlay (ketuk dua kali handle) tidak lagi melompat ke baris atas",
+                "Pengenalan suara lebih toleran untuk segmen pendek; profil pria tidak cocok dengan suara wanita",
+                "Rekam sampel sunyi/terlalu pelan ditolak agar tidak mencemari profil suara",
+                "Perbaikan duplikat profil saat mengganti nama ke nama yang sudah ada + proteksi crash dimensi embedding",
+                "Mode Mic+aplikasi: potongan audio dari sumber berbeda tidak dicampur dalam satu batch"
+            )
+        ),
+        Entry(
             "1.38", listOf(
                 "Diarization: satu orang tidak lagi mudah terpecah jadi Pria 1/2/3",
                 "Ambang pengelompokan diturunkan ke 42% dan bisa diatur (Atur > Pembicara > Kepekaan pengelompokan)",
