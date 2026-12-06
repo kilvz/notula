@@ -231,27 +231,59 @@ private fun SessionDetail(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(session.lines, key = { it.id }) { line ->
-                    Column(Modifier.fillMaxWidth()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(Fmt.duration(line.offsetMs), color = TextLow, fontSize = 10.5.sp)
-                            line.source?.let {
-                                Spacer(Modifier.width(8.dp))
-                                Text(it.label.ifBlank { "Mikrofon" }, color = Mint, fontSize = 10.sp)
-                            }
-                            line.speaker?.let { spk ->
-                                Spacer(Modifier.width(8.dp))
-                                SpeakerBadge(spk, line.speakerGender) { renameLine = line }
-                            }
+                    if (line.isSound) {
+                        // Bunyi non-ucapan: tandai jelas agar tidak terbaca sebagai ucapan.
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 6.dp, top = 2.dp, bottom = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("\u266A", color = TextLow, fontSize = 11.sp)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                line.text,
+                                color = TextMid,
+                                fontSize = (History.prefs.prefs.fontSize * 0.8f).sp,
+                                fontFamily = Fonts.family(History.prefs.prefs.fontId),
+                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Bunyi non-ucap",
+                                color = TextLow, fontSize = 9.5.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(TextLow.copy(alpha = 0.10f))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(Fmt.duration(line.offsetMs), color = TextLow, fontSize = 9.5.sp)
                         }
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            line.text,
-                            color = TextHigh,
-                            fontSize = History.prefs.prefs.fontSize.sp,
-                            fontFamily = Fonts.family(History.prefs.prefs.fontId),
-                            lineHeight = (History.prefs.prefs.fontSize * History.prefs.prefs.lineHeight).sp,
-                            modifier = Modifier.padding(bottom = 2.dp)
-                        )
+                    } else {
+                        Column(Modifier.fillMaxWidth()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(Fmt.duration(line.offsetMs), color = TextLow, fontSize = 10.5.sp)
+                                line.source?.let {
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(it.label.ifBlank { "Mikrofon" }, color = Mint, fontSize = 10.sp)
+                                }
+                                line.speaker?.let { spk ->
+                                    Spacer(Modifier.width(8.dp))
+                                    SpeakerBadge(spk, line.speakerGender) { renameLine = line }
+                                }
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                line.text,
+                                color = TextHigh,
+                                fontSize = History.prefs.prefs.fontSize.sp,
+                                fontFamily = Fonts.family(History.prefs.prefs.fontId),
+                                lineHeight = (History.prefs.prefs.fontSize * History.prefs.prefs.lineHeight).sp,
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            )
+                        }
                     }
                 }
                 item { Spacer(Modifier.height(12.dp)) }

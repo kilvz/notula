@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,6 +54,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +75,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.notula.app.capture.Tracker
 import id.notula.app.core.CaptureMode
 import id.notula.app.core.Changelog
+import android.widget.Toast
 import id.notula.app.BuildConfig
 import id.notula.app.update.UpdateChecker
 import id.notula.app.update.UpdateState
@@ -114,6 +117,7 @@ fun SettingsScreen(
     onPickModel: () -> Unit,
     onDownloadModel: (String) -> Unit,
     onBack: () -> Unit,
+    scrollRequest: Int = 0,
     onToggleOverlay: () -> Unit = {},
     onOpenOverlay: () -> Unit = {},
     overlayActive: Boolean = false,
@@ -131,16 +135,28 @@ fun SettingsScreen(
     var deleteRequest by remember { mutableStateOf<LocalModels.Model?>(null) }
     var modelsRev by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var showSpeakers by remember { mutableStateOf(false) }
+    var enginesExpanded by remember { mutableStateOf(false) }
     var diagRev by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val diagReport = remember(diagRev) { Diagnostics.collect(ctx) }
     val clipboard = LocalClipboardManager.current
     val speakerProgress by SpeakerModel.progress.collectAsStateWithLifecycle()
+    val captureStatus by SessionBus.status.collectAsStateWithLifecycle()
+    val fileJobState by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
     val voiceCount by History.voices.profiles.collectAsStateWithLifecycle()
 
     val a11yOn = a11yEnabled || remember { Tracker.isServiceEnabled(ctx) }
 
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollRequest) {
+        // 0 header, 1 mesin, 2 konfigurasi mesin, 3 kartu Bahasa audio
+        if (scrollRequest > 0) {
+            runCatching { listState.animateScrollToItem(3) }
+        }
+    }
+
     LazyColumn(
-        Modifier
+        state = listState,
+        modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
@@ -160,18 +176,43 @@ fun SettingsScreen(
                 title = "Mesin transkripsi",
                 subtitle = "Lokal untuk privasi penuh, API untuk akurasi tertinggi."
             ) {
-                Engine.entries.filter {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (enginesExpanded) "Semua mesin" else "Mesin aktif",
+                        color = TextLow, fontSize = 11.sp
+                    )
+                    Text(
+                        if (enginesExpanded) "Tutup \u25B2" else "Ganti mesin \u25BC",
+                        color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable { enginesExpanded = !enginesExpanded }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                val allEngines = Engine.entries.filter {
                     it != Engine.QWEN &&
                         (it != Engine.BUILTIN || (id.notula.app.BuildConfig.PUBLIC_BUILD &&
                             id.notula.app.BuildConfig.GROQ_API_KEY.isNotBlank()))
-                }.forEach { engine ->
+                }
+                val visibleEngines = if (enginesExpanded) allEngines else allEngines.filter { engine ->
+                    engine == prefs.engine || (engine == Engine.LOCAL && prefs.engine == Engine.QWEN)
+                }
+                visibleEngines.forEach { engine ->
                     EngineRow(
                         engine = engine,
                         prefs = prefs,
                         selected = prefs.engine == engine ||
                             (engine == Engine.LOCAL && prefs.engine == Engine.QWEN),
                         onSelect = {
-                            if (engine == Engine.LOCAL) {
+                            if (!enginesExpanded) {
+                                enginesExpanded = true
+                            } else if (engine == Engine.LOCAL) {
                                 val current = prefs.localModelId
                                 val currentOk = LocalModels.isComplete(
                                     LocalModels.fileFor(ctx, current), current
@@ -184,8 +225,10 @@ fun SettingsScreen(
                                     }?.id ?: current
                                 }
                                 History.prefs.update { it.copy(engine = engine, localModelId = fallback) }
+                                enginesExpanded = false
                             } else {
                                 History.prefs.update { it.copy(engine = engine) }
+                                enginesExpanded = false
                             }
                         }
                     )
@@ -374,6 +417,31 @@ fun SettingsScreen(
                         }
                     }
                 }
+                if (prefs.outputLanguage != "same" && prefs.language == "auto") {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Bahasa audio masih Otomatis \u2014 model bisa salah deteksi pada kata pendek " +
+                            "(mis. \u201Ctolong\u201D terbaca sebagai aksara lain lalu diterjemahkan keliru). " +
+                            "Paksa bahasa audio sesuai bahasa yang Anda ucapkan:",
+                        color = Amber, fontSize = 10.5.sp, lineHeight = 15.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Paksa bahasa audio: " + when (prefs.outputLanguage) {
+                            "en" -> "English"
+                            "ms" -> "Melayu"
+                            else -> "Indonesia"
+                        },
+                        color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Mint.copy(alpha = 0.12f))
+                            .clickable {
+                                History.prefs.update { it.copy(language = prefs.outputLanguage) }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
                 if (prefs.outputLanguage != "same") {
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -440,7 +508,20 @@ fun SettingsScreen(
             ) {
                 ModeChips(
                     selected = prefs.mode,
-                    onSelect = { m -> History.prefs.update { it.copy(mode = m) } }
+                    onSelect = { m ->
+                        val busy = captureStatus == id.notula.app.core.CaptureStatus.RUNNING ||
+                            captureStatus == id.notula.app.core.CaptureStatus.STARTING ||
+                            fileJobState.active
+                        if (busy) {
+                            Toast.makeText(
+                                ctx,
+                                "Hentikan transkripsi dulu untuk berpindah mode.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            History.prefs.update { it.copy(mode = m) }
+                        }
+                    }
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(prefs.mode.tagline, color = TextLow, fontSize = 11.sp)

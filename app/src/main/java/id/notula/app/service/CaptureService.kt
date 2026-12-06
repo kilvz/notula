@@ -613,7 +613,8 @@ class CaptureService : Service() {
         val recognizer = SpeechRecognizer.createSpeechRecognizer(this@CaptureService)
         speech = recognizer
 
-        val locale = if (prefs.language == "auto") Locale.getDefault() else Locale.forLanguageTag(prefs.language)
+        val langCode = id.notula.app.core.LangCodes.whisperCode(prefs.language)
+        val locale = if (langCode == null) Locale.getDefault() else Locale.forLanguageTag(langCode)
 
         fun listen() {
             if (!running) return

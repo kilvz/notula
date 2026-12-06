@@ -6,6 +6,16 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.40", listOf(
+                "Bahasa yang dipilih kini benar-benar dipaksa ke Whisper, Qwen, dan API cloud",
+                "Penanda jelas untuk bunyi non-ucapan di riwayat dan hasil salinan",
+                "Peringatan saat mencoba ganti mode ketika transkripsi berjalan",
+                "Kartu mesin bisa dilipat — hanya mesin aktif yang tampil",
+                "Ketuk chip bahasa di layar utama langsung membuka kartu Bahasa audio",
+                "Ikon bar sistem selalu terang di latar gelap"
+            )
+        ),
+        Entry(
             "1.39", listOf(
                 "Overlay: caption otomatis mengikuti baris terbaru saat transkripsi (bisa digulir ke atas untuk membaca sebelumnya)",
                 "Perbaikan handle resize overlay yang tertinggal: panah ◢ kini selalu menempel di sudut kanan bawah panel",

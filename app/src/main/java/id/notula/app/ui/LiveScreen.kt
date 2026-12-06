@@ -59,6 +59,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.widget.Toast
+import androidx.compose.ui.draw.alpha
+import id.notula.app.BuildConfig
 import id.notula.app.capture.Tracker
 import id.notula.app.core.CaptureMode
 import id.notula.app.core.CaptureStatus
@@ -92,6 +95,7 @@ fun LiveScreen(
     onStart: () -> Unit,
     onStop: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenLanguage: () -> Unit = {},
     onOpenApps: () -> Unit,
     onOpenFont: () -> Unit,
     onImportFile: () -> Unit,
@@ -209,11 +213,23 @@ fun LiveScreen(
 
         // ---------------------------------------------------------- controls
         Column(Modifier.padding(horizontal = 16.dp)) {
-            ModeChips(
-                selected = prefs.mode,
-                enabled = !running,
-                onSelect = { m -> History.prefs.update { it.copy(mode = m) } }
-            )
+            Box(Modifier.alpha(if (running || fileBusy) 0.55f else 1f)) {
+                ModeChips(
+                    selected = prefs.mode,
+                    enabled = true,
+                    onSelect = { m ->
+                        if (running || fileBusy) {
+                            Toast.makeText(
+                                ctx,
+                                "Hentikan transkripsi dulu untuk berpindah mode.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            History.prefs.update { it.copy(mode = m) }
+                        }
+                    }
+                )
+            }
             Spacer(Modifier.height(10.dp))
             Row(
                 Modifier.fillMaxWidth(),
@@ -238,7 +254,7 @@ fun LiveScreen(
                     text = if (prefs.language == "auto") "Auto" else prefs.language.uppercase(),
                     icon = Icons.Rounded.GraphicEq,
                     tone = Mint,
-                    onClick = onOpenSettings,
+                    onClick = onOpenLanguage,
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 9.dp)
                 )
