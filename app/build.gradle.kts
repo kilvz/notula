@@ -12,18 +12,33 @@ val keystoreProps = Properties().apply {
 }
 
 val personalBuild = (project.findProperty("personal") as String?)?.toBoolean() ?: true
+val playBuild = (project.findProperty("play") as String?)?.toBoolean() ?: false
 val ghOwner = (project.findProperty("ghOwner") as String?) ?: "kilvz"
 val ghRepo = (project.findProperty("ghRepo") as String?) ?: "notula"
 val ciSign = (project.findProperty("ciSign") as String?)?.toBoolean() ?: false
 val groqKey = (project.findProperty("groqKey") as String?) ?: ""
 
+val playKeystoreProps = Properties().apply {
+    val f = rootProject.file("keystore-play.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
 android {
     namespace = "id.notula.app"
-    compileSdk = 34
+    compileSdk = if (playBuild) 36 else 34
     ndkVersion = "27.3.13750724"
 
     signingConfigs {
-        if (ciSign) {
+        if (playBuild) {
+            create("release") {
+                storeFile = rootProject.file(
+                    playKeystoreProps.getProperty("storeFile") ?: "play-upload.jks"
+                )
+                storePassword = playKeystoreProps.getProperty("storePassword") ?: ""
+                keyAlias = playKeystoreProps.getProperty("keyAlias") ?: ""
+                keyPassword = playKeystoreProps.getProperty("keyPassword") ?: ""
+            }
+        } else if (ciSign) {
             create("release") {
                 storeFile = rootProject.file("ci-keystore.jks")
                 storePassword = "notula-public"
@@ -43,14 +58,15 @@ android {
     defaultConfig {
         applicationId = "id.notula.app"
         minSdk = 26
-        targetSdk = 34
-        versionCode = 40
-        versionName = "1.39"
+        targetSdk = if (playBuild) 36 else 34
+        versionCode = 41
+        versionName = "1.40"
 
-        buildConfigField("boolean", "PERSONAL", personalBuild.toString())
+        buildConfigField("boolean", "PLAY", playBuild.toString())
+        buildConfigField("boolean", "PERSONAL", (personalBuild && !playBuild).toString())
         buildConfigField("String", "GITHUB_OWNER", "\"$ghOwner\"")
         buildConfigField("String", "GITHUB_REPO", "\"$ghRepo\"")
-        buildConfigField("String", "GROQ_API_KEY", "\"$groqKey\"")
+        buildConfigField("String", "GROQ_API_KEY", "\"${if (playBuild) "" else groqKey}\"")
         resourceConfigurations += listOf("in", "en")
 
         externalNativeBuild {
@@ -70,7 +86,11 @@ android {
             // Build arm64-only untuk rilis agar ukuran APK di bawah 50 MB.
             val override = (project.findProperty("abi") as String?)
                 ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
-            abiFilters += (override ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64"))
+            abiFilters += (override ?: if (playBuild) {
+                listOf("arm64-v8a", "x86_64")
+            } else {
+                listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            })
         }
     }
 
@@ -83,7 +103,7 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = playBuild
             signingConfig = signingConfigs.findByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
@@ -101,15 +121,16 @@ android {
         buildConfig = true
     }
     lint {
-        // lintVital memakai Kotlin 1.9 bawaan AGP dan mengeluh soal metadata 2.1
-        checkReleaseBuilds = false
+        // lintVital memakai Kotlin bawaan AGP; build Play tetap menjalankannya
+        // sebagai laporan (tidak menggagalkan bundle bila tersisa isu lama).
+        checkReleaseBuilds = playBuild
         abortOnError = false
     }
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
         // libsherpa-onnx + libonnxruntime ikut dikompres agar APK tetap < 50 MB
-        jniLibs.useLegacyPackaging = true
+        jniLibs.useLegacyPackaging = !playBuild
     }
 }
 
@@ -137,7 +158,8 @@ dependencies {
     implementation("com.google.mlkit:language-id:17.0.6")
 
     // Deteksi bunyi on-device (YAMNet)
-    implementation("org.tensorflow:tensorflow-lite:2.16.1")
+    // CATATAN Play: tensorflow-lite tidak disertakan di branch ini karena
+    // libtensorflowlite_jni.so yang tersedia belum 16 KB aligned (lihat SoundDetector.kt).
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

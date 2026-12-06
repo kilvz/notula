@@ -6,6 +6,15 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.40", listOf(
+                "Varian Google Play: target Android 16 dengan dukungan perangkat 16 KB page size",
+                "Model tersimpan internal; izin akses semua file tidak lagi diperlukan",
+                "Kunci API pengguna kini terenkripsi di perangkat",
+                "Menu Lisensi komponen di Pengaturan > Tentang",
+                "Pembaruan melalui Google Play (bukan GitHub)"
+            )
+        ),
+        Entry(
             "1.39", listOf(
                 "Overlay: caption otomatis mengikuti baris terbaru saat transkripsi (bisa digulir ke atas untuk membaca sebelumnya)",
                 "Perbaikan handle resize overlay yang tertinggal: panah ◢ kini selalu menempel di sudut kanan bawah panel",

@@ -30,6 +30,7 @@ import id.notula.app.MainActivity
 import id.notula.app.R
 import id.notula.app.capture.Tracker
 import id.notula.app.core.AppCtx
+import id.notula.app.BuildConfig
 import id.notula.app.core.CaptureMode
 import id.notula.app.core.CaptureStatus
 import id.notula.app.core.Engine
@@ -464,7 +465,14 @@ class CaptureService : Service() {
                         rec, inputRate = 48000, stereo = opened.second, fromDevice = true,
                         vad = VadSegmenter(16000), sound = detector
                     ) { pcm ->
-                        if (deviceAllowed()) queue.send(Segment(pcm, Tracker.current(), true))
+                        if (deviceAllowed()) {
+                            val src = if (BuildConfig.PLAY) {
+                                id.notula.app.core.SourceApp("device", "Suara aplikasi")
+                            } else {
+                                Tracker.current()
+                            }
+                            queue.send(Segment(pcm, src, true))
+                        }
                     }
                 } catch (t: Throwable) {
                     if (running) {
@@ -537,6 +545,8 @@ class CaptureService : Service() {
     }
 
     private fun deviceAllowed(): Boolean {
+        // Varian Play: tanpa aksesibilitas/daftar aplikasi, tidak ada penyaringan per aplikasi.
+        if (BuildConfig.PLAY) return true
         if (!prefs.filterApps || prefs.selectedApps.isEmpty()) return true
         val pkg = Tracker.currentPackage() ?: return false
         return prefs.selectedApps.contains(pkg)

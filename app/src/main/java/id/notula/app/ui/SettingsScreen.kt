@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -131,6 +133,7 @@ fun SettingsScreen(
     var deleteRequest by remember { mutableStateOf<LocalModels.Model?>(null) }
     var modelsRev by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var showSpeakers by remember { mutableStateOf(false) }
+    var showLicenses by remember { mutableStateOf(false) }
     var diagRev by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val diagReport = remember(diagRev) { Diagnostics.collect(ctx) }
     val clipboard = LocalClipboardManager.current
@@ -445,6 +448,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(6.dp))
                 Text(prefs.mode.tagline, color = TextLow, fontSize = 11.sp)
 
+                if (!BuildConfig.PLAY) {
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -524,6 +528,7 @@ fun SettingsScreen(
                     }
                 }
 
+                }
                 Spacer(Modifier.height(12.dp))
                 InfoBanner(
                     title = "Kenapa sebagian suara kosong?",
@@ -573,7 +578,7 @@ fun SettingsScreen(
                         }
                     }
                 )
-                PermissionRow(
+                if (!BuildConfig.PLAY) PermissionRow(
                     title = "Penyimpanan model (/Notula)",
                     granted = storageOk,
                     onAction = {
@@ -587,7 +592,7 @@ fun SettingsScreen(
                         }
                     }
                 )
-                PermissionRow(
+                if (!BuildConfig.PLAY) PermissionRow(
                     title = "Deteksi aplikasi (aksesibilitas)",
                     granted = a11yOk,
                     onAction = {
@@ -606,6 +611,12 @@ fun SettingsScreen(
                 subtitle = "Tampilkan bunyi non-ucapan (hujan, benturan, tepuk tangan) sebagai teks kecil sesuai waktunya.",
                 accent = Amber
             ) {
+                if (BuildConfig.PLAY) {
+                    Text(
+                        "Deteksi bunyi non-ucapan tidak tersedia di versi Play Store.",
+                        color = TextMid, fontSize = 11.5.sp, lineHeight = 16.sp
+                    )
+                } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Aktifkan deteksi bunyi", color = TextHigh, fontSize = 13.sp)
@@ -625,7 +636,8 @@ fun SettingsScreen(
                         )
                     )
                 }
-                if (prefs.soundDetection) {
+                }
+                if (!BuildConfig.PLAY && prefs.soundDetection) {
                     Spacer(Modifier.height(6.dp))
                     SliderRow(
                         label = "Sensitivitas",
@@ -938,10 +950,17 @@ fun SettingsScreen(
         item {
             SectionCard(title = "Tentang Notula", accent = Mint) {
                 Text(
-                    "Notula mengubah suara menjadi teks secara langsung, termasuk caption mengambang di atas " +
-                        "film atau video. Pilih mesin lokal (Whisper large-v3-turbo, offline) atau API premium " +
-                        "(Mocay❤️/Groq gratis, Gemini 3 Flash, OpenAI gpt-transcribe, ElevenLabs Scribe v3, Deepgram Nova-3) " +
-                        "untuk akurasi terbaik di 99 bahasa.",
+                    if (BuildConfig.PLAY) {
+                        "Notula mengubah suara menjadi teks secara langsung, termasuk caption mengambang di atas " +
+                            "film atau video. Pilih mesin lokal yang berjalan offline di HP, atau API cloud " +
+                            "(Gemini, OpenAI, ElevenLabs, Deepgram, server sendiri) dengan kunci API milikmu " +
+                            "untuk akurasi terbaik di banyak bahasa."
+                    } else {
+                        "Notula mengubah suara menjadi teks secara langsung, termasuk caption mengambang di atas " +
+                            "film atau video. Pilih mesin lokal (Whisper large-v3-turbo, offline) atau API premium " +
+                            "(Mocay❤️/Groq gratis, Gemini 3 Flash, OpenAI gpt-transcribe, ElevenLabs Scribe v3, Deepgram Nova-3) " +
+                            "untuk akurasi terbaik di 99 bahasa."
+                    },
                     color = TextMid, fontSize = 12.sp, lineHeight = 18.sp
                 )
                 Spacer(Modifier.height(10.dp))
@@ -981,6 +1000,16 @@ fun SettingsScreen(
                     "Notula ${appVersion(ctx)} · Whisper.cpp + sherpa-onnx + Compose",
                     color = TextLow, fontSize = 10.sp
                 )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Lisensi komponen",
+                    color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Violet.copy(alpha = 0.12f))
+                        .clickable { showLicenses = true }
+                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                )
 
                 Spacer(Modifier.height(12.dp))
                 DividerLine()
@@ -1002,7 +1031,16 @@ fun SettingsScreen(
                     }
                 }
 
-                if (!BuildConfig.PERSONAL) {
+                if (BuildConfig.PLAY) {
+                    Spacer(Modifier.height(12.dp))
+                    DividerLine()
+                    Spacer(Modifier.height(10.dp))
+                    Text("Pembaruan", color = TextHigh, fontSize = 12.5.sp)
+                    Text(
+                        "Versi ini diperbarui otomatis melalui Google Play.",
+                        color = TextLow, fontSize = 10.5.sp
+                    )
+                } else if (!BuildConfig.PERSONAL) {
                 Spacer(Modifier.height(12.dp))
                 DividerLine()
                 Spacer(Modifier.height(10.dp))
@@ -1109,6 +1147,31 @@ fun SettingsScreen(
 
     if (showSpeakers) {
         SpeakerSheet(onDismiss = { showSpeakers = false })
+    }
+
+    if (showLicenses) {
+        val licensesText = remember {
+            runCatching {
+                ctx.assets.open("licenses.txt").bufferedReader().use { it.readText() }
+            }.getOrDefault("Lisensi tidak tersedia.")
+        }
+        AlertDialog(
+            onDismissRequest = { showLicenses = false },
+            title = { Text("Lisensi komponen") },
+            text = {
+                Text(
+                    licensesText,
+                    color = TextMid, fontSize = 10.5.sp, lineHeight = 15.sp,
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showLicenses = false }) { Text("Tutup", color = VioletSoft) }
+            },
+            containerColor = Surface1
+        )
     }
 
     if (confirmReset) {

@@ -2,6 +2,7 @@ package id.notula.app.core
 
 import android.content.Context
 import android.os.Environment
+import id.notula.app.BuildConfig
 import java.io.File
 
 /**
@@ -23,11 +24,15 @@ object ModelPaths {
 
     fun internalRoot(context: Context): File = File(context.filesDir, "models")
 
-    fun hasPublicAccess(): Boolean = runCatching {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
-            Environment.isExternalStorageManager()
-        else true
-    }.getOrDefault(false)
+    fun hasPublicAccess(): Boolean {
+        // Varian Play Store: model selalu internal (tidak ada izin all-files).
+        if (BuildConfig.PLAY) return false
+        return runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
+                Environment.isExternalStorageManager()
+            else true
+        }.getOrDefault(false)
+    }
 
     /** Folder tulis aktif (publik bila diizinkan, jika tidak internal). */
     fun root(context: Context): File {
@@ -40,11 +45,16 @@ object ModelPaths {
     }
 
     /** Semua lokasi yang mungkin menyimpan model (untuk pembacaan). */
-    fun candidates(context: Context): List<File> = listOf(
-        root(context),
-        internalRoot(context),
-        publicRoot()
-    ).distinctBy { it.absolutePath }
+    fun candidates(context: Context): List<File> =
+        if (BuildConfig.PLAY) {
+            listOf(root(context), internalRoot(context)).distinctBy { it.absolutePath }
+        } else {
+            listOf(
+                root(context),
+                internalRoot(context),
+                publicRoot()
+            ).distinctBy { it.absolutePath }
+        }
 
     fun find(context: Context, relative: String): File? =
         candidates(context).asSequence()

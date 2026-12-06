@@ -59,7 +59,7 @@ class SpeakerIdentifier(context: Context) : Closeable {
             "SpeakerId",
             "identify: ${pcm.size / 16000.0}s gender=$gender emb=${emb?.size} " +
                 "best=${emb?.let { "%.2f".format(History.voices.bestScore(it)) } ?: "-"} " +
-                "profile=${profile?.name}"
+                "profile=${if (profile != null) "yes" else "no"}"
         )
         return SpeakerGuess(profile = profile, gender = profileGender ?: gender, emb = emb)
     }

@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.notula.app.BuildConfig
 import id.notula.app.capture.Tracker
 import id.notula.app.core.CaptureMode
 import id.notula.app.core.CaptureStatus
@@ -492,7 +493,9 @@ fun LiveScreen(
                         }
                     }
                 }
-                QuickAction("Apps", Icons.Rounded.Apps, "Aplikasi", onOpenApps)
+                if (!BuildConfig.PLAY) {
+                    QuickAction("Apps", Icons.Rounded.Apps, "Aplikasi", onOpenApps)
+                }
             }
 
             Text(

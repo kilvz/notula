@@ -20,6 +20,11 @@ target_include_directories(notula_whisper PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/whisper.cpp/include
     ${CMAKE_CURRENT_SOURCE_DIR}/whisper.cpp/ggml/include)
 
+# Dukungan perangkat 16 KB page size (wajib Play untuk target Android 15+)
+target_link_options(notula_whisper PRIVATE
+    "-Wl,-z,max-page-size=16384"
+    "-Wl,-z,common-page-size=16384")
+
 target_link_libraries(notula_whisper
     whisper
     ggml
