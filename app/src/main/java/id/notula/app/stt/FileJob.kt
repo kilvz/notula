@@ -48,8 +48,11 @@ object FileJob {
         scope.launch {
             val started = System.currentTimeMillis()
             var finishedOk = false
+            var engineRef: id.notula.app.stt.SttEngine? = null
+            var speakerRef: SpeakerIdentifier? = null
             try {
                 val engine = EngineFactory.create(prefs, History.prefs.modelPath(prefs.engine))
+                engineRef = engine
                 SessionBus.start("${engine.label} · file")
                 SessionBus.running("Mendekode audio…")
 
@@ -80,6 +83,7 @@ object FileJob {
                 val speaker = if (prefs.speakerId) {
                     runCatching { SpeakerIdentifier(context) }.getOrNull()
                 } else null
+                speakerRef = speaker
                 val diarizer = if (prefs.diarize) {
                     SessionDiarizer(prefs.diarizeThreshold)
                 } else null
@@ -139,7 +143,11 @@ object FileJob {
                 SessionBus.fail(msg)
                 _state.value = _state.value.copy(active = false, error = msg)
             } finally {
-                if (!finishedOk) SessionBus.stop(keepError = SessionBus.status.value == id.notula.app.core.CaptureStatus.ERROR)
+                if (!finishedOk) {
+                    runCatching { speakerRef?.close() }
+                    runCatching { engineRef?.close() }
+                    SessionBus.stop(keepError = SessionBus.status.value == id.notula.app.core.CaptureStatus.ERROR)
+                }
             }
         }
     }

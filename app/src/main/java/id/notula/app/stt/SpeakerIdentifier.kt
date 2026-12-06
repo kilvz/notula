@@ -53,18 +53,22 @@ class SpeakerIdentifier(context: Context) : Closeable {
     fun identify(pcm: FloatArray): SpeakerGuess {
         val gender = genderOf(pcm)
         val emb = if (extractor != null && !closed && pcm.size >= 16000) embedding(pcm) else null
-        val profile = emb?.let { History.voices.match(it) }
+        val profile = emb?.let { History.voices.match(it, genderHint = gender) }
+        val profileGender = profile?.gender?.uppercase()?.takeIf { it == "M" || it == "W" }
         android.util.Log.d(
             "SpeakerId",
-            "identify: ${pcm.size / 16000.0}s gender=$gender emb=${emb?.size} profile=${profile?.name}"
+            "identify: ${pcm.size / 16000.0}s gender=$gender emb=${emb?.size} " +
+                "best=${emb?.let { "%.2f".format(History.voices.bestScore(it)) } ?: "-"} " +
+                "profile=${profile?.name}"
         )
-        return SpeakerGuess(profile = profile, gender = profile?.gender ?: gender, emb = emb)
+        return SpeakerGuess(profile = profile, gender = profileGender ?: gender, emb = emb)
     }
 
     private fun embedding(pcm: FloatArray): FloatArray? = runCatching {
         val stream = extractor!!.createStream()
         try {
             stream.acceptWaveform(pcm, 16000)
+            stream.inputFinished()
             if (!extractor.isReady(stream)) return@runCatching null
             VoiceStore.normalize(extractor.compute(stream))
         } finally {
@@ -88,7 +92,7 @@ class SpeakerIdentifier(context: Context) : Closeable {
          */
         fun genderOf(pcm: FloatArray): String? {
             // Turunkan ke 8 kHz agar autokorelasi ringan (tetap cukup untuk F0).
-            if (pcm.size < 16000) return null
+            if (pcm.size < 8000) return null
             val rate = 8000
             val ds = FloatArray(pcm.size / 2)
             for (i in ds.indices) ds[i] = (pcm[i * 2] + pcm[i * 2 + 1]) * 0.5f
@@ -147,11 +151,11 @@ class SpeakerIdentifier(context: Context) : Closeable {
                 }
                 i += hop
             }
-            if (f0s.size < 12) return null
+            if (f0s.size < 8) return null
             f0s.sort()
             val median = f0s[f0s.size / 2]
             val stable = f0s.filter { abs(it - median) < 40f }
-            if (stable.size < 10) return null
+            if (stable.size < 6) return null
             val finalF0 = stable.sorted()[stable.size / 2]
             return when {
                 finalF0 < 155f -> "M"

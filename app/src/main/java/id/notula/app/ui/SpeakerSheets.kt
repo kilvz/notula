@@ -234,6 +234,20 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                 Toast.makeText(ctx, "Gagal merekam suara", Toast.LENGTH_SHORT).show()
                 return@launch
             }
+            // Tolak sampel sunyi/terlalu pelan: embedding sunyi tetap terbentuk
+            // dan akan mencemari profil. Ukur energi suara asli.
+            var sumSq = 0.0
+            for (v in pcm) sumSq += v.toDouble() * v
+            val rms = kotlin.math.sqrt(sumSq / pcm.size.coerceAtLeast(1))
+            android.util.Log.d("SpeakerSheet", "record rms=$rms")
+            if (rms < 0.004) {
+                Toast.makeText(
+                    ctx,
+                    "Suara terlalu pelan atau sunyi. Dekatkan mic dan bicara lebih keras.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@launch
+            }
             val guess = withContext(Dispatchers.Default) {
                 runCatching { SpeakerIdentifier(ctx).use { it.identify(pcm) } }.getOrNull()
             }

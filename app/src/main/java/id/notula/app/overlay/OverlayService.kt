@@ -25,6 +25,7 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -77,6 +78,7 @@ class OverlayService : Service() {
     private var bubble: FrameLayout? = null
     private var panel: LinearLayout? = null
     private var captionView: TextView? = null
+    private var captionScroll: ScrollView? = null
     private var dotView: View? = null
     private var recButton: TextView? = null
     private var params: WindowManager.LayoutParams? = null
@@ -239,16 +241,32 @@ class OverlayService : Service() {
         val caption = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 16.5f
-            maxLines = if (panelHeightPx > 0) 12 else 3
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            // tanpa maxLines/ellipsize: ScrollView yang membatasi tinggi tampil,
+            // teks lengkap bisa digulir dan posisi dikunci ke baris terbaru
             setLineSpacing(dp(3).toFloat(), 1f)
             setShadowLayer(7f, 0f, 1f, Color.parseColor("#CC000000"))
         }
-        card.addView(caption, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ))
         captionView = caption
+        val captionScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            isFillViewport = false
+        }
+        this.captionScroll = captionScroll
+        captionScroll.addView(
+            caption,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        card.addView(
+            captionScroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
 
         val grip = TextView(this).apply {
             text = "◢"
@@ -306,12 +324,14 @@ class OverlayService : Service() {
         if (p.x + panelWidthPx > metrics.widthPixels - dp(8)) {
             p.x = (metrics.widthPixels - panelWidthPx - dp(8)).coerceAtLeast(dp(4))
         }
-        if (panelHeightPx > 0 && p.y + panelHeightPx + dp(56) > metrics.heightPixels) {
-            p.y = (metrics.heightPixels - panelHeightPx - dp(56)).coerceAtLeast(dp(4))
+        val estH = if (panelHeightPx > 0) panelHeightPx else card.height
+        if (estH > 0 && p.y + estH + dp(56) > metrics.heightPixels) {
+            p.y = (metrics.heightPixels - estH - dp(56)).coerceAtLeast(dp(4))
         }
-        runCatching { wm.updateViewLayout(root, p) }
+        layoutPanel()
 
         card.visibility = View.VISIBLE
+        afterCaptionLayout(stickToBottom = true)
         card.alpha = 0f
         card.translationY = -dp(10).toFloat()
         card.scaleX = 0.92f
@@ -346,6 +366,82 @@ class OverlayService : Service() {
         History.prefs.update { it.copy(overlayX = p.x, overlayY = p.y) }
     }
 
+    private fun captionLineHeightPx(): Float {
+        val caption = captionView ?: return dp(22).toFloat()
+        val fm = caption.paint.fontMetrics
+        val mult = caption.lineSpacingMultiplier.takeIf { it > 0f } ?: 1f
+        return (fm.descent - fm.ascent) * mult + caption.lineSpacingExtra
+    }
+
+    /**
+     * Atur tinggi area caption di dalam kartu.
+     * Mode ukuran tetap: ScrollView mengisi sisa ruang sehingga grip selalu
+     * menempel di dasar kartu. Mode otomatis: tinggi viewport dibatasi
+     * "Baris maksimum" (visual) atau sebesar isi bila lebih pendek.
+     */
+    private fun layoutPanel() {
+        val card = panel ?: return
+        val scroll = captionScroll ?: return
+        val lp = card.layoutParams as? LinearLayout.LayoutParams ?: return
+        if (panelHeightPx > 0) {
+            lp.height = panelHeightPx
+            scroll.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        } else {
+            lp.height = LinearLayout.LayoutParams.WRAP_CONTENT
+            val visibleLines = prefs.overlayLines.coerceIn(1, 6)
+            val capPx = (captionLineHeightPx() * visibleLines).toInt().coerceAtLeast(dp(24))
+            val contentH = captionView?.height ?: 0
+            val target = if (contentH > 0) minOf(contentH, capPx) else capPx
+            scroll.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                target.coerceAtLeast(dp(24))
+            )
+        }
+        card.layoutParams = lp
+        root?.requestLayout()
+        val p = params ?: return
+        runCatching { wm.updateViewLayout(root, p) }
+    }
+
+    /**
+     * Setelah teks berubah: sesuaikan tinggi viewport (mode otomatis) lalu
+     * gulir. Gulir dilakukan setelah layout selesai (listener global layout,
+     * dua kali bila tinggi viewport berubah) agar tidak ter-clamp ke atas
+     * oleh rentang gulir lama.
+     */
+    private fun afterCaptionLayout(stickToBottom: Boolean, toTop: Boolean = false) {
+        val sv = captionScroll ?: return
+        val card = panel ?: return
+        if (card.visibility != View.VISIBLE) {
+            if (panelHeightPx <= 0) layoutPanel()
+            return
+        }
+        sv.viewTreeObserver.addOnGlobalLayoutListener(
+            object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
+                override fun onGlobalLayout() {
+                    sv.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                    if (panelHeightPx <= 0) layoutPanel()
+                    sv.viewTreeObserver.addOnGlobalLayoutListener(
+                        object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
+                            override fun onGlobalLayout() {
+                                sv.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                                when {
+                                    toTop -> sv.scrollTo(0, 0)
+                                    stickToBottom -> sv.scrollTo(
+                                        0, sv.getChildAt(0)?.height ?: Int.MAX_VALUE
+                                    )
+                                }
+                            }
+                        }
+                    )
+                    sv.requestLayout()
+                }
+            }
+        )
+    }
+
     private fun makeResizable(card: LinearLayout, grip: View) {
         var startW = 0
         var startH = 0
@@ -353,12 +449,6 @@ class OverlayService : Service() {
         var startRawY = 0f
         var moved = false
         var lastTapAt = 0L
-
-        fun layoutNow() {
-            root?.requestLayout()
-            val p = params ?: return
-            runCatching { wm.updateViewLayout(root, p) }
-        }
 
         grip.setOnTouchListener { v, event ->
             val p = params ?: return@setOnTouchListener false
@@ -395,7 +485,7 @@ class OverlayService : Service() {
                     }
                     panelWidthPx = w
                     panelHeightPx = h
-                    layoutNow()
+                    layoutPanel()
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -404,11 +494,14 @@ class OverlayService : Service() {
                         History.prefs.update {
                             it.copy(overlayWidth = panelWidthPx, overlayHeight = panelHeightPx)
                         }
-                        layoutNow()
+                        layoutPanel()
                     } else {
                         // ketuk dua kali pada grip = kembalikan ukuran awal
                         val now = System.currentTimeMillis()
-                        if (now - lastTapAt < 350) resetPanelSize(card)
+                        if (now - lastTapAt < 500) {
+                            v.performClick()
+                            resetPanelSize(card)
+                        }
                         lastTapAt = now
                     }
                     true
@@ -428,9 +521,7 @@ class OverlayService : Service() {
             card.layoutParams = lp
         }
         History.prefs.update { it.copy(overlayWidth = w, overlayHeight = 0) }
-        root?.requestLayout()
-        val p = params ?: return
-        runCatching { wm.updateViewLayout(root, p) }
+        layoutPanel()
         render()
     }
 
@@ -469,7 +560,10 @@ class OverlayService : Service() {
                     val held = System.currentTimeMillis() - downAt
                     if (moved) savePosition()
                     else if (held >= 500 && onLongPress != null) onLongPress()
-                    else onTap?.invoke()
+                    else {
+                        view.performClick()
+                        onTap?.invoke()
+                    }
                     true
                 }
                 else -> false
@@ -522,11 +616,11 @@ class OverlayService : Service() {
         val caption = captionView ?: return
         caption.typeface = fontTypeface(prefs.overlayFontId, prefs.overlayFontWeight)
         caption.textSize = prefs.overlayFontSize.coerceIn(10f, 40f)
-        caption.maxLines = if (panelHeightPx > 0) 12 else prefs.overlayLines.coerceIn(1, 6)
         caption.setTextColor(prefs.overlayTextColor)
         caption.gravity = if (prefs.overlayCenter) Gravity.CENTER_HORIZONTAL else Gravity.START
         panel?.background = panelBackground()
         bubble?.background = circleBackground()
+        layoutPanel()
         render()
     }
 
@@ -546,8 +640,10 @@ class OverlayService : Service() {
     private fun render() {
         val caption = captionView ?: return
         val lines = SessionBus.lines.value.takeLast(
-            if (panelHeightPx > 0) 12 else prefs.overlayLines.coerceIn(1, 6)
+            if (panelHeightPx > 0) 24 else maxOf(prefs.overlayLines.coerceIn(1, 6) * 3, 6)
         )
+        // kunci ke bawah kecuali pengguna sedang menggulir ke atas membaca
+        val stickToBottom = captionScroll?.let { !it.canScrollVertically(1) } ?: true
         val interim = SessionBus.interim.value
         val sb = SpannableStringBuilder()
 
@@ -559,6 +655,7 @@ class OverlayService : Service() {
                 CaptureStatus.ERROR -> "Gagal — buka Notula"
                 else -> "Ketuk REC untuk mulai."
             }
+            afterCaptionLayout(stickToBottom = false, toTop = true)
             return
         }
 
@@ -595,6 +692,7 @@ class OverlayService : Service() {
             sb.setSpan(StyleSpan(Typeface.ITALIC), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         caption.text = sb
+        afterCaptionLayout(stickToBottom = stickToBottom)
     }
 
     private fun updateRecButton(status: CaptureStatus) {

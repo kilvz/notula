@@ -75,7 +75,7 @@ object Diagnostics {
             ExitInfo(
                 at = mine.timestamp,
                 reason = reasonText(mine.reason),
-                description = mine.description ?: statusText(mine.status),
+                description = mine.description ?: fallbackText(mine.reason, mine.status),
                 detail = detail
             )
         }.getOrNull()
@@ -95,16 +95,28 @@ object Diagnostics {
         android.app.ApplicationExitInfo.REASON_USER_STOPPED -> "Dihentikan sistem/pengguna"
         android.app.ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "Dependensi berhenti"
         android.app.ApplicationExitInfo.REASON_OTHER -> "Sebab lain"
+        android.app.ApplicationExitInfo.REASON_UNKNOWN -> "Tidak diketahui"
         14 -> "Dibekukan sistem (freezer)"
         15 -> "Status paket berubah"
         16 -> "Aplikasi diperbarui/diinstal ulang"
         else -> "Alasan kode $reason"
     }
 
-    private fun statusText(status: Int): String = when (status) {
-        0 -> "Tidak diketahui"
-        else -> "Status $status"
-    }
+    private fun fallbackText(reason: Int, status: Int): String =
+        if (reason == android.app.ApplicationExitInfo.REASON_SIGNALED) {
+            when (status) {
+                6 -> "Sinyal SIGABRT"
+                9 -> "Sinyal SIGKILL"
+                11 -> "Sinyal SIGSEGV"
+                15 -> "Sinyal SIGTERM"
+                else -> "Sinyal $status"
+            }
+        } else {
+            when (status) {
+                0 -> "Tidak diketahui"
+                else -> "Status $status"
+            }
+        }
 
     fun crashFile(context: Context): File = File(context.filesDir, "last_crash.txt")
 

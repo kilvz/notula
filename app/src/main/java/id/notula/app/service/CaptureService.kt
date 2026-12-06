@@ -205,6 +205,14 @@ class CaptureService : Service() {
             }
         }
 
+        if (needsDevice && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            scope.launch {
+                SessionBus.fail("Tangkapan audio aplikasi butuh Android 10+. Gunakan mode Mikrofon.")
+                shutdown("Audio aplikasi butuh Android 10+")
+            }
+            return
+        }
+
         if (needsDevice) {
             val code = intent?.getIntExtra(EXTRA_CODE, 0) ?: 0
             val data: Intent? = if (Build.VERSION.SDK_INT >= 33) {
@@ -333,17 +341,27 @@ class CaptureService : Service() {
                 SessionDiarizer(prefs.diarizeThreshold)
             } else null
             val batch = ArrayList<Segment>(4)
+            var pending: Segment? = null
             while (true) {
-                val first = queue.receiveCatching().getOrNull() ?: break
+                val first = pending ?: queue.receiveCatching().getOrNull() ?: break
+                pending = null
                 batch.clear()
                 batch.add(first)
                 var samples = first.pcm.size
                 // Gabungkan potongan pendek (1–2 dtk) menjadi ±4–12 dtk supaya
                 // Whisper tidak dipanggil untuk jendela 30 dtk berkali-kali.
+                // Jangan campur sumber berbeda (mode Mic+aplikasi): embedding dan
+                // label sumbernya harus untuk satu sumber saja.
                 while (samples < 4 * 16000) {
                     val next = kotlinx.coroutines.withTimeoutOrNull(700) {
                         queue.receiveCatching().getOrNull()
                     } ?: break
+                    if (next.source?.pkg != first.source?.pkg ||
+                        next.fromDevice != first.fromDevice
+                    ) {
+                        pending = next
+                        break
+                    }
                     batch.add(next)
                     samples += next.pcm.size
                     if (samples >= 12 * 16000) break
@@ -487,6 +505,8 @@ class CaptureService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun openDevice(): Pair<AudioRecord, Boolean>? {
+        // AudioPlaybackCaptureConfiguration butuh API 29 (Android 10)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         val proj = projection ?: return null
         val rate = 48000
         fun build(channels: Int): AudioRecord? = runCatching {
