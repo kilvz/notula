@@ -41,12 +41,14 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
         val emb = guess.emb
         val profile = guess.profile
 
+        val guessGender = guess.gender?.uppercase()?.takeIf { it == "M" || it == "W" }
+
         // 1. Cocok dengan profil terdaftar → pakai nama profil.
         if (profile != null && emb != null) {
             val idx = byProfile[profile.id] ?: run {
                 clusters += Cluster(
                     label = profile.name,
-                    gender = profile.gender,
+                    gender = profile.gender.uppercase().takeIf { it == "M" || it == "W" },
                     centroid = VoiceStore.normalize(emb.copyOf()),
                     samples = 1,
                     profileId = profile.id
@@ -59,7 +61,7 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
             val override = ClusterNames.get(profile.id)
             return Turn(
                 name = override?.first ?: profile.name,
-                gender = profile.gender.takeIf { it != "?" } ?: guess.gender,
+                gender = profile.gender.uppercase().takeIf { it == "M" || it == "W" } ?: guessGender,
                 profileId = override?.second ?: profile.id,
                 emb = emb
             )
@@ -68,8 +70,8 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
         // 2. Tanpa embedding: hanya label gender (mis. model belum diunduh).
         if (emb == null) {
             return Turn(
-                name = VoiceStore.label(guess.gender),
-                gender = guess.gender,
+                name = VoiceStore.label(guessGender),
+                gender = guessGender,
                 profileId = null,
                 emb = null
             )
@@ -81,9 +83,8 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
         for (i in clusters.indices) {
             // jangan satukan pria dan wanita yang jelas berbeda
             val c = clusters[i]
-            if (guess.gender != null && c.gender != null &&
-                guess.gender != c.gender
-            ) continue
+            val cg = c.gender?.uppercase()?.takeIf { it == "M" || it == "W" }
+            if (guessGender != null && cg != null && guessGender != cg) continue
             var s = VoiceStore.cosine(emb, c.centroid)
             for (v in c.vectors) {
                 val x = VoiceStore.cosine(emb, v)
@@ -97,27 +98,29 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
         android.util.Log.d(
             "Diarizer",
             "assign ${"%.2f".format(bestScore)} clusters=${clusters.size} " +
-                "gender=${guess.gender} idx=$bestIdx"
+                "gender=$guessGender idx=$bestIdx"
         )
 
-        val limit = if (guess.gender == null) (threshold + 0.06f) else threshold
+        val limit = if (guessGender == null) (threshold + 0.06f) else threshold
         if (bestIdx >= 0 && bestScore >= limit) {
             val c = clusters[bestIdx]
             updateCentroid(c, emb)
-            if ((c.gender == null || c.gender == "?") && guess.gender != null) {
-                c.gender = guess.gender
+            if ((c.gender?.uppercase()?.takeIf { it == "M" || it == "W" } == null) &&
+                guessGender != null
+            ) {
+                c.gender = guessGender
             }
             val override = c.profileId?.let { ClusterNames.get(it) }
             return Turn(
                 name = override?.first ?: c.label,
-                gender = c.gender ?: guess.gender,
+                gender = c.gender?.uppercase()?.takeIf { it == "M" || it == "W" } ?: guessGender,
                 profileId = override?.second ?: c.profileId,
                 emb = emb
             )
         }
 
         // 4. Klaster baru.
-        val gender = guess.gender
+        val gender = guessGender
         val id = "c" + UUID.randomUUID().toString().take(8)
         val c = Cluster(
             label = nextLabel(gender),
@@ -138,6 +141,7 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
     }
 
     private fun updateCentroid(c: Cluster, emb: FloatArray) {
+        if (emb.size != c.centroid.size) return
         if (c.vectors.size < 8) c.vectors += emb.copyOf()
         val w = c.samples.coerceAtMost(8).toFloat()
         val avg = FloatArray(c.centroid.size) { i -> (c.centroid[i] * w + emb[i]) / (w + 1f) }
@@ -168,6 +172,10 @@ internal object ClusterNames {
     }
 
     fun get(clusterId: String): Pair<String, String?>? = map[clusterId]
+
+    fun remove(clusterId: String) {
+        map.remove(clusterId)
+    }
 
     fun clear() = map.clear()
 }

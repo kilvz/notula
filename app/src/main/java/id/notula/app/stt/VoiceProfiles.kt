@@ -61,12 +61,27 @@ class VoiceStore(private val context: Context) {
     }
 
     /** Profil paling mirip di atas ambang, atau null. */
-    fun match(emb: FloatArray, threshold: Float = MATCH_THRESHOLD): VoiceProfile? =
-        _profiles.value
+    fun match(
+        emb: FloatArray,
+        threshold: Float = MATCH_THRESHOLD,
+        genderHint: String? = null
+    ): VoiceProfile? {
+        val g = genderHint?.uppercase()?.takeIf { it == "M" || it == "W" }
+        return _profiles.value
             .map { it to cosine(emb, it.emb) }
+            .filter { (profile, _) ->
+                val pg = profile.gender.uppercase()
+                // jangan cocokkan profil pria dengan suara yang jelas wanita (dan sebaliknya)
+                g == null || pg !in listOf("M", "W") || pg == g
+            }
             .filter { it.second >= threshold }
             .maxByOrNull { it.second }
             ?.first
+    }
+
+    /** Skor profil terbaik untuk embedding (diagnostik/pencocokan lembut). */
+    fun bestScore(emb: FloatArray): Float =
+        _profiles.value.maxOfOrNull { cosine(emb, it.emb) } ?: 0f
 
     fun byName(name: String): VoiceProfile? =
         _profiles.value.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
@@ -85,7 +100,7 @@ class VoiceStore(private val context: Context) {
         if (clean.isBlank() || emb.isEmpty()) return@withContext null
         val g = gender.take(1).uppercase().let { if (it in listOf("W", "M")) it else "?" }
         val existing = byName(clean)
-        val updated = if (existing != null) {
+        val updated = if (existing != null && emb.size == existing.emb.size) {
             val n = (existing.samples + 1).coerceAtMost(12)
             val merged = FloatArray(existing.emb.size)
             val wOld = (existing.samples.coerceAtMost(12) - 1).coerceAtLeast(1).toFloat()
@@ -97,6 +112,14 @@ class VoiceStore(private val context: Context) {
                 gender = if (g != "?") g else existing.gender,
                 samples = n,
                 emb = normalize(merged)
+            )
+        } else if (existing != null) {
+            // dimensi embedding berubah (model diganti): mulai centroid baru, jangan crash
+            existing.copy(
+                name = clean,
+                gender = if (g != "?") g else existing.gender,
+                samples = 1,
+                emb = normalize(emb.copyOf())
             )
         } else {
             VoiceProfile(
@@ -126,20 +149,35 @@ class VoiceStore(private val context: Context) {
         val clean = name.trim().take(40)
         if (clean.isBlank()) return null
         val existing = profileId?.let { id -> _profiles.value.firstOrNull { it.id == id } }
+        val nameOwner = byName(clean)
+        if (existing != null && nameOwner != null && nameOwner.id != existing.id) {
+            // Nama yang dipilih sudah dipakai profil LAIN: gabungkan sampel ini ke
+            // profil pemilik nama, jangan buat profil duplikat dan jangan ubah profil lama.
+            return emb?.let { enroll(clean, gender, it) } ?: nameOwner
+        }
         if (existing != null) {
             return withContext(Dispatchers.IO) {
-                val merged = if (emb != null && emb.size == existing.emb.size) {
-                    val w = existing.samples.coerceAtMost(12).toFloat()
-                    val avg = FloatArray(existing.emb.size) { i ->
-                        (existing.emb[i] * w + emb[i]) / (w + 1f)
+                val sameDim = emb != null && emb.size == existing.emb.size
+                val merged = when {
+                    sameDim -> {
+                        val w = existing.samples.coerceAtMost(12).toFloat()
+                        val avg = FloatArray(existing.emb.size) { i ->
+                            (existing.emb[i] * w + emb[i]) / (w + 1f)
+                        }
+                        normalize(avg)
                     }
-                    normalize(avg)
-                } else existing.emb
+                    emb != null -> normalize(emb.copyOf())
+                    else -> existing.emb
+                }
                 val updated = existing.copy(
                     name = clean,
                     gender = if (gender.take(1).uppercase() in listOf("W", "M")) gender.uppercase()
                     else existing.gender,
-                    samples = if (emb != null) (existing.samples + 1).coerceAtMost(12) else existing.samples,
+                    samples = when {
+                        sameDim -> (existing.samples + 1).coerceAtMost(12)
+                        emb != null -> 1
+                        else -> existing.samples
+                    },
                     emb = merged
                 )
                 _profiles.value = _profiles.value.map { if (it.id == updated.id) updated else it }
@@ -157,12 +195,34 @@ class VoiceStore(private val context: Context) {
     suspend fun rename(id: String, name: String) = withContext(Dispatchers.IO) {
         val clean = name.trim().take(40)
         if (clean.isBlank()) return@withContext
-        _profiles.value = _profiles.value.map { if (it.id == id) it.copy(name = clean) else it }
+        val source = _profiles.value.firstOrNull { it.id == id } ?: return@withContext
+        val target = byName(clean)
+        if (target != null && target.id != id) {
+            // gabungkan centroid sumber ke profil pemilik nama, lalu hapus sumber
+            val mergedEmb = if (target.emb.size == source.emb.size) {
+                val wT = target.samples.coerceAtMost(12).toFloat()
+                val wS = source.samples.coerceAtMost(12).toFloat()
+                normalize(FloatArray(target.emb.size) { i ->
+                    (target.emb[i] * wT + source.emb[i] * wS) / (wT + wS)
+                })
+            } else target.emb
+            val merged = target.copy(
+                gender = if (target.gender == "?" && source.gender != "?") source.gender else target.gender,
+                samples = (target.samples + source.samples).coerceAtMost(12),
+                emb = mergedEmb
+            )
+            _profiles.value = _profiles.value.filterNot { it.id == id }
+                .map { if (it.id == merged.id) merged else it }
+            ClusterNames.remove(id)
+        } else {
+            _profiles.value = _profiles.value.map { if (it.id == id) it.copy(name = clean) else it }
+        }
         persist()
     }
 
     suspend fun delete(id: String) = withContext(Dispatchers.IO) {
         _profiles.value = _profiles.value.filterNot { it.id == id }
+        ClusterNames.remove(id)
         persist()
     }
 
@@ -189,8 +249,8 @@ class VoiceStore(private val context: Context) {
     }
 
     companion object {
-        const val MATCH_THRESHOLD = 0.62f
-        private const val SAME_LINE_THRESHOLD = 0.55f
+        const val MATCH_THRESHOLD = 0.55f
+        private const val SAME_LINE_THRESHOLD = 0.48f
 
         fun label(gender: String?): String? = when (gender?.uppercase()) {
             "W" -> "Suara Wanita"
@@ -199,8 +259,9 @@ class VoiceStore(private val context: Context) {
         }
 
         fun cosine(a: FloatArray, b: FloatArray): Float {
-            if (a.isEmpty() || b.isEmpty()) return 0f
-            val n = minOf(a.size, b.size)
+            // dimensi berbeda = ruang embedding berbeda; jangan bandingkan sebagian
+            if (a.isEmpty() || b.isEmpty() || a.size != b.size) return 0f
+            val n = a.size
             var dot = 0f
             var na = 0f
             var nb = 0f
