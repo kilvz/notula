@@ -1101,6 +1101,18 @@ fun SettingsScreen(
                         .clickable { showLicenses = true }
                         .padding(horizontal = 11.dp, vertical = 7.dp)
                 )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Jalankan wizard awal lagi",
+                    color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Violet.copy(alpha = 0.12f))
+                        .clickable {
+                            History.prefs.update { it.copy(onboardingDone = false) }
+                        }
+                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                )
 
                 Spacer(Modifier.height(12.dp))
                 DividerLine()

@@ -172,6 +172,7 @@ data class Prefs(
     val soundThreshold: Float = 0.35f,
     val autoDownloadLocal: Boolean = true,
     val autoTuneDone: Boolean = false,
+    val onboardingDone: Boolean = false,
     val rejectedModels: Set<String> = emptySet(),
     val verifiedModels: Set<String> = emptySet(),
     val corruptModels: Set<String> = emptySet()
