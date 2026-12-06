@@ -82,7 +82,8 @@ mencakup seluruh fungsi inti.
   Deteksi aplikasi yang sedang tampil memakai **Usage Access** yang diberikan
   pengguna di Pengaturan sistem (tanpa membaca isi layar); tanpa izin itu,
   penyaringan per-aplikasi tidak aktif dan audio tetap ditranskrip.
-- Deteksi bunyi (YAMNet/TFLite) dinonaktifkan: library TFLite yang tersedia
-  belum mendukung 16 KB page size.
+- Deteksi bunyi (YAMNet) berjalan lewat LiteRT, penerus TensorFlow Lite.
+  Library native LiteRT yang dipakai sudah mendukung 16 KB page size,
+  sehingga fitur tetap tersedia tanpa memblokir syarat rilis Play.
 - Target Android 16 (API 36); semua library native terverifikasi aligned
   16 KB di bundle.

@@ -28,8 +28,8 @@ Google ML Kit (Translate, Language Identification) — Google Terms of Service
 https://developers.google.com/ml-kit/terms
 
 YAMNet (label kelas AudioSet) — Apache License 2.0
-TensorFlow Lite — Apache License 2.0
-https://github.com/tensorflow/tensorflow
+LiteRT (penerus TensorFlow Lite) — Apache License 2.0
+https://github.com/google-ai-edge/LiteRT
 
 Fonta (Google Fonts) — SIL Open Font License 1.1
 https://openfontlicense.org

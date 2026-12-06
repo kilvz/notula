@@ -709,12 +709,6 @@ fun SettingsScreen(
                 subtitle = "Tampilkan bunyi non-ucapan (hujan, benturan, tepuk tangan) sebagai teks kecil sesuai waktunya.",
                 accent = Amber
             ) {
-                if (BuildConfig.PLAY) {
-                    Text(
-                        "Deteksi bunyi non-ucapan tidak tersedia di versi Play Store.",
-                        color = TextMid, fontSize = 11.5.sp, lineHeight = 16.sp
-                    )
-                } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Aktifkan deteksi bunyi", color = TextHigh, fontSize = 13.sp)
@@ -734,8 +728,7 @@ fun SettingsScreen(
                         )
                     )
                 }
-                }
-                if (!BuildConfig.PLAY && prefs.soundDetection) {
+                if (prefs.soundDetection) {
                     Spacer(Modifier.height(6.dp))
                     SliderRow(
                         label = "Sensitivitas",

@@ -113,8 +113,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
     }
     buildFeatures {
         compose = true
@@ -159,8 +161,9 @@ dependencies {
     implementation("com.google.mlkit:language-id:17.0.6")
 
     // Deteksi bunyi on-device (YAMNet)
-    // CATATAN Play: tensorflow-lite tidak disertakan di branch ini karena
-    // libtensorflowlite_jni.so yang tersedia belum 16 KB aligned (lihat SoundDetector.kt).
+    // LiteRT (penerus TensorFlow Lite): API Java yang sama
+    // (org.tensorflow.lite.Interpreter), library native 16 KB aligned.
+    implementation("com.google.ai.edge.litert:litert:2.4.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

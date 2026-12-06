@@ -12,6 +12,7 @@ object Changelog {
                 "Kunci API pengguna kini terenkripsi di perangkat",
                 "Menu Lisensi komponen di Pengaturan > Tentang",
                 "Pilihan lokasi penyimpanan model: internal, kartu SD, atau folder pilihan (SAF)",
+                "Deteksi bunyi aktif kembali di Play Store lewat LiteRT (16 KB aligned)",
                 "Pembaruan melalui Google Play (bukan GitHub)"
             )
         ),
