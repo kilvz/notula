@@ -167,6 +167,8 @@ data class Prefs(
     val speakerId: Boolean = true,
     val diarize: Boolean = true,
     val diarizeThreshold: Float = 0.42f,
+    val storageChoice: String = "internal", // internal | external | saf (Play saja)
+    val storageTreeUri: String? = null,
     val soundThreshold: Float = 0.35f,
     val autoDownloadLocal: Boolean = true,
     val autoTuneDone: Boolean = false,
@@ -213,5 +215,7 @@ data class Session(
     val lines: List<TranscriptLine>
 ) {
     val plainText: String
-        get() = lines.joinToString("\n") { it.text }
+        get() = lines.joinToString("\n") {
+            if (it.isSound) "(bunyi: ${it.text})" else it.text
+        }
 }

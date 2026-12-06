@@ -20,7 +20,8 @@ object EngineFactory {
         )
 
         Engine.QWEN -> QwenLocalEngine(
-            dir = java.io.File(modelPath ?: throw IllegalStateException("Model Qwen belum diunduh"))
+            dir = java.io.File(modelPath ?: throw IllegalStateException("Model Qwen belum diunduh")),
+            languageName = id.notula.app.core.LangCodes.qwenName(prefs.language)
         )
 
         Engine.MOCAY -> if (!id.notula.app.BuildConfig.PERSONAL ||

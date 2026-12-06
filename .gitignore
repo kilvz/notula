@@ -22,3 +22,4 @@ keystore.properties
 
 # x86_64 sherpa libs for local emulator testing (downloaded separately)
 app/src/debug/jniLibs/
+keystore-play.properties
