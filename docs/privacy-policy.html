@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kebijakan Privasi — Notula</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; line-height: 1.65; max-width: 760px; margin: 2rem auto; padding: 0 1.25rem; color: #1a1a2e; }
+  h1 { font-size: 1.7rem; margin-bottom: .25rem; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; }
+  .meta { color: #666; font-size: .9rem; }
+  a { color: #5b4bc4; }
+  ul { padding-left: 1.25rem; }
+</style>
+</head>
+<body>
+<h1>Kebijakan Privasi Notula</h1>
+<p class="meta">Berlaku untuk aplikasi Android <strong>Notula</strong> (transkripsi suara menjadi teks).
+Terakhir diperbarui: 6 Desember 2026.</p>
+
+<p>Notula adalah aplikasi transkripsi suara yang berjalan terutama di perangkat Anda.
+Kebijakan ini menjelaskan data apa yang diproses aplikasi, ke mana data tersebut
+dikirim (bila ada), dan bagaimana cara menghapusnya. Notula tidak menjual data
+pengguna, tidak menampilkan iklan, dan tidak memiliki akun pengguna.</p>
+
+<h2>1. Data yang diproses di perangkat Anda</h2>
+<ul>
+  <li><strong>Audio</strong> dari mikrofon, audio aplikasi lain (dengan izin tangkapan layar
+  yang Anda berikan setiap sesi), atau berkas audio yang Anda impor — diproses untuk
+  membuat transkrip.</li>
+  <li><strong>Transkrip dan riwayat sesi</strong> — tersimpan hanya di penyimpanan internal
+  aplikasi di perangkat Anda (tidak dicadangkan ke cloud oleh aplikasi).</li>
+  <li><strong>Profil suara (opsional)</strong> — bila Anda memberi nama pembicara, yang disimpan
+  adalah <em>embedding</em> suara (representasi matematis), bukan file rekaman suara Anda.
+  Profil tersimpan di perangkat dan dapat dihapus kapan saja.</li>
+  <li><strong>Kunci API Anda</strong> (bila Anda mengisi kunci OpenAI/Groq/Gemini/ElevenLabs/
+  Deepgram/server sendiri) — tersimpan terenkripsi di perangkat Anda dan hanya dipakai
+  untuk menghubungi penyedia yang Anda pilih.</li>
+  <li><strong>File model</strong> transkripsi yang Anda unduh di dalam aplikasi — tersimpan di
+  penyimpanan internal aplikasi.</li>
+</ul>
+
+<h2>2. Data yang dikirim keluar perangkat</h2>
+<p>Data hanya dikirim bila Anda memilih fitur yang memerlukannya:</p>
+<ul>
+  <li><strong>Mesin cloud yang Anda pilih</strong> — potongan audio dikirim ke penyedia API yang
+  Anda pilih (OpenAI, Groq, Google Gemini, ElevenLabs, Deepgram, atau server Anda sendiri)
+  menggunakan kunci API Anda. Audio tidak dikirim ke penyedia lain.</li>
+  <li><strong>Terjemahan online</strong> — bila "Mesin terjemahan" disetel ke Google Translate
+  (atau "Otomatis" dengan internet tersedia), teks hasil transkripsi dikirim ke Google
+  Translate untuk diterjemahkan. Audio tidak pernah dikirim untuk fitur ini. Anda dapat
+  memilih "ML Kit (offline)" agar terjemahan sepenuhnya di perangkat.</li>
+  <li><strong>Unduhan model</strong> — saat Anda mengunduh model, alamat IP Anda terlihat oleh
+  penyedia unduhan (mis. GitHub/Hugging Face) sebagaimana unduhan internet biasa.</li>
+</ul>
+<p>Selain hal di atas, Notula tidak mengumpulkan analitik, tidak memasang pelacak iklan,
+dan tidak membagikan data Anda untuk pemasaran.</p>
+
+<h2>3. Izin aplikasi</h2>
+<ul>
+  <li><strong>Mikrofon</strong> — untuk merekam suara yang ditranskrip.</li>
+  <li><strong>Notifikasi</strong> — menampilkan status perekaman/transkripsi yang sedang berjalan.</li>
+  <li><strong>Tampil di atas aplikasi lain (overlay)</strong> — khusus untuk caption mengambang
+  yang Anda aktifkan sendiri; dapat dimatikan kapan saja.</li>
+  <li><strong>Tangkapan layar/audio aplikasi</strong> — hanya setelah Anda menyetujui dialog
+  sistem untuk sesi tersebut; persetujuan tidak berlaku untuk sesi berikutnya.</li>
+</ul>
+
+<h2>4. Penyimpanan dan penghapusan</h2>
+<p>Seluruh data di atas tersimpan di perangkat Anda. Anda dapat menghapusnya kapan saja:</p>
+<ul>
+  <li>Transkrip: tombol “Hapus” pada layar utama, atau hapus per sesi di Riwayat.</li>
+  <li>Profil suara: hapus per profil di Atur → Pembicara → Profil suara.</li>
+  <li>Model: hapus model di Atur → model lokal.</li>
+  <li>Menghapus aplikasi (uninstall) menghapus seluruh data aplikasi dari perangkat.</li>
+</ul>
+
+<h2>5. Keamanan</h2>
+<p>Komunikasi keluar aplikasi menggunakan HTTPS. Kunci API yang Anda masukkan disimpan
+terenkripsi dengan kunci yang dilindungi Android Keystore. Aplikasi tidak membuat cadangan
+otomatis (backup) data ke cloud.</p>
+
+<h2>6. Anak-anak</h2>
+<p>Notula tidak dirancang untuk anak-anak dan tidak secara sadar mengumpulkan data anak.</p>
+
+<h2>7. Perubahan kebijakan</h2>
+<p>Bila kebijakan ini berubah, versi terbaru akan diterbitkan di halaman ini beserta
+tanggal pembaruannya.</p>
+
+<h2>8. Kontak</h2>
+<p>Pertanyaan tentang privasi dapat disampaikan melalui repositori proyek:
+<a href="https://github.com/kilvz/notula">github.com/kilvz/notula</a>.</p>
+
+<hr>
+<p style="font-size:.85rem;color:#666">English summary: Notula processes voice mostly on-device. Audio leaves
+the device only when you choose a cloud speech provider with your own API key; transcript text is sent to
+Google Translate only when online translation is enabled. Voice profiles store embeddings, not recordings.
+No ads, no accounts, no trackers. Everything can be deleted in-app or by uninstalling.</p>
+</body>
+</html>
