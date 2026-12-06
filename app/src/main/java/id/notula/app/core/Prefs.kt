@@ -78,6 +78,12 @@ class PrefsStore(context: Context) {
             soundThreshold = sp.getFloat("sound_threshold", 0.35f),
             autoDownloadLocal = sp.getBoolean("auto_download_local", true),
             autoTuneDone = sp.getBoolean("auto_tune_done", false),
+            // Pengguna lama yang sudah punya preferensi tersimpan tidak perlu
+            // wizard lagi; instalasi bersih mulai dari wizard.
+            onboardingDone = sp.getBoolean(
+                "onboarding_done",
+                sp.contains("engine") || sp.contains("language")
+            ),
             rejectedModels = sp.getStringSet("rejected_models", emptySet())?.toSet() ?: emptySet(),
             verifiedModels = sp.getStringSet("verified_models", emptySet())?.toSet() ?: emptySet(),
             corruptModels = sp.getStringSet("corrupt_models", emptySet())?.toSet() ?: emptySet()
@@ -138,6 +144,7 @@ class PrefsStore(context: Context) {
             putFloat("sound_threshold", p.soundThreshold)
             putBoolean("auto_download_local", p.autoDownloadLocal)
             putBoolean("auto_tune_done", p.autoTuneDone)
+            putBoolean("onboarding_done", p.onboardingDone)
             putStringSet("rejected_models", p.rejectedModels)
             putStringSet("verified_models", p.verifiedModels)
             putStringSet("corrupt_models", p.corruptModels)

@@ -1062,6 +1062,18 @@ fun SettingsScreen(
                     "Notula ${appVersion(ctx)} · Whisper.cpp + sherpa-onnx + Compose",
                     color = TextLow, fontSize = 10.sp
                 )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Jalankan wizard awal lagi",
+                    color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Violet.copy(alpha = 0.12f))
+                        .clickable {
+                            History.prefs.update { it.copy(onboardingDone = false) }
+                        }
+                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                )
 
                 Spacer(Modifier.height(12.dp))
                 DividerLine()

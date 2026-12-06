@@ -135,7 +135,8 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             if (event == Lifecycle.Event.ON_RESUME) {
                 overlayPermitted = Settings.canDrawOverlays(ctx)
                 permTick++
-                requestMissingPermissions()
+                // Selama wizard pertama jalan, izin diminta dari langkah Izinnya.
+                if (History.prefs.prefs.onboardingDone) requestMissingPermissions()
                 if (id.notula.app.core.ModelPaths.isPublicActive()) {
                     kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
                         runCatching { id.notula.app.core.ModelPaths.migrateToPublic(ctx) }
@@ -157,7 +158,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     LaunchedEffect(Unit) {
         History.store.load()
         Tracker.setEnabled(Tracker.isServiceEnabled(ctx))
-        if (!id.notula.app.BuildConfig.PUBLIC_BUILD) {
+        if (!id.notula.app.BuildConfig.PUBLIC_BUILD && prefs.onboardingDone) {
             val version = runCatching {
                 ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
             }.getOrNull() ?: "1.0"
@@ -170,6 +171,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     // Unduh model sesuai profil perangkat (tanpa uji kecepatan yang lama).
     LaunchedEffect(prefs.autoDownloadLocal) {
         if (!prefs.autoDownloadLocal) return@LaunchedEffect
+        if (!prefs.onboardingDone) return@LaunchedEffect
         if (LocalModels.ALL.any { ModelManager.isInstalled(ctx, it.id) }) return@LaunchedEffect
         if (ModelManager.progress.value.active) return@LaunchedEffect
         if (!isUnmetered(ctx)) return@LaunchedEffect
@@ -282,6 +284,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     ) { }
 
     LaunchedEffect(Unit) {
+        if (!prefs.onboardingDone) return@LaunchedEffect
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -376,6 +379,16 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     }
 
     Box(Modifier.fillMaxSize()) {
+        if (!prefs.onboardingDone) {
+            OnboardingWizard(
+                prefs = prefs,
+                permTick = permTick,
+                onRequestPermissions = { requestMissingPermissions() },
+                onOpenApps = { showApps = true },
+                onPickModel = { modelImportLauncher.launch(arrayOf("*/*")) },
+                onDownloadModel = { id -> ModelManager.download(ctx, id) }
+            )
+        } else {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
                 when (tab) {
@@ -421,6 +434,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 }
             }
             BottomNav(current = tab, onSelect = { tab = it })
+        }
         }
 
         SnackbarHost(

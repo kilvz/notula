@@ -12,7 +12,8 @@ object Changelog {
                 "Peringatan saat mencoba ganti mode ketika transkripsi berjalan",
                 "Kartu mesin bisa dilipat — hanya mesin aktif yang tampil",
                 "Ketuk chip bahasa di layar utama langsung membuka kartu Bahasa audio",
-                "Ikon bar sistem selalu terang di latar gelap"
+                "Ikon bar sistem selalu terang di latar gelap",
+                "Wizard pengaturan awal saat pertama kali dibuka (mulai dari pilihan bahasa)"
             )
         ),
         Entry(
