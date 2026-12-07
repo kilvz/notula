@@ -22,4 +22,12 @@ keystore.properties
 
 # x86_64 sherpa libs for local emulator testing (downloaded separately)
 app/src/debug/jniLibs/
+
+# Play Store signing (private, never commit)
 keystore-play.properties
+*.jks
+!ci-keystore.jks
+
+# Kunci service account Play API — TIDAK PERNAH masuk repo
+*play-api*.json
+*service-account*.json
