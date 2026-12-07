@@ -31,3 +31,4 @@ keystore-play.properties
 # Kunci service account Play API — TIDAK PERNAH masuk repo
 *play-api*.json
 *service-account*.json
+__pycache__/
