@@ -1,0 +1,20 @@
+Notula turns speech into readable text in real time — whether it is the people around you, a phone call on speaker, or audio playing from other apps such as videos, voice notes, and music.
+
+LIVE CAPTIONS, YOUR WAY
+• Microphone mode for conversations and calls played on speaker
+• App audio mode captures sound from other apps (Android 10+)
+• Dual mode records both sources at once and labels them
+
+RUNS PRIVATELY ON YOUR PHONE
+Transcription can run fully on-device with local Whisper or Qwen models — no account, no ads, no analytics. Or bring your own API key (OpenAI, Groq, Gemini, ElevenLabs, Deepgram, or your own server) for higher accuracy on cloud models. API keys are stored encrypted on your device and only sent to the provider you choose.
+
+BUILT FOR MANY LANGUAGES
+Force the spoken language explicitly so short words are never misdetected, then optionally translate every transcript to your preferred language — online via Google Translate or fully offline with ML Kit. Timestamps, auto-scroll, and font customization keep captions comfortable to read.
+
+FLOATING CAPTIONS ANYWHERE
+Show a resizable caption panel over videos and other apps, keep the screen awake while recording, and import audio files for offline transcription.
+
+SPEAKERS & SOUNDS
+Optional speaker recognition labels voices (and lets you name them), while on-device sound detection marks non-speech sounds such as rain, applause, or doorbells as (sound: ...) instead of words.
+
+Everything is configurable in Settings, and a short setup wizard on first launch walks you through language, engine, model storage, sources, and permissions.

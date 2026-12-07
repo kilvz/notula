@@ -27,3 +27,7 @@ app/src/debug/jniLibs/
 keystore-play.properties
 *.jks
 !ci-keystore.jks
+
+# Kunci service account Play API — TIDAK PERNAH masuk repo
+*play-api*.json
+*service-account*.json
