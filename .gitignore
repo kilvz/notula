@@ -33,3 +33,6 @@ keystore-play.properties
 __pycache__/
 .kotlin/
 play/graphics/
+/scripts/play_*.py
+/scripts/console_fill.py
+/scripts/make_play_graphics.py

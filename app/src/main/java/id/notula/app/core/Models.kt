@@ -14,15 +14,6 @@ enum class Engine(
     val online: Boolean = true,
     val builtIn: Boolean = false
 ) {
-    BUILTIN(
-        title = BuiltIn.GROQ_NAME,
-        blurb = "model bawaan · whisper-large-v3-turbo · butuh internet",
-        needsKey = false,
-        supportsDeviceAudio = true,
-        defaultModel = BuiltIn.GROQ_MODEL,
-        freeTier = "Bawaan",
-        builtIn = true
-    ),
     LOCAL(
         title = "Lokal · Whisper & Qwen",
         blurb = "Offline, pilih Whisper atau Qwen di dalam kartu",
@@ -107,9 +98,8 @@ enum class Engine(
     /** Nama model default, bisa ditimpa di pengaturan. */
     val key: String get() = name.lowercase()
 
-    /** Model dengan nama tampilan khusus (mis. Built-in). */
-    fun displayModel(model: String): String =
-        if (this == BUILTIN) BuiltIn.GROQ_NAME else model
+    /** Model display name. */
+    fun displayModel(model: String): String = model
 }
 
 enum class CaptureMode(val label: String, val tagline: String) {
@@ -121,9 +111,7 @@ enum class CaptureMode(val label: String, val tagline: String) {
 enum class CaptureStatus { IDLE, STARTING, RUNNING, ERROR }
 
 data class Prefs(
-    val engine: Engine = if (id.notula.app.BuildConfig.PUBLIC_BUILD &&
-        id.notula.app.BuildConfig.GROQ_API_KEY.isNotBlank()
-    ) Engine.BUILTIN else Engine.LOCAL,
+    val engine: Engine = Engine.LOCAL,
     val language: String = "auto",
     val outputLanguage: String = "id",
     val translateAlways: Boolean = true,

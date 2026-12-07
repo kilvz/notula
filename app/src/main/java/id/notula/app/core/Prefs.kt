@@ -29,9 +29,7 @@ class PrefsStore(context: Context) {
             .filterValues { it.isNotBlank() }
         return Prefs(
             engine = Engine.entries.firstOrNull { it.name == sp.getString("engine", null) }
-                ?: if (id.notula.app.BuildConfig.PUBLIC_BUILD &&
-                    id.notula.app.BuildConfig.GROQ_API_KEY.isNotBlank()
-                ) Engine.BUILTIN else Engine.LOCAL,
+                ?: Engine.LOCAL,
             language = sp.getString("language", "auto") ?: "auto",
             outputLanguage = sp.getString("output_language", "id") ?: "id",
             translateAlways = sp.getBoolean("translate_always", true),
@@ -160,7 +158,6 @@ class PrefsStore(context: Context) {
 
     fun isConfigured(engine: Engine): Boolean = when {
         engine == Engine.LOCAL -> prefs.customModelPath != null || modelPath(engine) != null
-        engine == Engine.BUILTIN -> true
         engine == Engine.QWEN -> QwenManager.isInstalled(AppCtx.get())
         engine == Engine.ANDROID -> true
         engine == Engine.CUSTOM -> prefs.customBaseUrl.isNotBlank() && prefs.keyOf(engine).isNotBlank()

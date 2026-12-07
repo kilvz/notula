@@ -1,12 +1,10 @@
 package id.notula.app.ui
 
 import android.Manifest
-import android.app.AppOpsManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.Process
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,7 +49,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import id.notula.app.BuildConfig
 import id.notula.app.capture.Tracker
 import id.notula.app.core.Engine
 import id.notula.app.core.History
@@ -351,10 +348,7 @@ private fun OutputLanguageStep(prefs: Prefs) {
 @Composable
 private fun EngineStep(prefs: Prefs) {
     SectionCard(title = "Pilih mesin transkripsi", accent = Mint) {
-        val engines = Engine.entries.filter {
-            it != Engine.QWEN &&
-                (it != Engine.BUILTIN || (BuildConfig.PUBLIC_BUILD && BuildConfig.GROQ_API_KEY.isNotBlank()))
-        }
+        val engines = Engine.entries.filter { it != Engine.QWEN }
         engines.forEach { engine ->
             val active = prefs.engine == engine || (engine == Engine.LOCAL && prefs.engine == Engine.QWEN)
             Row(
@@ -407,13 +401,6 @@ private fun ModelStep(
         SectionCard(title = "Android on-device", accent = Mint) {
             Text(
                 "Mesin bawaan Android: instan dan gratis, tanpa unduhan. Hanya bekerja untuk mode Mikrofon (tidak untuk audio aplikasi).",
-                color = TextMid, fontSize = 12.sp, lineHeight = 17.sp
-            )
-        }
-    } else if (engine == Engine.BUILTIN) {
-        SectionCard(title = engine.title, accent = Mint) {
-            Text(
-                "Model bawaan aplikasi (Groq). Butuh internet, tanpa API key — langsung bisa dipakai.",
                 color = TextMid, fontSize = 12.sp, lineHeight = 17.sp
             )
         }
@@ -496,10 +483,9 @@ private fun SourceStep(prefs: Prefs, onOpenApps: () -> Unit) {
             )
         }
         Spacer(Modifier.height(12.dp))
-        val detectGranted = if (BuildConfig.PLAY) usageAccessGranted(ctx) else Tracker.isServiceEnabled(ctx)
+        val detectGranted = Tracker.isServiceEnabled(ctx)
         Text(
             if (detectGranted) "Deteksi aplikasi aktif."
-            else if (BuildConfig.PLAY) "Deteksi aplikasi butuh Akses Penggunaan (Usage Access) — opsional, bisa diberikan nanti."
             else "Deteksi aplikasi butuh layanan aksesibilitas Notula — opsional, bisa diberikan nanti.",
             color = if (detectGranted) Mint else TextLow,
             fontSize = 11.sp, lineHeight = 16.sp
@@ -511,10 +497,7 @@ private fun SourceStep(prefs: Prefs, onOpenApps: () -> Unit) {
             modifier = Modifier.clickable {
                 runCatching {
                     ctx.startActivity(
-                        Intent(
-                            if (BuildConfig.PLAY) Settings.ACTION_USAGE_ACCESS_SETTINGS
-                            else Settings.ACTION_ACCESSIBILITY_SETTINGS
-                        )
+                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                     )
                 }
             }
@@ -786,13 +769,3 @@ private fun WizardPermRow(title: String, granted: Boolean, actionLabel: String, 
     }
 }
 
-/** Cek Usage Access tanpa bergantung pada UsageTracker (agar file ini tetap
- *  kompak); pola yang sama dengan UsageTracker.hasAccess. */
-private fun usageAccessGranted(context: android.content.Context): Boolean = runCatching {
-    val ops = context.getSystemService(android.content.Context.APP_OPS_SERVICE) as AppOpsManager
-    ops.checkOpNoThrow(
-        AppOpsManager.OPSTR_GET_USAGE_STATS,
-        Process.myUid(),
-        context.packageName
-    ) == AppOpsManager.MODE_ALLOWED
-}.getOrDefault(false)

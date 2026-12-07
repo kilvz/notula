@@ -132,7 +132,6 @@ fun LiveScreen(
     }
     val engineReady = when {
         prefs.engine == Engine.LOCAL -> modelReady
-        prefs.engine == Engine.BUILTIN -> true
         prefs.engine == Engine.QWEN -> id.notula.app.stt.QwenManager.isInstalled(ctx)
         prefs.engine == Engine.ANDROID -> true
         prefs.engine == Engine.CUSTOM -> prefs.customBaseUrl.isNotBlank() && prefs.keyOf(Engine.CUSTOM).isNotBlank()
@@ -240,7 +239,6 @@ fun LiveScreen(
                     text = when (prefs.engine) {
                         Engine.LOCAL -> "Whisper"
                         Engine.QWEN -> "Qwen"
-                        Engine.BUILTIN -> "Built-in"
                         Engine.ANDROID -> "Android"
                         else -> prefs.engine.title
                     },

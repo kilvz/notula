@@ -24,18 +24,6 @@ object EngineFactory {
             languageName = id.notula.app.core.LangCodes.qwenName(prefs.language)
         )
 
-        Engine.BUILTIN -> if (!id.notula.app.BuildConfig.PUBLIC_BUILD ||
-            id.notula.app.BuildConfig.GROQ_API_KEY.isBlank()
-        ) {
-            throw IllegalStateException("Built-in tidak tersedia di build ini")
-        } else OpenAiCompatibleEngine(
-            baseUrl = "https://api.groq.com/openai/v1",
-            apiKey = id.notula.app.BuildConfig.GROQ_API_KEY,
-            model = id.notula.app.core.BuiltIn.GROQ_MODEL,
-            language = prefs.language,
-            label = id.notula.app.core.BuiltIn.GROQ_NAME
-        )
-
         Engine.OPENAI -> OpenAiCompatibleEngine(
             baseUrl = "https://api.openai.com/v1",
             apiKey = prefs.keyOf(Engine.OPENAI),

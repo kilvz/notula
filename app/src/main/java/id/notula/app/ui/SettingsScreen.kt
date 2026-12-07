@@ -195,11 +195,7 @@ fun SettingsScreen(
                     )
                 }
                 Spacer(Modifier.height(6.dp))
-                val allEngines = Engine.entries.filter {
-                    it != Engine.QWEN &&
-                        (it != Engine.BUILTIN || (id.notula.app.BuildConfig.PUBLIC_BUILD &&
-                            id.notula.app.BuildConfig.GROQ_API_KEY.isNotBlank()))
-                }
+                val allEngines = Engine.entries.filter { it != Engine.QWEN }
                 val visibleEngines = if (enginesExpanded) allEngines else allEngines.filter { engine ->
                     engine == prefs.engine || (engine == Engine.LOCAL && prefs.engine == Engine.QWEN)
                 }
@@ -249,8 +245,6 @@ fun SettingsScreen(
                 SectionCard(
                     title = "${engine.title} — konfigurasi",
                     subtitle = when {
-                        engine == Engine.BUILTIN ->
-                            "Model bawaan aplikasi. Butuh internet, tanpa API key. Langsung bisa dipakai."
                         engine == Engine.GROQ ->
                             "Provider API Groq. Tempel API key milikmu untuk memakai kuotamu sendiri."
                         engine == Engine.QWEN ->
@@ -327,13 +321,6 @@ fun SettingsScreen(
                         Text(
                             "Model aktif: ${prefs.localModelId}. Atur di bagian model lokal di bawah.",
                             color = TextLow, fontSize = 11.5.sp
-                        )
-                    }
-                    if (engine == Engine.BUILTIN) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            "Model: Built-in (whisper-large-v3-turbo) — sudah termasuk di aplikasi.",
-                            color = Mint, fontSize = 11.5.sp
                         )
                     }
                 }
@@ -1021,7 +1008,7 @@ fun SettingsScreen(
                 Text(
                     "Notula mengubah suara menjadi teks secara langsung, termasuk caption mengambang di atas " +
                         "film atau video. Pilih mesin lokal (Whisper large-v3-turbo, offline) atau API premium " +
-                        "(Built-in/Groq gratis, Gemini 3 Flash, OpenAI gpt-transcribe, ElevenLabs Scribe v3, Deepgram Nova-3) " +
+                        "(Groq gratis, Gemini 3 Flash, OpenAI gpt-transcribe, ElevenLabs Scribe v3, Deepgram Nova-3) " +
                         "untuk akurasi terbaik di 99 bahasa.",
                     color = TextMid, fontSize = 12.sp, lineHeight = 18.sp
                 )
@@ -1049,15 +1036,6 @@ fun SettingsScreen(
                     Text("Hapus semua riwayat transkrip", color = Coral, fontSize = 12.5.sp)
                 }
                 Spacer(Modifier.height(10.dp))
-                if (BuildConfig.PUBLIC_BUILD) {
-                    Text(
-                        "Dari Developer untuk Built-in ❤️",
-                        color = VioletSoft,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(3.dp))
-                }
                 Text(
                     "Notula ${appVersion(ctx)} · Whisper.cpp + sherpa-onnx + Compose",
                     color = TextLow, fontSize = 10.sp
@@ -1095,7 +1073,7 @@ fun SettingsScreen(
                     }
                 }
 
-                if (!BuildConfig.PUBLIC_BUILD) {
+                run {
                 Spacer(Modifier.height(12.dp))
                 DividerLine()
                 Spacer(Modifier.height(10.dp))

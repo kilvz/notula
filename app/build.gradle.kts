@@ -11,11 +11,9 @@ val keystoreProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
-val publicBuild = (project.findProperty("personal") as String?)?.toBoolean() ?: true
 val ghOwner = (project.findProperty("ghOwner") as String?) ?: "kilvz"
 val ghRepo = (project.findProperty("ghRepo") as String?) ?: "notula"
 val ciSign = (project.findProperty("ciSign") as String?)?.toBoolean() ?: false
-val groqKey = (project.findProperty("groqKey") as String?) ?: ""
 
 android {
     namespace = "id.notula.app"
@@ -47,11 +45,8 @@ android {
         versionCode = 41
         versionName = "1.40"
 
-        buildConfigField("boolean", "PLAY", "false")
-        buildConfigField("boolean", "PUBLIC_BUILD", publicBuild.toString())
         buildConfigField("String", "GITHUB_OWNER", "\"$ghOwner\"")
         buildConfigField("String", "GITHUB_REPO", "\"$ghRepo\"")
-        buildConfigField("String", "GROQ_API_KEY", "\"$groqKey\"")
         resourceConfigurations += listOf("in", "en")
 
         externalNativeBuild {

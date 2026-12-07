@@ -1,7 +1,7 @@
 # Changelog
 
 ## 1.23
-- Build publik tanpa model Built-in bawaan (tanpa API key tertanam).
+- Build publik tanpa API key tertanam.
 - Pemeriksa pembaruan dari GitHub Releases.
 - Changelog di layar Tentang.
 
