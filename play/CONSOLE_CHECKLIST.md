@@ -1,16 +1,16 @@
 # Checklist Play Console — Notula (sisi agen sudah selesai, ini bagian manual)
 
-> **Status 2026-12-07 — semua formulir sudah diisi agen via browser Firefox asli (Marionette):**
-> Privacy policy, Ads (No), Sign-in details (No), Content rating (ESRB Everyone / PEGI 3),
-> Target audience (13-15, 16-17, 18+), Advertising ID (No), Government (No),
-> Financial features (none), Health (none), Trader status (Yes/confirmed),
-> Foreground service permissions (DataSync: Importing/exporting; MediaProjection:
-> Media and content projection; Microphone: Background audio input — masing-masing
-> dengan video + deskripsi; alasan "Other" juga diisi agar validasi lolos).
-> Harga: **Free** (tersimpan). Internal testing: **Active**, daftar tester
-> "Interns" (18 pengguna) terpasang. **Yang tersisa manual:** tekan
-> "Send for review" di Publishing overview bila siap naik ke Closed/Production,
-> dan jalani closed testing 20 tester/14 hari bila akun personal baru.
+> **Status 2026-12-07 — TERKIRIM UNTUK REVIEW.** Semua formulir diisi via
+> browser Firefox asli user (Marionette): Privacy policy, Ads, Sign-in details,
+> Content rating, Target audience (13+), Advertising ID, Government, Financial,
+> Health, Trader, FGS (3 tipe + video). Harga Free; kategori Productivity;
+> kontak zeth@kilv.my.id. Rilis produksi dibuat dari bundle 41 (1.40) dengan
+> release notes EN/ID dan 178 negara (177 + rest of world), lalu **Submit
+> 13 changes for review** dari Publishing overview — status: "Your changes are
+> now in review". Internal testing tetap Active dengan tester Interns (18).
+> Berikutnya: pantau hasil review di Console/email; bila disetujui, rilis
+> produksi (full rollout) terbit mengikuti keputusan review.
+
 
 Sudah dikerjakan agen (tidak perlu diulang):
 - AAB v1.40 (41) terunggah ke track **Internal testing** via API, status completed.
