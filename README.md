@@ -1,139 +1,139 @@
-# Notula — suara jadi teks, langsung
+# Notula — speech to text, instantly
 
-Aplikasi Android (Kotlin + Jetpack Compose) yang menampilkan ucapan sebagai teks secara langsung, dari mikrofon maupun audio aplikasi lain (video, voice note, musik), dengan mesin transkripsi lokal **atau** API premium.
+An Android app (Kotlin + Jetpack Compose) that displays speech as text in real time, from the microphone or other apps' audio (video, voice notes, music), using a local transcription engine **or** a premium API.
 
-## Fitur
+## Features
 
-- **Tiga sumber audio**
-  - Mikrofon (termasuk panggilan dengan speaker).
-  - Suara aplikasi lain lewat `AudioPlaybackCapture` (Android 10+).
-  - Mic + aplikasi sekaligus.
-- **Penyaringan per aplikasi** — hanya transkrip audio dari aplikasi yang dipilih (memakai Accessibility Service untuk mengetahui aplikasi terdepan). Daftar berisi **semua aplikasi terpasang** dan bisa dicari.
-- **Caption mengambang (overlay)** — gelembung + panel caption di atas film/video/aplikasi lain.
-  - Mengaktifkan overlay **langsung mulai merekam**.
-  - Tombol **REC/STOP di panel overlay** (dan tekan-lama gelembung) untuk mulai/berhenti tanpa membuka Notula.
-  - Otomatis tampil saat pindah dari Notula ke aplikasi lain; otomatis sembunyi saat Notula dibuka.
-  - **Ukuran panel bisa di-resize** dengan menarik sudut kanan-bawah (◢); ukuran disimpan.
-  - **Kontrol langsung di overlay**: tombol **A− / A+** (kecil-besar huruf), **Aa** (ganti font berikutnya), dan **STOP/REC**.
-  - **Warna teks & warna latar panel** bisa dipilih (hitam, navy, ungu, marun, hijau, abu, putih), plus kepekatan latar, jumlah baris, rata teks, dan posisi geser.
-- **Mesin transkripsi**
-  - Lokal/offline: Whisper via whisper.cpp (99 bahasa). Pilihan: Tiny, Base Q5, Base, Small Q5, Small, Medium Q5, **Turbo Q5 (large-v3-turbo, terbaik)**, Turbo FP16; bisa impor `.bin` sendiri.
-  - **Qwen3-ASR 0.6B (eksperimental)** lewat sherpa-onnx: 30+ bahasa termasuk Indonesia, decoder 0,6B int8 (±940 MB, arm64, RAM ≥6 GB). Benchmark 2026 menunjukkan WER Indonesia ±5,0% vs Whisper large-v3-turbo ±8,8%, tetapi lebih lambat dan berat. Ditandai **Eksperimental** di UI; unduhan manual, bukan bagian dari auto-tune.
-  - **Rekomendasi perangkat**: memilih model dari RAM/SoC/performa tanpa uji kecepatan yang lama.
-- (Lama) Deteksi model terbaik otomatis: aplikasi menguji setiap model yang terunduh dengan contoh suara, menghitung WER (akurasi) dan kecepatan, lalu memilih yang terbaik untuk perangkat itu.
-  - Android on-device (`SpeechRecognizer`) — instan, gratis, khusus mic.
-  - **Mocay❤️** — model **bawaan aplikasi** (whisper-large-v3-turbo lewat endpoint Groq, memakai key internal). Tidak perlu mengisi API key; hanya butuh internet. Menjadi mesin default.
-  - **Groq** tetap tersedia sebagai **provider terpisah**: tempel API key sendiri, pilih model, dan gunakan kuota pribadi.
-  - API lain: **Gemini 3 Flash** (gratis terbatas), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, dan endpoint OpenAI-compatible apa pun.
-  - **Pemilih model otomatis**: setelah API key ditempel, daftar model diambil langsung dari penyedia (dengan label Gratis/Rekomendasi) — tidak perlu mengetik manual.
-- **Bahasa aplikasi (output)** — transkrip bisa diterjemahkan ke bahasa tampilan (Indonesia/English/Melayu). Teks non-Latin (Cina, Rusia, Arab, Thailand) otomatis diubah ke huruf Latin. Terjemahan memakai **ML Kit on-device**: gratis, tanpa API key, dan offline setelah model ±30 MB diunduh sekali.
-- **Impor file audio** (wav/mp3/m4a/ogg/opus) untuk voice note yang tidak bisa ditangkap langsung.
-- **Tipografi transkrip**: 14 pilihan huruf (Inter, Poppins, Plus Jakarta, Space Grotesk, Lexend, Rubik, Nunito, Quicksand, JetBrains Mono, Lora, Merriweather, Playfair, Caveat + sistem) dengan pengatur ukuran, ketebalan, jarak huruf, dan tinggi baris.
-- Riwayat sesi otomatis, salin/bagikan, mode gelap edge-to-edge, animasi waveform, dan notifikasi foreground service.
-- Template overlay bisa diakses dari chip **Overlay** di layar Transkrip atau bagian *Caption mengambang* di Pengaturan.
+- **Three audio sources**
+  - Microphone (including calls on speaker).
+  - Other apps' audio via `AudioPlaybackCapture` (Android 10+).
+  - Microphone + app audio at the same time.
+- **Per-app filtering** — only transcribe audio from apps you choose (uses an Accessibility Service to know the foreground app). The list contains **all installed apps** and is searchable.
+- **Floating captions (overlay)** — a bubble + caption panel on top of films/videos/other apps.
+  - Turning on the overlay **starts recording immediately**.
+  - **REC/STOP buttons on the overlay panel** (and long-pressing the bubble) to start/stop without opening Notula.
+  - Appears automatically when switching from Notula to another app; hides automatically when Notula is opened.
+  - **Panel size is resizable** by dragging the bottom-right corner (◢); the size is saved.
+  - **Direct controls on the overlay**: **A− / A+** buttons (font smaller/bigger), **Aa** (next font), and **STOP/REC**.
+  - **Text and panel background colors** can be chosen (black, navy, purple, maroon, green, grey, white), plus background opacity, line count, text alignment, and drag position.
+- **Transcription engines**
+  - Local/offline: Whisper via whisper.cpp (99 languages). Choices: Tiny, Base Q5, Base, Small Q5, Small, Medium Q5, **Turbo Q5 (large-v3-turbo, best)**, Turbo FP16; you can also import your own `.bin`.
+  - **Qwen3-ASR 0.6B (experimental)** via sherpa-onnx: 30+ languages including Indonesian, 0.6B int8 decoder (±940 MB, arm64, RAM ≥6 GB). 2026 benchmarks show Indonesian WER ±5.0% vs Whisper large-v3-turbo ±8.8%, but it is slower and heavier. Marked **Experimental** in the UI; manual download, not part of auto-tuning.
+  - **Device recommendation**: picks a model from RAM/SoC/performance without a long speed test.
+- (Legacy) Automatic best-model detection: the app tests every downloaded model with a sample voice clip, computes WER (accuracy) and speed, then picks the best for that device.
+  - Android on-device (`SpeechRecognizer`) — instant, free, microphone only.
+  - **Mocay❤️** — the app's **built-in model** (whisper-large-v3-turbo via a Groq endpoint, using an internal key). No API key needed; internet only. The default engine.
+  - **Groq** remains available as a **separate provider**: paste your own API key, choose a model, and use your own quota.
+  - Other APIs: **Gemini 3 Flash** (limited free tier), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, and any OpenAI-compatible endpoint.
+  - **Automatic model picker**: after you paste an API key, the model list is fetched directly from the provider (labelled Free/Recommended) — no manual typing needed.
+- **App language (output)** — transcripts can be translated into the display language (Indonesian/English/Malay). Non-Latin text (Chinese, Russian, Arabic, Thai) is automatically converted to Latin script. Translation uses **on-device ML Kit**: free, no API key, and offline after a one-time ±30 MB model download.
+- **Audio file import** (wav/mp3/m4a/ogg/opus) for voice notes that cannot be captured directly.
+- **Transcript typography**: 14 font choices (Inter, Poppins, Plus Jakarta, Space Grotesk, Lexend, Rubik, Nunito, Quicksand, JetBrains Mono, Lora, Merriweather, Playfair, Caveat + system) with size, weight, letter-spacing, and line-height controls.
+- Automatic session history, copy/share, edge-to-edge dark mode, waveform animation, and a foreground-service notification.
+- The overlay template can be accessed from the **Overlay** chip on the Transcript screen or the *Floating captions* section in Settings.
 
-## Cara pakai singkat
+## Quick start
 
-1. Buka **Atur → Mesin transkripsi**, pilih mesin.
-   - **Lokal**: unduh model (Base ±142 MB) sekali, lalu transkripsi jalan tanpa internet.
-   - **API**: tempel API key, model bisa diubah.
-2. Pilih mode sumber di layar Transkrip: **Mikrofon / Suara aplikasi / Mic + aplikasi**.
-3. Untuk audio aplikasi, Android akan menampilkan dialog izin "rekam atau siarkan" — setujui.
-4. Untuk membatasi aplikasi tertentu: aktifkan **Filter aplikasi** dan pilih aplikasinya (butuh izin Accessibility; dibuka lewat tombol di pengaturan).
-5. Tekan tombol mic untuk mulai/berhenti. Transkrip tersimpan otomatis di **Riwayat**.
+1. Open **Settings → Transcription engine**, pick an engine.
+   - **Local**: download a model (Base ±142 MB) once, then transcription runs without internet.
+   - **API**: paste your API key; the model can be changed.
+2. Pick a source mode on the Transcript screen: **Microphone / App audio / Mic + app**.
+3. For app audio, Android shows a "record or cast" consent dialog — approve it.
+4. To restrict to specific apps: enable **Filter apps** and choose them (requires Accessibility permission; opened via the button in settings).
+5. Press the mic button to start/stop. Transcripts are saved automatically in **History**.
 
-## Fallback otomatis
+## Automatic fallback
 
-Saat merekam, Notula memilih mesin yang benar-benar tersedia:
+While recording, Notula picks an engine that is actually available:
 
-1. **Mesin pilihan** (mis. Mocay❤️) jika internet ada.
-2. **Whisper lokal** jika internet mati/tidak stabil dan model lokal sudah ada.
-3. **Android built-in** (khusus mode mikrofon) jika model lokal belum ada.
+1. **Chosen engine** (e.g. Mocay❤️) if the internet is available.
+2. **Local Whisper** if the internet is down/unstable and a local model exists.
+3. **Built-in Android** (microphone mode only) if no local model exists yet.
 
-Fallback ditampilkan sebagai banner **“Mode fallback”** di layar Transkrip dan tetap terlihat selama sesi. Mode sumber default adalah **Mikrofon**; untuk mode audio aplikasi, fallback ke Android tidak dipakai karena Android hanya bisa mengenali mikrofon.
+The fallback is shown as a **“Fallback mode”** banner on the Transcript screen and stays visible for the whole session. The default source mode is **Microphone**; for app-audio mode, falling back to Android is not used because Android can only recognize the microphone.
 
-## Rekomendasi mesin (per Desember 2026)
+## Recommended engines (as of December 2026)
 
-| Kebutuhan | Pilihan |
+| Need | Choice |
 | --- | --- |
-| Gratis & cepat | **Mocay❤️ / Groq** `whisper-large-v3-turbo` — 20 req/menit, 2.000/hari, 8 jam audio/hari |
-| Gratis, paham konteks | **Gemini 3 Flash** (`gemini-3-flash-preview`) — kuota harian gratis |
-| Akurasi tertinggi | **ElevenLabs Scribe v3** (`scribe_v3`) atau **OpenAI** `gpt-transcribe` |
-| Akurasi lokal terbaik | **Qwen3-ASR 0.6B** (eksperimental, ±940 MB, arm64 + RAM ≥6 GB) — WER Indonesia ±5,0% |
-| Offline/privasi | **Whisper large-v3-turbo Q5** (574 MB) di HP kencang; Small Q5 (190 MB) untuk HP menengah |
-| Tanpa unduh | **Android on-device** (khusus mikrofon) |
+| Free & fast | **Mocay❤️ / Groq** `whisper-large-v3-turbo` — 20 req/min, 2,000/day, 8 hours of audio/day |
+| Free, context-aware | **Gemini 3 Flash** (`gemini-3-flash-preview`) — free daily quota |
+| Highest accuracy | **ElevenLabs Scribe v3** (`scribe_v3`) or **OpenAI** `gpt-transcribe` |
+| Best local accuracy | **Qwen3-ASR 0.6B** (experimental, ±940 MB, arm64 + RAM ≥6 GB) — Indonesian WER ±5.0% |
+| Offline/privacy | **Whisper large-v3-turbo Q5** (574 MB) on fast phones; Small Q5 (190 MB) for mid-range phones |
+| No download | **Android on-device** (microphone only) |
 
-## Model lokal otomatis
+## Automatic local model
 
-Saat pertama dibuka di jaringan tak terbatas (Wi-Fi), Notula memilih model berdasarkan **profil perangkat**, bukan menebak:
+On first launch on an unmetered network (Wi-Fi), Notula picks a model based on the **device profile**, not guesswork:
 
-- **RAM** total, **jumlah inti CPU**, **frekuensi maksimum** (`cpufreq`), **nama SoC** (`Build.SOC_MODEL`), **Media Performance Class** (Android 12+), dan dukungan instruksi **dot-product/i8mm** (ARM64).
-- Skor 0–100 → kelas Rendah/Cukup/Menengah/Tinggi → model awal Tiny / Base Q5 / Small Q5 / Turbo Q5.
-- Model awal itu **diunduh lalu diuji kecepatannya** (±6 detik audio, dua kali inferensi). Jika satu potongan butuh lebih dari 7 detik, aplikasi otomatis **turun ke model di bawahnya**, menguji lagi, dan hanya menyisakan model terpilih.
-- Hasilnya bisa dilihat di **Pengaturan → Model lokal** (profil perangkat, skor, model terpilih) dan diulang lewat **Uji kecepatan & pilih otomatis**.
+- Total **RAM**, **CPU core count**, **maximum frequency** (`cpufreq`), **SoC name** (`Build.SOC_MODEL`), **Media Performance Class** (Android 12+), and **dot-product/i8mm** instruction support (ARM64).
+- Score 0–100 → Low/Fair/Medium/High class → starting model Tiny / Base Q5 / Small Q5 / Turbo Q5.
+- That starting model is **downloaded then speed-tested** (±6 seconds of audio, two inference runs). If one chunk takes more than 7 seconds, the app automatically **falls back to the next model down**, tests again, and keeps only the chosen model.
+- The result can be viewed in **Settings → Local model** (device profile, score, chosen model) and repeated via **Speed test & auto-pick**.
 
-Bisa dimatikan di sakelar **Unduh otomatis model terbaik**.
+Can be turned off with the **Automatically download the best model** switch.
 
-## Lokasi penyimpanan model (tahan update)
+## Model storage location (survives updates)
 
-- Jika pengguna memberi izin **All files access**, model disimpan di **`/sdcard/Notula/models`** (publik).
-  Folder ini **tidak ikut terhapus** saat aplikasi di-update **maupun di-uninstall**, jadi tidak perlu mengunduh ulang.
-- Tanpa izin tersebut, model disimpan di penyimpanan internal app (hilang bila data aplikasi dihapus).
-- Lokasi lama tetap dideteksi; ada tombol **Izinkan** di kartu Lokal dan migrasi otomatis ke folder publik setelah izin diberikan.
+- If the user grants **All files access**, models are stored in **`/sdcard/Notula/models`** (public).
+  This folder is **not deleted** when the app is updated **or uninstalled**, so you never need to re-download.
+- Without that permission, models are stored in the app's internal storage (lost if app data is cleared).
+- Previously used locations are still detected; there is an **Allow** button on the Local card and automatic migration to the public folder after permission is granted.
 
-## Unduhan model di latar belakang
+## Background model downloads
 
-- Unduhan Whisper/Qwen berjalan di **foreground service bertipe `dataSync`** dengan **notifikasi progres** (persen, MB, nama berkas, tombol Batal). Pindah aplikasi atau kunci layar tidak menghentikan unduhan.
-- Unduhan memakai **HTTP Range** sehingga bisa dilanjutkan (`Lanjutkan`) setelah jaringan terputus; berkas `.part` disimpan.
-- Setiap berkas diverifikasi **SHA-256** terhadap checksum resmi setelah selesai. Jika tidak cocok, berkas dihapus dan status menjadi “Checksum tidak cocok — unduh ulang”.
-- Tombol **Periksa checksum model** memverifikasi ulang semua model terpasang (Whisper + Qwen).
-- Pengecekan ruang penyimpanan sebelum mengunduh.
+- Whisper/Qwen downloads run in a **`dataSync` foreground service** with a **progress notification** (percent, MB, file name, Cancel button). Switching apps or locking the screen does not stop the download.
+- Downloads use **HTTP Range** so they can be resumed (`Resume`) after a network drop; `.part` files are kept.
+- Every file is verified with **SHA-256** against the official checksum after completion. On mismatch the file is deleted and the status becomes “Checksum mismatch — download again”.
+- The **Check model checksums** button re-verifies all installed models (Whisper + Qwen).
+- Storage space is checked before downloading.
 
-## Perlindungan model lokal (anti-hang)
+## Local model protection (anti-hang)
 
-- Sebelum memakai model lokal, aplikasi mengecek **RAM tersedia** (bobot model × 1,6 + 450 MB). Model yang tidak muat otomatis dilewati dan dipilih model terpasang terbaik yang muat.
-- Berkas model divalidasi terhadap **ukuran resmi** (±2%); unduhan terpotong ditolak sebelum dimuat (mencegah native abort/aplikasi tertutup).
-- Inferensi memakai maksimal **2–3 thread** dengan prioritas latar, dan potongan 1–2 detik **digabung** menjadi 4–12 detik agar CPU tidak dipanggil berulang untuk jendela 30 detik.
-- Jika RAM menipis saat merekam, sesi dihentikan dengan pesan yang jelas, bukan crash.
+- Before using a local model, the app checks **available RAM** (model weight × 1.6 + 450 MB). Models that do not fit are skipped automatically and the best installed model that fits is chosen.
+- Model files are validated against their **official size** (±2%); truncated downloads are rejected before loading (prevents native aborts/app closures).
+- Inference uses at most **2–3 threads** with background priority, and 1–2 second chunks are **merged** into 4–12 seconds so the CPU is not invoked repeatedly for 30-second windows.
+- If RAM gets low while recording, the session is stopped with a clear message instead of crashing.
 
-## Batasan sistem Android (penting)
+## Android system limitations (important)
 
-- Rekaman audio aplikasi lain memerlukan **Android 10+** dan izin tangkapan layar. Ini adalah API resmi Android; tanpa root tidak ada cara lain.
-- Aplikasi sumber **boleh menolak** dibagikan audionya (`allowAudioPlaybackCapture=false`). WhatsApp dan sebagian pemutar DRM melakukannya. Solusinya: ekspor/simpan voice note sebagai file, lalu pakai **File → impor audio**.
-- **Panggilan suara** tidak dapat direkam langsung oleh aplikasi pihak ketiga. Gunakan mode **Mikrofon** dengan pengeras suara.
-- Transkripsi lokal berjalan di perangkat: kecepatan ±1–3× realtime tergantung CPU HP. Mode API lebih cepat dan lebih akurat untuk bahasa campuran.
-- Mode API mengirim potongan audio ke penyedia yang dipilih. Mode lokal tidak mengirim apa pun.
+- Recording other apps' audio requires **Android 10+** and the screen-capture permission. This is Android's official API; there is no other way without root.
+- Source apps **may refuse** to share their audio (`allowAudioPlaybackCapture=false`). WhatsApp and some DRM players do this. The workaround: export/save the voice note as a file, then use **File → import audio**.
+- **Voice calls** cannot be recorded directly by third-party apps. Use **Microphone** mode with the loudspeaker.
+- Local transcription runs on-device: speed ±1–3× realtime depending on the phone's CPU. API mode is faster and more accurate for mixed languages.
+- API mode sends audio chunks to the chosen provider. Local mode sends nothing.
 
 ## Build
 
-Prasyarat: JDK 17, Android SDK 34, NDK 27.3, CMake 3.22.
+Prerequisites: JDK 17, Android SDK 34, NDK 27.3, CMake 3.22.
 
 ```bash
-gradle :app:assembleDebug          # APK debug
-gradle :app:assembleRelease        # APK release bertanda tangan
+gradle :app:assembleDebug          # debug APK
+gradle :app:assembleRelease        # signed release APK
 ```
 
-Konfigurasi tanda tangan ada di `app/build.gradle.kts` dan dibaca dari `keystore.properties`
-(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Ganti keystore sebelum distribusi publik.
+Signing configuration lives in `app/build.gradle.kts` and is read from `keystore.properties`
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Replace the keystore before public distribution.
 
-APK hasil build: `app/build/outputs/apk/release/app-release.apk`.
+Build output APK: `app/build/outputs/apk/release/app-release.apk`.
 
-## Struktur
+## Structure
 
 ```
 app/src/main/
   cpp/                     whisper.cpp + JNI (whisper_jni.cpp)
   java/id/notula/app/
-    capture/               Accessibility service + pelacak aplikasi
-    core/                  model, preferensi, bus state, penyimpanan sesi
-    service/               foreground service perekaman & transkripsi
-    stt/                   mesin STT (Whisper lokal, API, VAD, decoder file)
-    ui/                    Compose: Live, Riwayat, Pengaturan, sheet
-    util/                  WAV, resampler, format waktu
+    capture/               Accessibility service + app tracker
+    core/                  models, preferences, state bus, session storage
+    service/               recording & transcription foreground service
+    stt/                   STT engines (local Whisper, APIs, VAD, file decoder)
+    ui/                    Compose: Live, History, Settings, sheets
+    util/                  WAV, resampler, time formatting
 ```
 
-## Lisensi komponen
+## Component licenses
 
 - whisper.cpp — MIT.
-- Fonta Google Fonts — SIL Open Font License 1.1.
-- Kode aplikasi ini dibuat khusus untuk proyek Notula.
+- Google Fonts fonts — SIL Open Font License 1.1.
+- This app's code was created specifically for the Notula project.

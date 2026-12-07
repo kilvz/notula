@@ -32,3 +32,5 @@ keystore-play.properties
 *play-api*.json
 *service-account*.json
 __pycache__/
+.kotlin/
+play/graphics/
