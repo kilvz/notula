@@ -10,7 +10,14 @@ Sudah dikerjakan agen (tidak perlu diulang):
 Release management → Testing → Internal testing → **Testers** → tambah email
 kamu/penguji → simpan. Bagikan link opt-in-nya ke penguji.
 
-## 2. Data Safety (jawaban yang disarankan)
+## 2. Data Safety — SELESAI via API (2026-12-07)
+Dikirim memakai `applications.dataSafety` dengan CSV `play/data-safety.csv`:
+hanya Voice or sound recordings + Other user-generated content (transkrip),
+keduanya collected+shared (hanya saat pengguna memilih cloud/terjemahan
+online), optional (bisa penuh offline), tujuan App functionality,
+encrypted in transit = Ya, deletion mechanism = Ya, account creation = None.
+Tidak ada endpoint API untuk Content rating, Target audience, deklarasi
+FGS, harga/negara, dan daftar tester — bagian itu tetap manual di Console.
 - Data encrypted in transit: **Ya** (semua HTTPS; cleartext hanya localhost).
 - Data dapat dihapus pengguna: **Ya** — hapus sesi/riwayat & kosongkan kunci
   di aplikasi, atau uninstall. Sediakan email kontak untuk permintaan hapus.
