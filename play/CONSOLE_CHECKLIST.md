@@ -1,5 +1,17 @@
 # Checklist Play Console — Notula (sisi agen sudah selesai, ini bagian manual)
 
+> **Status 2026-12-07 — semua formulir sudah diisi agen via browser Firefox asli (Marionette):**
+> Privacy policy, Ads (No), Sign-in details (No), Content rating (ESRB Everyone / PEGI 3),
+> Target audience (13-15, 16-17, 18+), Advertising ID (No), Government (No),
+> Financial features (none), Health (none), Trader status (Yes/confirmed),
+> Foreground service permissions (DataSync: Importing/exporting; MediaProjection:
+> Media and content projection; Microphone: Background audio input — masing-masing
+> dengan video + deskripsi; alasan "Other" juga diisi agar validasi lolos).
+> Harga: **Free** (tersimpan). Internal testing: **Active**, daftar tester
+> "Interns" (18 pengguna) terpasang. **Yang tersisa manual:** tekan
+> "Send for review" di Publishing overview bila siap naik ke Closed/Production,
+> dan jalani closed testing 20 tester/14 hari bila akun personal baru.
+
 Sudah dikerjakan agen (tidak perlu diulang):
 - AAB v1.40 (41) terunggah ke track **Internal testing** via API, status completed.
 - Listing teks en-US + id terpasang. Ikon 512, feature graphic 1024×500, dan 6 screenshot (1080×2160) terunggah ke listing.
