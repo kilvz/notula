@@ -1,9 +1,9 @@
-# Upload ke Play Store via Play Developer API (service account)
+# Uploading to the Play Store via the Play Developer API (service account)
 
-Tujuan: agen bisa mengunggah AAB dan memperbarui listing teks langsung dari
-mesin build, tanpa login manual berulang. Pembuatan service account hanya
-bisa dilakukan pemilik akun Google (klik di browser). Setelah itu, agen
-menjalankan:
+Goal: the agent can upload the AAB and update listing text directly from the
+build machine, without repeated manual logins. Creating the service account
+can only be done by the Google account owner (clicks in the browser). After
+that, the agent runs:
 
 ```
 python3 scripts/play_upload.py \
@@ -12,59 +12,60 @@ python3 scripts/play_upload.py \
   --track internal
 ```
 
-Skrip membuat edit, mengunggah bundle, memperbarui track `internal`,
-memperbarui listing dari `play/metadata/<bahasa>/`, lalu commit.
+The script creates an edit, uploads the bundle, updates the `internal`
+track, updates listings from `play/metadata/<language>/`, then commits.
 
-## Langkah kamu (sekali saja, ±10 menit)
+## Your steps (one time, ±10 minutes)
 
-Prasyarat: akun Play Console aktif (biaya developer $25 sekali bayar +
-verifikasi identitas selesai). Buka Play Console sekali dan setujui
-perjanjian developer bila diminta — API tidak bisa melewati langkah ini.
+Prerequisite: an active Play Console account ($25 one-time developer fee +
+identity verification completed). Open Play Console once and accept the
+developer agreement if prompted — the API cannot skip this step.
 
-### 1. Buat service account di Google Cloud
+### 1. Create the service account in Google Cloud
 
-1. Buka https://console.cloud.google.com → buat proyek baru
-   (nama bebas, mis. `notula-play`). Billing **tidak** diperlukan.
-2. Menu **API dan Layanan → Perpustakaan** → cari
-   **Google Play Android Developer API** → **Aktifkan**.
-3. **IAM & Administrator → Akun Layanan → Buat akun layanan**:
-   - Nama: `notula-play-api`
-   - Peran/project: tidak perlu diberi peran project apa pun.
-4. Pada akun layanan yang dibuat → tab **Kunci** → **Tambahkan kunci →
-   Buat kunci baru → JSON** → unduh berkasnya.
-5. Catat alamat email akun layanan, bentuknya:
+1. Open https://console.cloud.google.com → create a new project
+   (any name, e.g. `notula-play`). Billing is **not** required.
+2. **APIs & Services → Library** → search for
+   **Google Play Android Developer API** → **Enable**.
+3. **IAM & Admin → Service Accounts → Create service account**:
+   - Name: `notula-play-api`
+   - Project role: no project role needs to be granted.
+4. On the created service account → **Keys** tab → **Add key →
+   Create new key → JSON** → download the file.
+5. Note the service account email address, shaped like:
    `notula-play-api@<project-id>.iam.gserviceaccount.com`
 
-### 2. Beri akses di Play Console
+### 2. Grant access in Play Console
 
-1. Buka https://play.google.com/console → **Settings → Users and
+1. Open https://play.google.com/console → **Settings → Users and
    permissions** → **Invite users**.
-2. Masukkan email service account dari langkah 1.5.
-3. Di **App permissions**, pilih aplikasi Notula (atau semua aplikasi bila
-   belum ada aplikasinya — undang ulang/ubah nanti setelah aplikasi dibuat).
-4. Centang izin:
-   - **Manage store listing** (untuk teks listing)
+2. Enter the service account email from step 1.5.
+3. Under **App permissions**, pick the Notula app (or all apps if the app
+   does not exist yet — re-invite/update later after the app is created).
+4. Check the permissions:
+   - **Manage store listing** (for listing text)
    - **Release to testing tracks** (internal/closed testing)
-   - **Release to production** (centang hanya bila mau naik production via API)
-5. Kirim undangan. Tunggu ±1–5 menit sampai aksesnya aktif.
-6. Bila diminta menautkan proyek Google Cloud di Play Console
-   (Settings → API access), pilih proyek yang sama dengan langkah 1.
+   - **Release to production** (check only if you want production via API)
+5. Send the invite. Wait ±1–5 minutes for access to activate.
+6. If prompted to link a Google Cloud project in Play Console
+   (Settings → API access), pick the same project as in step 1.
 
-### 3. Kirim berkas kunci ke agen
+### 3. Send the key file to the agent
 
-- Simpan berkas JSON itu sebagai `play-api.json`, lalu **kirim sebagai file**
-  di chat ini (jangan tempel isinya sebagai teks).
-- Agen akan menyimpannya di luar repo:
-  `~/.notula-play/play-api.json` dengan izin `600`, dan tidak pernah
-  meng-commit-nya ke Git.
+- Save the JSON file as `play-api.json`, then **send it as a file** in
+  this chat (do not paste its contents as text).
+- The agent stores it outside the repo:
+  `~/.notula-play/play-api.json` with `600` permissions, and never
+  commits it to Git.
 
-## Yang tetap manual di Play Console
+## What stays manual in Play Console
 
-API di atas hanya mengunggah bundle + teks listing. Formulir berikut tetap
-diisi di browser (isi jawabannya sudah disiapkan di `PLAY_STORE.md`):
+The API above only uploads the bundle + listing text. The following forms
+are still filled in the browser (answer content is prepared in
+`PLAY_STORE.md`):
 
 - Data Safety
-- Content rating (kuesioner IARC) dan target audiens
-- Deklarasi foreground service + video demo
-- Screenshot, feature graphic, ikon 512 (aset grafis bisa menyusul)
-- Harga/negara (default mengikuti listing pertama)
+- Content rating (IARC questionnaire) and target audience
+- Foreground service declaration + demo videos
+- Screenshots, feature graphic, 512 icon (graphic assets may follow later)
+- Pricing/countries (defaults follow the first listing)

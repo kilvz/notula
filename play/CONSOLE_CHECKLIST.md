@@ -1,90 +1,92 @@
-# Checklist Play Console — Notula (sisi agen sudah selesai, ini bagian manual)
+# Play Console Checklist — Notula (agent-side work done; this part is manual)
 
-> **Status 2026-12-07 — TERKIRIM UNTUK REVIEW.** Semua formulir diisi via
-> browser Firefox asli user (Marionette): Privacy policy, Ads, Sign-in details,
-> Content rating, Target audience (13+), Advertising ID, Government, Financial,
-> Health, Trader, FGS (3 tipe + video). Harga Free; kategori Productivity;
-> kontak zeth@kilv.my.id. Rilis produksi dibuat dari bundle 41 (1.40) dengan
-> release notes EN/ID dan 178 negara (177 + rest of world), lalu **Submit
-> 13 changes for review** dari Publishing overview — status: "Your changes are
-> now in review". Internal testing tetap Active dengan tester Interns (18).
-> Berikutnya: pantau hasil review di Console/email; bila disetujui, rilis
-> produksi (full rollout) terbit mengikuti keputusan review.
+> **Status 2026-12-07 — SUBMITTED FOR REVIEW.** All forms were filled via the
+> user's real Firefox browser (Marionette): Privacy policy, Ads, Sign-in
+> details, Content rating, Target audience (13+), Advertising ID,
+> Government, Financial, Health, Trader, FGS (3 types + videos). Price: Free;
+> category: Productivity; contact: zeth@kilv.my.id. The production release was
+> created from bundle 41 (1.40) with EN/ID release notes and 178 countries
+> (177 + rest of world), then **Submit 13 changes for review** from Publishing
+> overview — status: "Your changes are now in review". Internal testing stays
+> Active with the Interns tester list (18).
+> Next: monitor the review outcome in Console/email; if approved, the
+> production release (full rollout) publishes following the review decision.
 
 
-Sudah dikerjakan agen (tidak perlu diulang):
-- AAB v1.40 (41) terunggah ke track **Internal testing** via API, status completed.
-- Listing teks en-US + id terpasang. Ikon 512, feature graphic 1024×500, dan 6 screenshot (1080×2160) terunggah ke listing.
+Already done by the agent (no need to repeat):
+- AAB v1.40 (41) uploaded to the **Internal testing** track via API, status completed.
+- Listing text en-US + id applied. 512 icon, 1024×500 feature graphic, and 6 screenshots (1080×2160) uploaded to the listing.
 - Privacy Policy live: https://kilvz.github.io/notula/privacy-policy.html
-- Tabel Data Safety & instruksi reviewer: `PLAY_STORE.md`.
+- Data Safety table & reviewer instructions: `PLAY_STORE.md`.
 
-## 1. Internal testing → Testers (supaya bisa diinstall)
-Release management → Testing → Internal testing → **Testers** → tambah email
-kamu/penguji → simpan. Bagikan link opt-in-nya ke penguji.
+## 1. Internal testing → Testers (so it can be installed)
+Release management → Testing → Internal testing → **Testers** → add your/tester
+emails → save. Share the opt-in link with testers.
 
-## 2. Data Safety — SELESAI via API (2026-12-07)
-Dikirim memakai `applications.dataSafety` dengan CSV `play/data-safety.csv`:
-hanya Voice or sound recordings + Other user-generated content (transkrip),
-keduanya collected+shared (hanya saat pengguna memilih cloud/terjemahan
-online), optional (bisa penuh offline), tujuan App functionality,
-encrypted in transit = Ya, deletion mechanism = Ya, account creation = None.
-Tidak ada endpoint API untuk Content rating, Target audience, deklarasi
-FGS, harga/negara, dan daftar tester — bagian itu tetap manual di Console.
-- Data encrypted in transit: **Ya** (semua HTTPS; cleartext hanya localhost).
-- Data dapat dihapus pengguna: **Ya** — hapus sesi/riwayat & kosongkan kunci
-  di aplikasi, atau uninstall. Sediakan email kontak untuk permintaan hapus.
-- Peninjauan keamanan independen: **Tidak**.
+## 2. Data Safety — DONE via API (2026-12-07)
+Submitted using `applications.dataSafety` with the CSV `play/data-safety.csv`:
+only Voice or sound recordings + Other user-generated content (transcripts),
+both collected+shared (only when the user chooses cloud/online translation),
+optional (fully offline possible), purpose App functionality,
+encrypted in transit = Yes, deletion mechanism = Yes, account creation = None.
+There is no API endpoint for Content rating, Target audience, FGS
+declaration, pricing/countries, and the tester list — those parts stay
+manual in Console.
+- Data encrypted in transit: **Yes** (all HTTPS; cleartext only localhost).
+- Data can be deleted by users: **Yes** — delete sessions/history & clear keys
+  in the app, or uninstall. Provide a contact email for deletion requests.
+- Independent security review: **No**.
 
-| Jenis data | Collected | Shared | Diproses di perangkat | Tujuan | Bisa dihapus |
+| Data type | Collected | Shared | Processed on-device | Purpose | Deletable |
 |---|---|---|---|---|---|
-| Audio (rekaman suara) | Ya | Hanya bila pengguna memilih mesin cloud sendiri (BYOK) — dikirim ke penyedia pilihannya | Ya (default lokal) | Fungsionalitas aplikasi | Ya |
-| Teks transkrip | Ya | Hanya ke Google Translate bila terjemahan online diaktifkan pengguna | Ya (ML Kit offline tersedia) | Fungsionalitas aplikasi | Ya |
-| Berkas audio impor | Ya | Sama seperti audio di atas | Ya | Fungsionalitas aplikasi | Ya |
-| API key pengguna | Ya (tersimpan terenkripsi di perangkat) | Tidak (hanya sebagai kredensial ke penyedia pilihan pengguna) | — | Fungsionalitas aplikasi | Ya |
-| ID perangkat/iklan, lokasi, pesan, kontak/file | Tidak | — | — | — | — |
-| Analitik/crash SDK | Tidak ada | — | — | — | — |
+| Audio (voice recordings) | Yes | Only if the user picks their own cloud engine (BYOK) — sent to that provider | Yes (local default) | App functionality | Yes |
+| Transcript text | Yes | Only to Google Translate if online translation is enabled by the user | Yes (offline ML Kit available) | App functionality | Yes |
+| Imported audio files | Yes | Same as audio above | Yes | App functionality | Yes |
+| User API keys | Yes (stored encrypted on-device) | No (only as a credential to the user's chosen provider) | — | App functionality | Yes |
+| Device/ad IDs, location, messages, contacts/files | No | — | — | — | — |
+| Analytics/crash SDKs | None | — | — | — | — |
 
-## 3. Content rating & target audiens
-- Kuesioner IARC: semua kategori konten **Tidak** (kekerasan/seksual/
-  perjudian/narkoba/kata kasar/dll.), interaksi pengguna antar-pengguna
-  **Tidak**, berbagi lokasi **Tidak**, pembelian digital **Tidak**.
-- Target audiens: **13–17 dan 18+** (Teens and up). Bukan untuk anak di
-  bawah 13 tahun. Families program: ikut saja default (tidak perlu ikut).
+## 3. Content rating & target audience
+- IARC questionnaire: every content category **No** (violence/sexual/
+  gambling/drugs/profanity/etc.), user-to-user interaction **No**, location
+  sharing **No**, digital purchases **No**.
+- Target audience: **13–17 and 18+** (Teens and up). Not designed for children
+  under 13. Families program: leave the default (no need to enroll).
 
-## 4. Deklarasi lain
-- Iklan: **Tidak**, aplikasi ini tidak menampilkan iklan.
-- Aplikasi pemerintah: **Tidak**.
-- App access: aplikasi **tidak punya login** — ikuti instruksi reviewer di
-  `PLAY_STORE.md` (jalur lokal tanpa API key sudah mencakup fungsi inti).
+## 4. Other declarations
+- Ads declaration: **No**, this app contains no ads.
+- Government app: **No**.
+- App access: the app **has no login** — follow the reviewer instructions in
+  `PLAY_STORE.md` (the local path without an API key covers core features).
 
-## 5. Deklarasi foreground service (FGS) + video
-Untuk tiap tipe, tulis alasan berikut lalu lampirkan video yang sesuai
-(berkas di `play/graphics/` di repo, atau dari prarilis `play-v1.40`):
+## 5. Foreground service (FGS) declaration + videos
+For each type, write the following reason and attach the matching video
+(files in `play/graphics/` in the repo, or from the `play-v1.40` pre-release):
 
 - **microphone** — "User-initiated real-time speech-to-text. The microphone
   foreground service runs only while the user is recording a transcription
   session, with a persistent notification shown for the whole session."
-  Video: `fgs-microphone.mp4` (mulai rekam → status Merekam → berhenti).
+  Video: `fgs-microphone.mp4` (start recording → Recording status → stop).
 - **mediaProjection** — "Captures audio from other apps (video, voice notes,
   music) for transcription. Android's system consent dialog is shown on
   every session before capture starts; the service stops when the user
   stops the session."
-  Video: `fgs-appaudio.mp4` (pilih mode Suara aplikasi → dialog sistem
-  Share entire screen → rekaman berjalan → berhenti).
+  Video: `fgs-appaudio.mp4` (pick App audio mode → system Share-entire-screen
+  dialog → recording runs → stop).
 - **dataSync** — "Downloads speech-recognition models chosen by the user,
   with a progress notification while downloading."
-  (Tidak ada klip khusus; unduhan model terlihat dari notifikasi unduhan
-  aplikasi. Bila diminta contoh, rekam layar saat mengunduh model Base Q5
-  dari Pengaturan → Mesin transkripsi.)
+  (No dedicated clip; the model download is visible from the app's download
+  notification. If asked for an example, screen-record downloading the
+  Base Q5 model from Settings → Transcription engine.)
 
-Bukti tambahan bila reviewer meminta: `fgs-notification-shade.png`
-(notifikasi FGS “Notula sedang mendengarkan” di notification shade).
+Extra evidence if a reviewer asks: `fgs-notification-shade.png`
+(the "Notula is listening" FGS notification in the notification shade).
 
-## 6. Harga & negara
-- Harga: **Gratis**. Negara: semua negara (default) kecuali kamu mau batasi.
+## 6. Pricing & countries
+- Price: **Free**. Countries: all countries (default) unless you want to limit them.
 
-## 7. Setelah semua formulir lengkap
-Internal testing bisa langsung dibagikan ke tester. Untuk **production**
-pada akun personal baru, Google mensyaratkan closed testing 20 tester
-selama 14 hari terlebih dulu — jalani itu lewat track Closed testing
-setelah internal beres.
+## 7. After all forms are complete
+Internal testing can be shared with testers right away. For **production**
+on a new personal account, Google requires closed testing with 20 testers
+for 14 days first — run that via the Closed testing track after internal
+testing is done.

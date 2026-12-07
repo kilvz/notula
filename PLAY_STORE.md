@@ -1,89 +1,89 @@
-# Catatan Rilis Play Store — Notula
+# Play Store Release Notes — Notula
 
-Dokumen ini untuk pengisian Play Console (App access, Data Safety, deklarasi
-foreground service) dan pengujian reviewer. Varian ini dibangun dari branch
-`playstore` dengan:
+This document supports filling out Play Console (App access, Data Safety,
+foreground service declaration) and reviewer testing. This variant is built
+from the `playstore` branch with:
 
 ```
 ./gradlew bundleRelease -Pplay=true
 ```
 
-Hasilnya AAB yang ditandatangani upload keystore di
-`keystore-play.properties` (file lokal, tidak masuk repo). ABI dalam bundle:
+The result is an AAB signed with the upload keystore in
+`keystore-play.properties` (local file, not committed). ABIs in the bundle:
 `arm64-v8a` + `x86_64`.
 
-## Instruksi akses untuk reviewer (tidak perlu akun)
+## Reviewer access instructions (no account needed)
 
-Aplikasi **tidak memiliki login**. Inti aplikasi dapat langsung diuji tanpa
-kunci API apa pun:
+The app **has no login**. Core functionality can be tested without any API key:
 
-1. Buka aplikasi → perizinan mikrofon bila diminta.
-2. Unduh model lokal (internet diperlukan sekali): **Atur → Mesin transkripsi
-   → Lokal**, unduh **Base Q5 (≈60 MB)** atau **Base (≈142 MB)**, tunggu selesai.
-3. Kembali ke layar utama → tombol mikrofon besar → bicara → tekan STOP.
-   Transkrip muncul di layar. Impor berkas audio juga tersedia lewat tombol
-   **File** di baris chip.
-4. Caption mengambang: ketuk **Overlay**, lalu ketuk lingkaran kecil di layar.
-   Panel teks mengikuti transkripsi terbaru; pegang (seret) lingkaran untuk
-   memindah, seret handle ▸ di sudut kanan bawah panel untuk mengubah ukuran.
-5. Pembatasan per aplikasi (opsional): di Atur → Sumber suara aktifkan
-   “Batasi ke aplikasi tertentu”, pilih aplikasi dari daftar, lalu berikan
-   **Akses penggunaan** bila diminta (pengaturan sistem). Tanpa izin tersebut
-   pembatasan tidak aktif.
-6. Pengenalan pembicara (opsional): unduh model pengenal suara di
-   **Atur → Pembicara → Profil suara** (±30 MB, sekali). Rekaman akan diberi
-   label “Suara Pria/Wanita” otomatis; ketuk label pada baris transkrip untuk
-   memberi nama orangnya, dan nama itu dikenali pada sesi berikutnya.
+1. Open the app → grant microphone permission if prompted.
+2. Download a local model (internet required once): **Settings → Transcription
+   engine → Local**, download **Base Q5 (≈60 MB)** or **Base (≈142 MB)**, wait
+   for completion.
+3. Back on the main screen → big microphone button → speak → tap STOP.
+   The transcript appears on screen. Audio file import is also available via
+   the **File** button in the chip row.
+4. Floating captions: tap **Overlay**, then tap the small circle on screen.
+   The text panel follows the latest transcription; drag the circle to move
+   it, drag the grip at the panel's bottom-right corner to resize it.
+5. Per-app restriction (optional): enable "Restrict to specific apps" in
+   Settings → Audio source, pick apps from the list, then grant **Usage
+   access** if prompted (system settings). Without that permission the
+   restriction stays inactive.
+6. Speaker recognition (optional): download the voice-recognition model in
+   **Settings → Speakers → Voice profiles** (±30 MB, once). Recordings get
+   automatic "Male/Female Voice" labels; tap a label on a transcript line to
+   name the person, and that name is recognized in later sessions.
 
-### Mesin cloud (opsional, BYOK)
+### Cloud engines (optional, BYOK)
 
-Mesin OpenAI/Groq/Gemini/ElevenLabs/Deepgram/server sendiri bersifat
-*bring-your-own-key*: berfungsi hanya setelah penguji memasukkan kunci
-miliknya sendiri di **Atur → konfigurasi mesin**. Tidak ada kunci demo yang
-ditanam di aplikasi. Langkah membuat kunci gratis: Groq
-(console.groq.com/keys) atau Google AI Studio (aistudio.google.com/apikey).
-Peninjau dapat melewati seluruh mesin cloud; jalur lokal di atas sudah
-mencakup seluruh fungsi inti.
+The OpenAI/Groq/Gemini/ElevenLabs/Deepgram/own-server engines are
+*bring-your-own-key*: they work only after the tester enters their own key in
+**Settings → engine configuration**. No demo key is embedded in the app.
+Steps to create a free key: Groq (console.groq.com/keys) or Google AI Studio
+(aistudio.google.com/apikey). Reviewers can skip all cloud engines; the local
+path above covers all core functionality.
 
-### Foreground service (untuk demonstrasi video)
+### Foreground services (for the demo video)
 
-- **microphone**: sesi perekaman mic menampilkan notifikasi
-  “Perekaman & transkripsi” selama berjalan.
-- **mediaProjection**: mode “Suara aplikasi” meminta persetujuan tangkapan
-  layar sistem setiap sesi sebelum notifikasi layanan tampil.
-- **dataSync**: notifikasi unduhan model selama model diunduh.
+- **microphone**: mic recording sessions show a "Recording & transcription"
+  notification while running.
+- **mediaProjection**: "App audio" mode asks for the system screen-capture
+  consent every session before the service notification appears.
+- **dataSync**: model-download notification while models download.
 
-## Ringkasan isi formulir Data Safety
+## Data Safety form summary
 
-| Jenis data | Dikumpulkan | Dibagikan | Diproses di perangkat | Untuk iklan | Dapat dihapus pengguna |
+| Data type | Collected | Shared | Processed on-device | For ads | User-deletable |
 |---|---|---|---|---|---|
-| Audio (rekaman suara) | Ya | Hanya ke penyedia cloud yang dipilih pengguna sendiri (opsional) | Ya (default untuk mesin lokal) | Tidak | Ya (hapus sesi / uninstall) |
-| Teks transkrip | Ya | Ke Google Translate hanya bila terjemahan online aktif | Ya (ML Kit offline tersedia) | Tidak | Ya |
-| Berkas audio impor | Ya | Hanya bila mesin cloud dipilih | Ya | Tidak | Ya |
-| Kunci API pengguna | Ya (tersimpan terenkripsi di perangkat) | Tidak | Tidak berlaku | Tidak | Ya (kosongkan kunci di pengaturan) |
-| ID perangkat/Iklan | Tidak | — | — | — | — |
-| Analitik/crash SDK | Tidak ada | — | — | — | — |
+| Audio (voice recordings) | Yes | Only to the cloud provider the user themselves chooses (optional) | Yes (default for local engines) | No | Yes (delete session / uninstall) |
+| Transcript text | Yes | To Google Translate only if online translation is enabled | Yes (offline ML Kit available) | No | Yes |
+| Imported audio files | Yes | Only if a cloud engine is selected | Yes | No | Yes |
+| User API keys | Yes (stored encrypted on-device) | No | N/A | No | Yes (clear the key in settings) |
+| Device/ad IDs | No | — | — | — | — |
+| Analytics/crash SDKs | None | — | — | — | — |
 
-- Data terenkripsi dalam perjalanan: **Ya** (HTTPS; cleartext hanya localhost).
-- Kebijakan privasi: https://kilvz.github.io/notula/privacy-policy.html
+- Data encrypted in transit: **Yes** (HTTPS; cleartext only for localhost).
+- Privacy policy: https://kilvz.github.io/notula/privacy-policy.html
 
-## Perbedaan varian Play vs build GitHub
+## Play variant vs GitHub build differences
 
-- Tidak ada pemeriksaan/pembaruan dari GitHub (pembaruan lewat Google Play).
-- Lokasi model dipilih pengguna: internal aplikasi (default), folder aplikasi
-  di kartu SD (`Android/data`), atau folder pilihan sendiri melalui pemilih
-  folder sistem SAF (izin per-folder yang persisten, tanpa
-  `MANAGE_EXTERNAL_STORAGE`). Unduhan disimpan sementara di internal lalu
-  disalin ke lokasi pilihan; saat dipakai, model dimuat dari salinan
-  sementara di internal (sekali salin, lalu dipakai ulang).
-- Tidak ada layanan aksesibilitas dan tidak ada izin `QUERY_ALL_PACKAGES`.
-  Daftar aplikasi untuk penyaringan sumber suara hanya berisi aplikasi yang
-  bisa diluncurkan, melalui deklarasi `<queries>` ACTION_MAIN/LAUNCHER.
-  Deteksi aplikasi yang sedang tampil memakai **Usage Access** yang diberikan
-  pengguna di Pengaturan sistem (tanpa membaca isi layar); tanpa izin itu,
-  penyaringan per-aplikasi tidak aktif dan audio tetap ditranskrip.
-- Deteksi bunyi (YAMNet) berjalan lewat LiteRT, penerus TensorFlow Lite.
-  Library native LiteRT yang dipakai sudah mendukung 16 KB page size,
-  sehingga fitur tetap tersedia tanpa memblokir syarat rilis Play.
-- Target Android 16 (API 36); semua library native terverifikasi aligned
-  16 KB di bundle.
+- No GitHub update checking/downloading (updates via Google Play).
+- Model locations are user-chosen: app internal storage (default), the app
+  folder on the SD card (`Android/data`), or a folder picked via the system
+  SAF folder picker (persistent per-folder grant, no
+  `MANAGE_EXTERNAL_STORAGE`). Downloads are staged internally first, then
+  copied to the chosen location; when used, models load from the staged
+  internal copy (copied once, then reused).
+- No accessibility service and no `QUERY_ALL_PACKAGES` permission.
+  The app list for audio-source filtering contains only launchable apps,
+  via `<queries>` ACTION_MAIN/LAUNCHER declarations.
+  Foreground-app detection uses **Usage Access** granted by the user in
+  system Settings (without reading screen content); without that permission
+  per-app filtering stays inactive and audio is still transcribed.
+- Sound detection (YAMNet) runs via LiteRT, the successor of TensorFlow
+  Lite. The LiteRT native libraries used here already support 16 KB page
+  size, so the feature remains available without blocking Play release
+  requirements.
+- Targets Android 16 (API 36); all native libraries verified 16 KB aligned
+  in the bundle.
