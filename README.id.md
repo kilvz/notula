@@ -11,6 +11,14 @@ Aplikasi Android (Kotlin + Jetpack Compose) yang menampilkan ucapan sebagai teks
 
 Ambil APK publik terbaru dari [GitHub Releases](https://github.com/kilvz/notula/releases). Gratis, tanpa akun.
 
+## Isu & permintaan fitur
+
+Menemukan bug atau punya ide (terutama peningkatan aksesibilitas)? Silakan buka issue — template akan memandumu:
+- [Laporan bug](https://github.com/kilvz/notula/issues/new?template=bug_report.md)
+- [Permintaan fitur](https://github.com/kilvz/notula/issues/new?template=feature_request.md)
+
+Jangan sertakan API key atau data pribadi dalam laporan.
+
 ## Fitur
 
 - **Tiga sumber audio**
