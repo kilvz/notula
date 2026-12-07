@@ -22,7 +22,7 @@ An Android app (Kotlin + Jetpack Compose) that displays speech as text in real t
   - **Device recommendation**: picks a model from RAM/SoC/performance without a long speed test.
 - (Legacy) Automatic best-model detection: the app tests every downloaded model with a sample voice clip, computes WER (accuracy) and speed, then picks the best for that device.
   - Android on-device (`SpeechRecognizer`) — instant, free, microphone only.
-  - **Built-in** — the app's **built-in model** (whisper-large-v3-turbo via a Groq endpoint, using an internal key). No API key needed; internet only. The default engine.
+  - **Built-in cloud engine** — whisper-large-v3-turbo via a Groq endpoint, using an internal key. No API key needed; internet only. The default engine.
   - **Groq** remains available as a **separate provider**: paste your own API key, choose a model, and use your own quota.
   - Other APIs: **Gemini 3 Flash** (limited free tier), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, and any OpenAI-compatible endpoint.
   - **Automatic model picker**: after you paste an API key, the model list is fetched directly from the provider (labelled Free/Recommended) — no manual typing needed.
@@ -46,7 +46,7 @@ An Android app (Kotlin + Jetpack Compose) that displays speech as text in real t
 
 While recording, Notula picks an engine that is actually available:
 
-1. **Chosen engine** (e.g. Built-in) if the internet is available.
+1. **Chosen engine** (e.g. a cloud engine) if the internet is available.
 2. **Local Whisper** if the internet is down/unstable and a local model exists.
 3. **Built-in Android** (microphone mode only) if no local model exists yet.
 
@@ -56,7 +56,7 @@ The fallback is shown as a **“Fallback mode”** banner on the Transcript scre
 
 | Need | Choice |
 | --- | --- |
-| Free & fast | **Built-in / Groq** `whisper-large-v3-turbo` — 20 req/min, 2,000/day, 8 hours of audio/day |
+| Free & fast | **Built-in cloud / Groq** `whisper-large-v3-turbo` — 20 req/min, 2,000/day, 8 hours of audio/day |
 | Free, context-aware | **Gemini 3 Flash** (`gemini-3-flash-preview`) — free daily quota |
 | Highest accuracy | **ElevenLabs Scribe v3** (`scribe_v3`) or **OpenAI** `gpt-transcribe` |
 | Best local accuracy | **Qwen3-ASR 0.6B** (experimental, ±940 MB, arm64 + RAM ≥6 GB) — Indonesian WER ±5.0% |
