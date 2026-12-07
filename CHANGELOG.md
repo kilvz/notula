@@ -1,7 +1,7 @@
 # Changelog
 
 ## 1.23
-- Build publik tanpa model Mocay bawaan (tanpa API key tertanam).
+- Build publik tanpa API key tertanam.
 - Pemeriksa pembaruan dari GitHub Releases.
 - Changelog di layar Tentang.
 
