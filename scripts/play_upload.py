@@ -91,6 +91,89 @@ def api(token, method, url, body=None, raw=None, content_type="application/json"
         raise SystemExit(1)
 
 
+def upload_bundle_resumable(token, base, edit_id, path):
+    """Unggah .aab dengan protokol resumable upload Google (chunk 8 MiB)."""
+    total = os.path.getsize(path)
+    upload_base = base.replace(
+        "https://androidpublisher.googleapis.com/androidpublisher/v3",
+        "https://androidpublisher.googleapis.com/upload/androidpublisher/v3",
+    )
+    init_url = "{}/edits/{}/bundles?uploadType=resumable".format(upload_base, edit_id)
+    req = urllib.request.Request(
+        init_url,
+        data=b"{}",
+        method="POST",
+        headers={
+            "Authorization": "Bearer {}".format(token),
+            "Content-Type": "application/json",
+            "X-Upload-Content-Type": "application/octet-stream",
+            "X-Upload-Content-Length": str(total),
+        },
+    )
+    try:
+        with urllib.request.urlopen(req) as resp:
+            session_uri = resp.headers.get("Location")
+    except urllib.error.HTTPError as e:
+        print("HTTP {} saat inisiasi upload: {}".format(e.code, e.read().decode(errors="replace")), file=sys.stderr)
+        raise SystemExit(1)
+    if not session_uri:
+        print("Server upload tidak memberikan session URI", file=sys.stderr)
+        raise SystemExit(1)
+
+    chunk_size = 8 * 1024 * 1024
+    offset = 0
+    result = {}
+    with open(path, "rb") as fh:
+        while offset < total:
+            chunk = fh.read(chunk_size)
+            end = offset + len(chunk)
+            req = urllib.request.Request(
+                session_uri,
+                data=chunk,
+                method="PUT",
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "Content-Range": "bytes {}-{}/{}".format(offset, end - 1, total),
+                    "Content-Length": str(len(chunk)),
+                },
+            )
+            try:
+                with urllib.request.urlopen(req) as resp:
+                    text = resp.read().decode()
+                    if text.strip():
+                        result = json.loads(text)
+            except urllib.error.HTTPError as e:
+                if e.code == 308:  # Resume Incomplete -> lanjut chunk berikutnya
+                    e.read()
+                else:
+                    print("HTTP {} saat upload chunk {}".format(e.code, offset), file=sys.stderr)
+                    print(e.read().decode(errors="replace"), file=sys.stderr)
+                    raise SystemExit(1)
+            offset = end
+            print("  terunggah {}/{} byte".format(offset, total))
+    if "bundleId" not in result:
+        # Tanya status sesi: server membalas resource bundle bila sudah lengkap.
+        req = urllib.request.Request(
+            session_uri,
+            data=b"",
+            method="PUT",
+            headers={
+                "Content-Length": "0",
+                "Content-Range": "bytes */{}".format(total),
+            },
+        )
+        try:
+            with urllib.request.urlopen(req) as resp:
+                text = resp.read().decode()
+                print("status sesi:", resp.status, text[:300])
+                if text.strip():
+                    result = json.loads(text)
+        except urllib.error.HTTPError as e:
+            print("HTTP {} saat query status sesi: {}".format(e.code, e.read().decode(errors="replace")[:500]), file=sys.stderr)
+    print("upload result:", json.dumps(result)[:500])
+    return result
+
+
 def read_metadata(metadata_dir):
     listings = {}
     if not metadata_dir or not os.path.isdir(metadata_dir):
@@ -138,7 +221,7 @@ def main():
     parser.add_argument(
         "--metadata-dir",
         default="play/metadata",
-        help="Folder listing per bahasa (en-US/, id-ID/, ...)",
+        help="Folder listing per bahasa (en-US/, id/, ...)",
     )
     parser.add_argument("--skip-listings", action="store_true")
     parser.add_argument(
@@ -186,16 +269,9 @@ def main():
     edit_id = edit["id"]
     print("Edit dibuat    : {}".format(edit_id))
 
-    with open(args.aab, "rb") as fh:
-        aab_bytes = fh.read()
-    uploaded = api(
-        token,
-        "POST",
-        "{}/edits/{}/bundles?uploadType=media".format(base, edit_id),
-        raw=aab_bytes,
-        content_type="application/octet-stream",
-    )
-    bundle_id = uploaded["bundleId"]
+    uploaded = upload_bundle_resumable(token, base, edit_id, args.aab)
+    # API v3 kadang tidak mengembalikan bundleId; versionCode dipakai sebagai id.
+    bundle_id = uploaded.get("bundleId") or uploaded["versionCode"]
     version_code = uploaded.get("versionCode")
     print("Bundle diunggah: id={} versionCode={}".format(bundle_id, version_code))
 
@@ -209,7 +285,7 @@ def main():
         "status": args.status,
     }
     if args.release_notes:
-        release["releaseNotes"] = [{"language": "id-ID", "text": args.release_notes}]
+        release["releaseNotes"] = [{"language": "id", "text": args.release_notes}]
     api(
         token,
         "PUT",
@@ -218,7 +294,7 @@ def main():
     )
     print("Track diperbarui : {}".format(args.track))
 
-    committed = api(token, "POST", "{}/edits/{}/commit".format(base, edit_id), body={})
+    committed = api(token, "POST", "{}/edits/{}:commit".format(base, edit_id), body={})
     print("SELESAI. Edit ter-commit: {}".format(committed.get("id", edit_id)))
     return 0
 
