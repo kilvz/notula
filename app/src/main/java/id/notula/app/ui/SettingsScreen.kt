@@ -1007,9 +1007,10 @@ fun SettingsScreen(
             SectionCard(title = "Tentang Notula", accent = Mint) {
                 Text(
                     "Notula mengubah suara menjadi teks secara langsung, termasuk caption mengambang di atas " +
-                        "film atau video. Pilih mesin lokal (Whisper large-v3-turbo, offline) atau API premium " +
-                        "(Groq gratis, Gemini 3 Flash, OpenAI gpt-transcribe, ElevenLabs Scribe v3, Deepgram Nova-3) " +
-                        "untuk akurasi terbaik di 99 bahasa.",
+                        "film atau video. Pilih mesin lokal (Whisper/Qwen, offline), Android bawaan, atau API cloud " +
+                        "(Groq, Gemini, OpenAI, ElevenLabs, Deepgram, server sendiri) dengan kunci API milikmu " +
+                        "untuk akurasi terbaik di 99 bahasa. Termasuk deteksi bunyi non-ucapan, " +
+                        "pengenalan pembicara, dan wizard pengaturan awal — tanpa akun, tanpa iklan.",
                     color = TextMid, fontSize = 12.sp, lineHeight = 18.sp
                 )
                 Spacer(Modifier.height(10.dp))
@@ -1039,6 +1040,20 @@ fun SettingsScreen(
                 Text(
                     "Notula ${appVersion(ctx)} · Whisper.cpp + sherpa-onnx + Compose",
                     color = TextLow, fontSize = 10.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Jika Notula membantu Anda, beri bintang di GitHub: github.com/kilvz/notula",
+                    color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clickable {
+                            runCatching {
+                                ctx.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kilvz/notula/stargazers"))
+                                )
+                            }
+                        }
+                        .padding(vertical = 4.dp)
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(

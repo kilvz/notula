@@ -1,13 +1,21 @@
 # Notula — speech to text, instantly
 
-An Android app (Kotlin + Jetpack Compose) that displays speech as text in real time, from the microphone or other apps' audio (video, voice notes, music), using a local transcription engine **or** a premium API.
+[![GitHub stars](https://img.shields.io/github/stars/kilvz/notula?style=flat)](https://github.com/kilvz/notula/stargazers)
+[![Latest release](https://img.shields.io/github/v/release/kilvz/notula?style=flat)](https://github.com/kilvz/notula/releases)
+
+An Android app (Kotlin + Jetpack Compose) that displays speech as text in real time, from the microphone or other apps' audio (video, voice notes, music) — with local **or** cloud transcription engines. Especially useful for Deaf and hard-of-hearing users following conversations, calls on speaker, classes, meetings, and videos.
+
+## Download
+
+Get the latest public APK from [GitHub Releases](https://github.com/kilvz/notula/releases). Free, no account needed.
 
 ## Features
 
 - **Three audio sources**
-  - Microphone (including calls on speaker).
+  - Microphone (including calls played on speaker).
   - Other apps' audio via `AudioPlaybackCapture` (Android 10+).
-  - Microphone + app audio at the same time.
+  - Microphone + app audio at the same time, each line labelled by source.
+- **First-run wizard** — an 8-step setup (starting with the spoken language) that walks through output language/translation, engine, model storage, audio source, permissions, and display options before first use.
 - **Per-app filtering** — only transcribe audio from apps you choose (uses an Accessibility Service to know the foreground app). The list contains **all installed apps** and is searchable.
 - **Floating captions (overlay)** — a bubble + caption panel on top of films/videos/other apps.
   - Turning on the overlay **starts recording immediately**.
@@ -15,17 +23,17 @@ An Android app (Kotlin + Jetpack Compose) that displays speech as text in real t
   - Appears automatically when switching from Notula to another app; hides automatically when Notula is opened.
   - **Panel size is resizable** by dragging the bottom-right corner (◢); the size is saved.
   - **Direct controls on the overlay**: **A− / A+** buttons (font smaller/bigger), **Aa** (next font), and **STOP/REC**.
-  - **Text and panel background colors** can be chosen (black, navy, purple, maroon, green, grey, white), plus background opacity, line count, text alignment, and drag position.
+  - **Text and panel background colors** can be chosen, plus background opacity, line count, text alignment, and drag position.
 - **Transcription engines**
   - Local/offline: Whisper via whisper.cpp (99 languages). Choices: Tiny, Base Q5, Base, Small Q5, Small, Medium Q5, **Turbo Q5 (large-v3-turbo, best)**, Turbo FP16; you can also import your own `.bin`.
   - **Qwen3-ASR 0.6B (experimental)** via sherpa-onnx: 30+ languages including Indonesian, 0.6B int8 decoder (±940 MB, arm64, RAM ≥6 GB). 2026 benchmarks show Indonesian WER ±5.0% vs Whisper large-v3-turbo ±8.8%, but it is slower and heavier. Marked **Experimental** in the UI; manual download, not part of auto-tuning.
   - **Device recommendation**: picks a model from RAM/SoC/performance without a long speed test.
-- (Legacy) Automatic best-model detection: the app tests every downloaded model with a sample voice clip, computes WER (accuracy) and speed, then picks the best for that device.
   - Android on-device (`SpeechRecognizer`) — instant, free, microphone only.
-    - **Groq** remains available as a **separate provider**: paste your own API key, choose a model, and use your own quota.
-  - Other APIs: **Gemini 3 Flash** (limited free tier), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, and any OpenAI-compatible endpoint.
+  - Cloud APIs with **your own key**: Groq, **Gemini 3 Flash** (limited free tier), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, and any OpenAI-compatible endpoint.
   - **Automatic model picker**: after you paste an API key, the model list is fetched directly from the provider (labelled Free/Recommended) — no manual typing needed.
-- **App language (output)** — transcripts can be translated into the display language (Indonesian/English/Malay). Non-Latin text (Chinese, Russian, Arabic, Thai) is automatically converted to Latin script. Translation uses **on-device ML Kit**: free, no API key, and offline after a one-time ±30 MB model download.
+- **Sound detection (on-device)** — YAMNet sound events (rain, doorbell, applause, dog barking, …) appear in the transcript as small sound markers with timing instead of confusing words. Toggleable, with a sensitivity slider.
+- **Speaker recognition** — Notula labels voices as Male/Female from pitch, groups unknown speakers (Man 1, Woman 2, …), and lets you name recurring voices; named profiles are recognized in later sessions. Embeddings stay on-device.
+- **App language (output)** — transcripts can be translated into your display language (Indonesian/English/Malay). Translation defaults to Google Translate online with on-device ML Kit as the offline fallback; pick ML Kit-only for fully offline translation. Non-Latin text (Chinese, Russian, Arabic, Thai) is automatically converted to Latin script.
 - **Audio file import** (wav/mp3/m4a/ogg/opus) for voice notes that cannot be captured directly.
 - **Transcript typography**: 14 font choices (Inter, Poppins, Plus Jakarta, Space Grotesk, Lexend, Rubik, Nunito, Quicksand, JetBrains Mono, Lora, Merriweather, Playfair, Caveat + system) with size, weight, letter-spacing, and line-height controls.
 - Automatic session history, copy/share, edge-to-edge dark mode, waveform animation, and a foreground-service notification.
@@ -33,7 +41,7 @@ An Android app (Kotlin + Jetpack Compose) that displays speech as text in real t
 
 ## Quick start
 
-1. Open **Settings → Transcription engine**, pick an engine.
+1. On first launch, complete the **wizard** (it starts with the spoken language), or go to **Settings → Transcription engine** and pick an engine.
    - **Local**: download a model (Base ±142 MB) once, then transcription runs without internet.
    - **API**: paste your API key; the model can be changed.
 2. Pick a source mode on the Transcript screen: **Microphone / App audio / Mic + app**.
@@ -55,6 +63,7 @@ The fallback is shown as a **“Fallback mode”** banner on the Transcript scre
 
 | Need | Choice |
 | --- | --- |
+| Free & fast | **Groq** `whisper-large-v3-turbo` (your own API key, free tier) — 20 req/min, 2,000/day, 8 hours of audio/day |
 | Free, context-aware | **Gemini 3 Flash** (`gemini-3-flash-preview`) — free daily quota |
 | Highest accuracy | **ElevenLabs Scribe v3** (`scribe_v3`) or **OpenAI** `gpt-transcribe` |
 | Best local accuracy | **Qwen3-ASR 0.6B** (experimental, ±940 MB, arm64 + RAM ≥6 GB) — Indonesian WER ±5.0% |
@@ -111,8 +120,8 @@ gradle :app:assembleDebug          # debug APK
 gradle :app:assembleRelease        # signed release APK
 ```
 
-Signing configuration lives in `app/build.gradle.kts` and is read from `keystore.properties`
-(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Replace the keystore before public distribution.
+Signing settings are read from an optional local `keystore.properties`
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) — never commit keystores (`*.jks` is git-ignored). CI signs from the `CI_KEYSTORE_B64` repository secret when present.
 
 Build output APK: `app/build/outputs/apk/release/app-release.apk`.
 
@@ -130,8 +139,16 @@ app/src/main/
     util/                  WAV, resampler, time formatting
 ```
 
+## ⭐ Star this repo
+
+If Notula helps you — following conversations, calls, classes, or videos through live captions — please give the repo a ⭐ [star on GitHub](https://github.com/kilvz/notula/stargazers). It costs nothing, helps other people discover the project, and motivates continued development. Thank you!
+
 ## Component licenses
 
 - whisper.cpp — MIT.
+- sherpa-onnx — Apache-2.0.
+- ONNX Runtime — MIT.
+- Google ML Kit — Google Terms of Service.
+- TensorFlow Lite / LiteRT (YAMNet sound detection) — Apache-2.0.
 - Google Fonts fonts — SIL Open Font License 1.1.
 - This app's code was created specifically for the Notula project.
