@@ -1,5 +1,7 @@
 # Notula — speech to text, instantly
 
+**English** | [Bahasa Indonesia](README.id.md)
+
 [![GitHub stars](https://img.shields.io/github/stars/kilvz/notula?style=flat)](https://github.com/kilvz/notula/stargazers)
 [![Latest release](https://img.shields.io/github/v/release/kilvz/notula?style=flat)](https://github.com/kilvz/notula/releases)
 
