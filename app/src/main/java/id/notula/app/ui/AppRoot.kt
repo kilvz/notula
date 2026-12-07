@@ -158,7 +158,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     LaunchedEffect(Unit) {
         History.store.load()
         Tracker.setEnabled(Tracker.isServiceEnabled(ctx))
-        if (!id.notula.app.BuildConfig.PLAY && !id.notula.app.BuildConfig.PERSONAL && prefs.onboardingDone) {
+        if (!id.notula.app.BuildConfig.PLAY && prefs.onboardingDone) {
             val version = runCatching {
                 ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
             }.getOrNull() ?: "1.0"
@@ -232,7 +232,6 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
 
     fun engineReady(engine: Engine = prefs.engine): Boolean = when (engine) {
         Engine.LOCAL -> History.prefs.modelPath(Engine.LOCAL) != null
-        Engine.MOCAY -> true
         Engine.QWEN -> QwenManager.isInstalled(ctx)
         Engine.ANDROID -> true
         Engine.CUSTOM -> prefs.customBaseUrl.isNotBlank() && prefs.keyOf(Engine.CUSTOM).isNotBlank()

@@ -10,7 +10,7 @@ import id.notula.app.stt.QwenManager
  * Menentukan mesin yang benar-benar dipakai.
  *
  * Urutan fallback:
- * 1. Mesin pilihan (mis. Mocay❤️ / API lain) bila internet tersedia.
+ * 1. Mesin pilihan (mis. API lain) bila internet tersedia.
  * 2. Whisper lokal bila modelnya sudah ada.
  * 3. Android built-in (khusus mikrofon) bila model lokal belum ada.
  */

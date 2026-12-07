@@ -351,10 +351,7 @@ private fun OutputLanguageStep(prefs: Prefs) {
 @Composable
 private fun EngineStep(prefs: Prefs) {
     SectionCard(title = "Pilih mesin transkripsi", accent = Mint) {
-        val engines = Engine.entries.filter {
-            it != Engine.QWEN &&
-                (it != Engine.MOCAY || (BuildConfig.PERSONAL && BuildConfig.GROQ_API_KEY.isNotBlank()))
-        }
+        val engines = Engine.entries.filter { it != Engine.QWEN }
         engines.forEach { engine ->
             val active = prefs.engine == engine || (engine == Engine.LOCAL && prefs.engine == Engine.QWEN)
             Row(
@@ -407,13 +404,6 @@ private fun ModelStep(
         SectionCard(title = "Android on-device", accent = Mint) {
             Text(
                 "Mesin bawaan Android: instan dan gratis, tanpa unduhan. Hanya bekerja untuk mode Mikrofon (tidak untuk audio aplikasi).",
-                color = TextMid, fontSize = 12.sp, lineHeight = 17.sp
-            )
-        }
-    } else if (engine == Engine.MOCAY) {
-        SectionCard(title = engine.title, accent = Mint) {
-            Text(
-                "Model bawaan aplikasi (Groq). Butuh internet, tanpa API key — langsung bisa dipakai.",
                 color = TextMid, fontSize = 12.sp, lineHeight = 17.sp
             )
         }

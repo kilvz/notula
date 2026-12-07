@@ -122,7 +122,7 @@ object Changelog {
         ),
         Entry(
             "1.23", listOf(
-                "Public build without the built-in Mocay model",
+                "Public build without an embedded API key",
                 "Update checker from GitHub Releases",
                 "Changelog on the About screen"
             )

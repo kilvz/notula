@@ -57,18 +57,6 @@ object EngineFactory {
             }
         }
 
-        Engine.MOCAY -> if (!id.notula.app.BuildConfig.PERSONAL ||
-            id.notula.app.BuildConfig.GROQ_API_KEY.isBlank()
-        ) {
-            throw IllegalStateException("Mocay tidak tersedia di build ini")
-        } else OpenAiCompatibleEngine(
-            baseUrl = "https://api.groq.com/openai/v1",
-            apiKey = id.notula.app.BuildConfig.GROQ_API_KEY,
-            model = id.notula.app.core.BuiltIn.GROQ_MODEL,
-            language = prefs.language,
-            label = id.notula.app.core.BuiltIn.GROQ_NAME
-        )
-
         Engine.OPENAI -> OpenAiCompatibleEngine(
             baseUrl = "https://api.openai.com/v1",
             apiKey = prefs.keyOf(Engine.OPENAI),

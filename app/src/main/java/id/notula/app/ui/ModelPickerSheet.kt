@@ -250,8 +250,7 @@ private fun ModelRow(model: ApiModel, engine: Engine, selected: Boolean, onClick
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (engine == Engine.GROQ && model.id == id.notula.app.core.BuiltIn.GROQ_MODEL)
-                        id.notula.app.core.BuiltIn.GROQ_NAME else model.id,
+                    model.id,
                     color = TextHigh,
                     fontSize = 12.5.sp,
                     fontWeight = if (model.recommended) FontWeight.SemiBold else FontWeight.Normal
