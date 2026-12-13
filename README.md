@@ -9,7 +9,10 @@ An Android app (Kotlin + Jetpack Compose) that displays speech as text in real t
 
 ## Download
 
-Get the latest public APK from [GitHub Releases](https://github.com/kilvz/notula/releases). Free, no account needed.
+- **Google Play:** https://play.google.com/store/apps/details?id=id.notula.app
+- **Direct APK:** latest public build from [GitHub Releases](https://github.com/kilvz/notula/releases)
+
+Free, no account needed. The Play version updates through Google Play; the GitHub APK updates from GitHub Releases.
 
 ## Issues & feature requests
 

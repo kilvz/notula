@@ -6,6 +6,14 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.41", listOf(
+                "Fixed: models that already exist in the chosen folder (including a models/ subfolder) are detected instead of downloaded again",
+                "Choosing the model folder now scans it and stops a download that is already running",
+                "Clearer warning when the folder permission was lost (e.g. after uninstall), with a rescan button",
+                "SD card option now says the files are removed on uninstall"
+            )
+        ),
+        Entry(
             "1.40", listOf(
                 "Google Play variant: targets Android 16 with 16 KB page-size device support",
                 "No all-files-access permission; app list & audio-source detection comply with Play policy",

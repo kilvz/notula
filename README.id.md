@@ -9,7 +9,10 @@ Aplikasi Android (Kotlin + Jetpack Compose) yang menampilkan ucapan sebagai teks
 
 ## Unduh
 
-Ambil APK publik terbaru dari [GitHub Releases](https://github.com/kilvz/notula/releases). Gratis, tanpa akun.
+- **Google Play:** https://play.google.com/store/apps/details?id=id.notula.app
+- **APK langsung:** build publik terbaru dari [GitHub Releases](https://github.com/kilvz/notula/releases)
+
+Gratis, tanpa akun. Versi Play Store diperbarui lewat Google Play; APK GitHub diperbarui dari GitHub Releases.
 
 ## Isu & permintaan fitur
 
