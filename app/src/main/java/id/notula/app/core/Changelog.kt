@@ -6,6 +6,13 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.42", listOf(
+                "Fixed crashes when changing/downloading models while transcription is running — the app now asks you to stop first",
+                "Device profile is cached so tapping around during a session no longer stalls the UI",
+                "Overlay service hardened: no crash if the overlay permission is revoked or the app is in the background"
+            )
+        ),
+        Entry(
             "1.41", listOf(
                 "Fixed: models that already exist in the chosen folder (including a models/ subfolder) are detected instead of downloaded again",
                 "Choosing the model folder now scans it and stops a download that is already running",
