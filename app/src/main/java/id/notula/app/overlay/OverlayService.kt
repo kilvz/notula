@@ -62,13 +62,22 @@ class OverlayService : Service() {
 
     companion object {
         fun start(context: Context) {
-            context.startService(Intent(context, OverlayService::class.java))
+            runCatching {
+                context.startService(Intent(context, OverlayService::class.java))
+            }.onFailure { t ->
+                // Android 12+ melarang startService dari latar belakang.
+                android.util.Log.w("OverlayService", "start ditolak: ${t.message}")
+            }
         }
 
         fun stop(context: Context) {
-            context.startService(
-                Intent(context, OverlayService::class.java).apply { action = "stop" }
-            )
+            runCatching {
+                context.startService(
+                    Intent(context, OverlayService::class.java).apply { action = "stop" }
+                )
+            }.onFailure { t ->
+                android.util.Log.w("OverlayService", "stop ditolak: ${t.message}")
+            }
         }
     }
 
@@ -108,7 +117,7 @@ class OverlayService : Service() {
         scope.launch {
             combine(SessionBus.lines, SessionBus.interim, SessionBus.statusText) { a, b, c ->
                 Triple(a, b, c)
-            }.collect { withContext(Dispatchers.Main) { render() } }
+            }.collect { withContext(Dispatchers.Main) { runCatching { render() } } }
         }
         scope.launch {
             SessionBus.status.collect { st ->
@@ -118,7 +127,7 @@ class OverlayService : Service() {
         scope.launch {
             History.prefs.state.collect { p ->
                 prefs = p
-                withContext(Dispatchers.Main) { applyStyle() }
+                withContext(Dispatchers.Main) { runCatching { applyStyle() } }
             }
         }
     }
@@ -302,7 +311,12 @@ class OverlayService : Service() {
 
         attachDrag(circle, onTap = { togglePanel() }, onLongPress = { toggleRecording() })
 
-        wm.addView(container, p)
+        val added = runCatching { wm.addView(container, p) }
+        if (added.isFailure) {
+            android.util.Log.w("OverlayService", "addView gagal: ${added.exceptionOrNull()?.message}")
+            stopSelf()
+            return
+        }
         root = container
 
         applyStyle()

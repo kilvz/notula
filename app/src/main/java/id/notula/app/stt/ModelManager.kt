@@ -21,6 +21,7 @@ import id.notula.app.core.History
 import id.notula.app.util.Hash
 import id.notula.app.service.DownloadService
 import java.util.concurrent.TimeUnit
+import id.notula.app.core.SessionGuard
 
 /** Unduh model Whisper (ggml) untuk pemakaian offline. */
 object ModelManager {
@@ -72,6 +73,10 @@ object ModelManager {
         cancelled = false
         val model = LocalModels.byId(id) ?: return false
         if (isInstalled(ctx, id)) return true
+        if (SessionGuard.isBusy()) {
+            _progress.value = Progress(active = false, modelId = id, error = "Hentikan transkripsi dulu untuk mengunduh model.")
+            return false
+        }
         val target = LocalModels.fileFor(ctx, id) ?: return false
         if (History.prefs.prefs.corruptModels.contains(id)) {
             target.delete()
@@ -208,6 +213,8 @@ object ModelManager {
     }
 
     fun delete(ctx: Context, id: String) {
+        // Jangan hapus berkas model saat sesi memakainya (crash native).
+        if (SessionGuard.isBusy()) return
         val model = LocalModels.byId(id) ?: return
         if (ModelPaths.isSafMode()) {
             ModelPaths.deleteSaf(ctx, model.file)

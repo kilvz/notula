@@ -368,6 +368,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
 
     fun importAudio() = importLauncher.launch(arrayOf("audio/*"))
 
+
     val modelImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -389,6 +390,14 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         }
     }
 
+    fun pickCustomModel() {
+        if (id.notula.app.core.SessionGuard.isBusy()) {
+            toast("Hentikan transkripsi dulu untuk mengimpor model.")
+            return
+        }
+        modelImportLauncher.launch(arrayOf("*/*"))
+    }
+
     Box(Modifier.fillMaxSize()) {
         if (!prefs.onboardingDone) {
             OnboardingWizard(
@@ -396,7 +405,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 permTick = permTick,
                 onRequestPermissions = { requestMissingPermissions() },
                 onOpenApps = { showApps = true },
-                onPickModel = { modelImportLauncher.launch(arrayOf("*/*")) },
+                onPickModel = { pickCustomModel() },
                 onDownloadModel = { id -> ModelManager.download(ctx, id) }
             )
         } else {
@@ -438,7 +447,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                         onOpenOverlay = { showOverlay = true },
                         overlayActive = overlayActive,
                         overlayPermitted = overlayPermitted,
-                        onPickModel = { modelImportLauncher.launch(arrayOf("*/*")) },
+                        onPickModel = { pickCustomModel() },
                         onDownloadModel = { id -> ModelManager.download(ctx, id) },
                         onBack = { tab = TAB_LIVE }
                     )

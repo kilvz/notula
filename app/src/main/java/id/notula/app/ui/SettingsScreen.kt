@@ -627,7 +627,7 @@ fun SettingsScreen(
                     ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
                     PackageManager.PERMISSION_GRANTED
                 val overlayOk = AndroidSettings.canDrawOverlays(ctx)
-                val storageOk = ModelPaths.isPublicActive()
+                val storageOk = remember { ModelPaths.isPublicActive() }
                 val a11yOk = Tracker.isServiceEnabled(ctx)
 
                 PermissionRow(
@@ -1103,7 +1103,11 @@ fun SettingsScreen(
                         .clip(RoundedCornerShape(10.dp))
                         .background(Violet.copy(alpha = 0.12f))
                         .clickable {
-                            History.prefs.update { it.copy(onboardingDone = false) }
+                            if (id.notula.app.core.SessionGuard.isBusy()) {
+                                Toast.makeText(ctx, "Hentikan transkripsi dulu untuk membuka wizard.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                History.prefs.update { it.copy(onboardingDone = false) }
+                            }
                         }
                         .padding(horizontal = 11.dp, vertical = 7.dp)
                 )

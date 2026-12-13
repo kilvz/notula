@@ -1,5 +1,6 @@
 package id.notula.app.ui
 
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.documentfile.provider.DocumentFile
@@ -98,6 +99,19 @@ fun LocalModelsCard(
     val scope = rememberCoroutineScope()
     var publicStorage by remember { mutableStateOf(ModelPaths.isPublicActive()) }
     var safScanMsg by remember { mutableStateOf<String?>(null) }
+    val captureStatus by id.notula.app.core.SessionBus.status.collectAsStateWithLifecycle()
+    val fileJob by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
+    val sessionBusy = captureStatus == id.notula.app.core.CaptureStatus.RUNNING ||
+        captureStatus == id.notula.app.core.CaptureStatus.STARTING || fileJob.active
+    // Operasi yang mengubah berkas model saat sesi berjalan bisa membuat
+    // engine native crash (berkas dipakai/diganti). Minta berhenti dulu.
+    fun guarded(action: () -> Unit) {
+        if (sessionBusy) {
+            Toast.makeText(ctx, "Hentikan transkripsi dulu untuk mengubah model.", Toast.LENGTH_SHORT).show()
+        } else {
+            action()
+        }
+    }
     val safFolderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -147,8 +161,8 @@ fun LocalModelsCard(
     var verifying by remember { mutableStateOf(false) }
     var verifyMsg by remember { mutableStateOf<String?>(null) }
 
-    val recommended = LocalModels.recommended(ctx)
-    val profile = id.notula.app.core.DeviceDetect.profile(ctx)
+    val recommended = remember(ctx) { LocalModels.recommended(ctx) }
+    val profile = remember(ctx) { id.notula.app.core.DeviceDetect.profile(ctx) }
 
     SectionCard(
         title = "Lokal · Whisper & Qwen",
@@ -422,7 +436,7 @@ fun LocalModelsCard(
                                     it.copy(engine = Engine.LOCAL, localModelId = m.id, autoModel = false)
                                 }
                             },
-                            onLongClick = { if (installed && !downloading) deleteRequest = m }
+                            onLongClick = { if (installed && !downloading) guarded { deleteRequest = m } }
                         )
                         .padding(vertical = 3.dp)
                 ) {
@@ -487,7 +501,7 @@ fun LocalModelsCard(
                         modifier = Modifier
                             .clip(RoundedCornerShape(9.dp))
                             .background(Amber.copy(alpha = 0.12f))
-                            .clickable { onDownloadModel(m.id) }
+                            .clickable { guarded { onDownloadModel(m.id) } }
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     )
                     partial -> Text(
@@ -498,7 +512,7 @@ fun LocalModelsCard(
                         modifier = Modifier
                             .clip(RoundedCornerShape(9.dp))
                             .background(Amber.copy(alpha = 0.12f))
-                            .clickable { onDownloadModel(m.id) }
+                            .clickable { guarded { onDownloadModel(m.id) } }
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     )
                     downloading -> Text(
@@ -519,7 +533,7 @@ fun LocalModelsCard(
                         modifier = Modifier
                             .clip(RoundedCornerShape(9.dp))
                             .background(Coral.copy(alpha = 0.10f))
-                            .clickable { deleteRequest = m }
+                            .clickable { guarded { deleteRequest = m } }
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                     else -> Text(
@@ -530,7 +544,7 @@ fun LocalModelsCard(
                         modifier = Modifier
                             .clip(RoundedCornerShape(9.dp))
                             .background(Violet.copy(alpha = 0.12f))
-                            .clickable { onDownloadModel(m.id) }
+                            .clickable { guarded { onDownloadModel(m.id) } }
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
@@ -615,7 +629,7 @@ fun LocalModelsCard(
                     modifier = Modifier
                         .clip(RoundedCornerShape(9.dp))
                         .background(Amber.copy(alpha = 0.10f))
-                        .clickable { QwenManager.download(ctx) }
+                        .clickable { guarded { QwenManager.download(ctx) } }
                         .padding(horizontal = 10.dp, vertical = 8.dp)
                 )
                 qwenInstalled -> Text(
@@ -624,7 +638,7 @@ fun LocalModelsCard(
                     modifier = Modifier
                         .clip(RoundedCornerShape(9.dp))
                         .background(Coral.copy(alpha = 0.10f))
-                        .clickable { confirmQwenDelete = true }
+                        .clickable { guarded { confirmQwenDelete = true } }
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
                 QwenManager.isSupported(ctx) -> Text(
@@ -633,7 +647,7 @@ fun LocalModelsCard(
                     modifier = Modifier
                         .clip(RoundedCornerShape(9.dp))
                         .background(Amber.copy(alpha = 0.10f))
-                        .clickable { QwenManager.download(ctx) }
+                        .clickable { guarded { QwenManager.download(ctx) } }
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
                 else -> Text(
