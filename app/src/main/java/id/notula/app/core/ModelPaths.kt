@@ -63,25 +63,102 @@ object ModelPaths {
     fun safRoot(context: Context): DocumentFile? =
         safTreeUri()?.let { uri -> runCatching { DocumentFile.fromTreeUri(context, uri) }.getOrNull() }
 
-    /** Dokumentasi (berkas) pada path relatif di dalam pohon SAF, atau null. */
-    fun safDocument(context: Context, relative: String): DocumentFile? {
-        var cur = safRoot(context) ?: return null
-        val parts = relative.split('/').filter { it.isNotBlank() }
-        if (parts.isEmpty()) return null
+    /** Apakah izin folder SAF masih berlaku (hilang setelah uninstall/reset). */
+    fun safAccessValid(context: Context): Boolean {
+        val uri = safTreeUri() ?: return false
+        val granted = runCatching {
+            context.contentResolver.persistedUriPermissions.any {
+                it.uri == uri && it.isReadPermission
+            }
+        }.getOrDefault(false)
+        if (!granted) return false
+        // listFiles() null berarti pohon tidak bisa dibaca lagi.
+        return runCatching { safRoot(context)?.listFiles() != null }.getOrDefault(false)
+    }
+
+    private fun walkPath(root: DocumentFile, parts: List<String>): DocumentFile? {
+        var cur = root
         for ((i, part) in parts.withIndex()) {
             val last = i == parts.lastIndex
-            val found = cur.listFiles().firstOrNull {
-                it.name == part && if (last) !it.isDirectory else it.isDirectory
-            } ?: return null
+            val found = runCatching {
+                cur.listFiles().firstOrNull {
+                    it.name.equals(part, ignoreCase = true) && if (last) !it.isDirectory else it.isDirectory
+                }
+            }.getOrNull() ?: return null
             if (last) return found
             cur = found
         }
         return null
     }
 
+    /**
+     * Dokumen pada path relatif di dalam pohon SAF, atau null.
+     *
+     * Selain path persis, dicari juga di subfolder yang umum dipakai versi
+     * lain aplikasi (`models/`, `Notula/models/`) serta satu level lebih dalam,
+     * supaya model yang sudah ada langsung terdeteksi setelah folder dipilih
+     * (atau setelah reinstall) tanpa perlu mengunduh ulang.
+     */
+    fun safDocument(context: Context, relative: String): DocumentFile? {
+        val root = safRoot(context) ?: return null
+        val parts = relative.split('/').filter { it.isNotBlank() }
+        if (parts.isEmpty()) return null
+        walkPath(root, parts)?.let { return it }
+        val prefixes = listOf(
+            listOf("models"),
+            listOf("Notula", "models"),
+            listOf("notula", "models"),
+            listOf("Notula"),
+            listOf("notula")
+        )
+        for (prefix in prefixes) {
+            walkPath(root, prefix + parts)?.let { return it }
+        }
+        // Pindai satu tingkat subfolder berdasarkan nama berkas.
+        val name = parts.last()
+        return runCatching {
+            root.listFiles().filter { it.isDirectory }.firstNotNullOfOrNull { dir ->
+                dir.listFiles().firstOrNull { it.isFile && it.name.equals(name, true) }
+            }
+        }.getOrNull()
+    }
+
+    /** Ukuran dokumen SAF yang andal (provider kadang melaporkan 0). */
+    fun documentSize(context: Context, doc: DocumentFile): Long {
+        runCatching { doc.length() }.getOrDefault(0L).let { if (it > 0) return it }
+        val queried = runCatching {
+            context.contentResolver.query(
+                doc.uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null
+            )?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L }
+        }.getOrNull() ?: 0L
+        if (queried > 0) return queried
+        return runCatching {
+            context.contentResolver.openFileDescriptor(doc.uri, "r")?.use { it.statSize }
+        }.getOrNull() ?: 0L
+    }
+
+    /**
+     * Tandai model yang sudah ada di folder pilihan sebagai terpasang, supaya
+     * setelah memilih folder (atau setelah reinstall) aplikasi tidak
+     * mengunduh ulang berkas yang sudah ada.
+     */
+    fun adoptExistingSafModels(context: Context): Int {
+        if (!isSafMode() || !safAccessValid(context)) return 0
+        val found = LocalModels.ALL.filter { model ->
+            val len = safLength(context, model.file)
+            len > 0 && (model.bytes <= 0 || len >= (model.bytes * 0.98).toLong())
+        }.map { it.id }
+        if (found.isNotEmpty()) {
+            History.prefs.update { it.copy(verifiedModels = it.verifiedModels + found) }
+        }
+        return found.size
+    }
+
     /** Ukuran berkas di folder SAF, atau -1 bila tidak ada. */
-    fun safLength(context: Context, relative: String): Long =
-        safDocument(context, relative)?.length()?.takeIf { it > 0 } ?: -1L
+    fun safLength(context: Context, relative: String): Long {
+        val doc = safDocument(context, relative) ?: return -1L
+        return documentSize(context, doc).takeIf { it > 0 } ?: -1L
+    }
 
     fun deleteSaf(context: Context, relative: String): Boolean = runCatching {
         val doc = safDocument(context, relative) ?: return true

@@ -74,6 +74,8 @@ import id.notula.app.ui.theme.TextMid
 import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Isi kartu "Lokal" di Pengaturan: model Whisper + Qwen3-ASR dalam satu tempat,
@@ -95,6 +97,7 @@ fun LocalModelsCard(
     var confirmQwenDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var publicStorage by remember { mutableStateOf(ModelPaths.isPublicActive()) }
+    var safScanMsg by remember { mutableStateOf<String?>(null) }
     val safFolderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -107,6 +110,20 @@ fun LocalModelsCard(
             }
             History.prefs.update {
                 it.copy(storageChoice = "saf", storageTreeUri = uri.toString())
+            }
+            scope.launch {
+                val found = withContext(Dispatchers.IO) {
+                    runCatching { ModelPaths.adoptExistingSafModels(ctx) }.getOrDefault(0)
+                }
+                // Model sudah ada di folder: hentikan unduhan yang mungkin
+                // sudah berjalan ke penyimpanan internal.
+                if (found > 0) runCatching { ModelManager.cancel() }
+                modelsRev++
+                safScanMsg = if (found > 0) {
+                    "Ditemukan $found model di folder — tidak perlu unduh ulang."
+                } else {
+                    "Folder dipilih. Belum ada model lengkap di dalamnya."
+                }
             }
         }
     }
@@ -180,7 +197,7 @@ fun LocalModelsCard(
                         BuildConfig.PLAY && prefs.storageChoice == "saf" ->
                             "Folder pilihan: ${safFolderName ?: "—"} — tetap ada saat uninstall"
                         BuildConfig.PLAY && prefs.storageChoice == "external" ->
-                            "Kartu SD: Android/data — tetap ada saat update"
+                            "Kartu SD: Android/data — tetap saat update, hilang saat uninstall"
                         else -> "Internal aplikasi — hilang jika aplikasi di-uninstall"
                     },
                     color = if (publicStorage ||
@@ -227,7 +244,7 @@ fun LocalModelsCard(
             }
             StorageChoiceRow(
                 title = "Kartu SD (folder aplikasi)",
-                subtitle = "Di Android/data aplikasi ini — terlihat dari PC, tetap ada saat update.",
+                subtitle = "Di Android/data aplikasi ini — terlihat dari PC, tetap ada saat update (hilang bila di-uninstall).",
                 selected = prefs.storageChoice == "external"
             ) {
                 History.prefs.update { it.copy(storageChoice = "external") }
@@ -240,11 +257,50 @@ fun LocalModelsCard(
             ) {
                 safFolderLauncher.launch(null)
             }
+            if (prefs.storageChoice == "saf") {
+                val accessOk = remember(prefs.storageTreeUri, modelsRev) {
+                    ModelPaths.safAccessValid(ctx)
+                }
+                Spacer(Modifier.height(6.dp))
+                if (!accessOk) {
+                    Text(
+                        "Izin folder hilang (mis. setelah uninstall). Pilih ulang folder di atas — " +
+                            "model yang sudah ada akan langsung terdeteksi, tanpa unduh ulang.",
+                        color = Amber, fontSize = 10.sp, lineHeight = 14.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Pindai ulang folder",
+                        color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Mint.copy(alpha = 0.12f))
+                            .clickable {
+                                scope.launch {
+                                    val found = withContext(Dispatchers.IO) {
+                                        runCatching { ModelPaths.adoptExistingSafModels(ctx) }.getOrDefault(0)
+                                    }
+                                    if (found > 0) runCatching { ModelManager.cancel() }
+                                    modelsRev++
+                                    safScanMsg = if (found > 0) "Ditemukan $found model di folder." else
+                                        "Tidak ada model lengkap di folder ini."
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    safScanMsg?.let { msg ->
+                        Text(msg, color = TextLow, fontSize = 10.sp, lineHeight = 14.sp)
+                    }
+                }
+            }
             Spacer(Modifier.height(4.dp))
             Text(
                 "Saat mengunduh dan memakai model dari folder pilihan, aplikasi menyiapkan salinan " +
                     "sementara di internal agar mesin dapat membacanya. Model yang sudah terunduh " +
-                    "tetap terbaca dari lokasi sebelumnya.",
+                    "tetap terbaca dari lokasi sebelumnya (termasuk di subfolder models/).",
                 color = TextLow, fontSize = 10.sp, lineHeight = 14.sp
             )
         }

@@ -169,11 +169,23 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     }
 
     // Unduh model sesuai profil perangkat (tanpa uji kecepatan yang lama).
-    LaunchedEffect(prefs.autoDownloadLocal) {
+    LaunchedEffect(prefs.autoDownloadLocal, prefs.storageChoice, prefs.storageTreeUri) {
         if (!prefs.autoDownloadLocal) return@LaunchedEffect
         if (!prefs.onboardingDone) return@LaunchedEffect
-        if (LocalModels.ALL.any { ModelManager.isInstalled(ctx, it.id) }) return@LaunchedEffect
         if (ModelManager.progress.value.active) return@LaunchedEffect
+        // Adopsi model yang sudah ada di folder pilihan sebelum memutuskan
+        // untuk mengunduh (mis. setelah reinstall atau setelah folder dipilih).
+        if (id.notula.app.core.ModelPaths.isSafMode()) {
+            withContext(Dispatchers.IO) {
+                runCatching { id.notula.app.core.ModelPaths.adoptExistingSafModels(ctx) }
+            }
+            if (!id.notula.app.core.ModelPaths.safAccessValid(ctx)) {
+                // Izin folder hilang: jangan unduh diam-diam ke internal.
+                toast("Folder model tidak dapat diakses. Pilih ulang di Pengaturan.")
+                return@LaunchedEffect
+            }
+        }
+        if (LocalModels.ALL.any { ModelManager.isInstalled(ctx, it.id) }) return@LaunchedEffect
         if (!isUnmetered(ctx)) return@LaunchedEffect
         ModelManager.download(ctx, LocalModels.recommended(ctx).id)
     }
