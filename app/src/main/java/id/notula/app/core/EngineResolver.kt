@@ -70,6 +70,11 @@ object EngineResolver {
         if (prefs.localModelId == "custom") {
             prefs.customModelPath?.takeIf { java.io.File(it).exists() }?.let { return it }
         }
+        // Pakai resolusi penyimpanan aktif (internal / kartu SD / folder SAF).
+        // Tanpa ini, model di folder pilihan dianggap tidak ada dan aplikasi
+        // diam-diam jatuh ke engine Android.
+        History.prefs.modelPath(Engine.LOCAL)?.let { return it }
+        // Cadangan: pembacaan berbasis berkas (lokasi lama).
         if (prefs.autoModel) {
             prefs.bestModelId?.let { id ->
                 LocalModels.fileFor(context, id)?.takeIf { it.exists() }?.let { return it.absolutePath }

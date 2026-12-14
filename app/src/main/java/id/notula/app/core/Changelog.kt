@@ -6,6 +6,12 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.43", listOf(
+                "Fixed: a model stored in the chosen folder is now actually used for transcription instead of silently falling back to Android speech recognition",
+                "Storage switching while a session is running no longer risks a crash"
+            )
+        ),
+        Entry(
             "1.42", listOf(
                 "Fixed crashes when changing/downloading models while transcription is running — the app now asks you to stop first",
                 "Device profile is cached so tapping around during a session no longer stalls the UI",
