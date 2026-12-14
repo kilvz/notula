@@ -363,4 +363,13 @@ object UiStrings {
     val s353: String get() = if (isEn) "Sound detection, speaker recognition, overlay, and transcript appearance." else "Deteksi bunyi, pengenalan pembicara, overlay, dan tampilan transkrip."
     val s354: String get() = if (isEn) "Review your choices. Everything can be changed anytime in the Settings tab." else "Periksa pilihanmu. Semua bisa diubah kapan saja di tab Atur."
     val s355: String get() = if (isEn) "All done. You're ready to use Notula." else "Semuanya siap. Tekan tombol di bawah untuk mulai."
+    val s356: String get() = if (isEn) "Downloaded %1\$d of 941 MB. Open Settings > Local > Qwen > Resume." else "Terunduh %1\$d dari 941 MB. Buka Pengaturan > Lokal > Qwen > Lanjutkan."
+    val s357: String get() = if (isEn) "Part %1\$d/%2\$d · %3\$s" else "Bagian %1\$d/%2\$d · %3\$s"
+    val s358: String get() = if (isEn) "Part %1\$d of %2\$d" else "Bagian %1\$d dari %2\$d"
+    val s359: String get() = if (isEn) "%1\$d MB of files will be deleted from your phone. You can download them again anytime." else "Berkas %1\$d MB akan dihapus dari HP. Kamu bisa mengunduhnya lagi kapan saja."
+    val s360: String get() = if (isEn) "%1\$s · list fetched from the provider" else "%1\$s · daftar diambil langsung dari penyedia"
+    val s361: String get() = if (isEn) "Guess: %1\$s" else "Perkiraan: %1\$s"
+    val s362: String get() = if (isEn) "Sounds like: %1\$s" else "Terdengar seperti: %1\$s"
+    val s363: String get() = if (isEn) "Processing %1\$s" else "Memproses %1\$s"
+    val s364: String get() = if (isEn) "Delete model %1\$s?" else "Hapus model %1\$s?"
 }

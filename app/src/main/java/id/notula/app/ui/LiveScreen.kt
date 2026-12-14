@@ -303,7 +303,7 @@ fun LiveScreen(
                     InfoBanner(
                         title = UiStrings.s193,
                         body = if (mb > 0)
-                            "Terunduh $mb dari 941 MB. Buka Pengaturan > Lokal > Qwen > Lanjutkan."
+                            UiStrings.s356.format(mb)
                         else
                             UiStrings.s033,
                         tone = Amber,
@@ -351,8 +351,8 @@ fun LiveScreen(
             }
             if (fileJob.active) {
                 InfoBanner(
-                    title = "Memproses ${fileJob.fileName}",
-                    body = if (fileJob.total > 0) "Bagian ${fileJob.done}/${fileJob.total} · ${statusText}"
+                    title = UiStrings.s363.format(fileJob.fileName),
+                    body = if (fileJob.total > 0) UiStrings.s357.format(fileJob.done, fileJob.total, statusText)
                     else statusText,
                     tone = VioletSoft
                 )
@@ -619,7 +619,7 @@ private fun EmptyTranscript(
         Spacer(Modifier.height(6.dp))
         Text(
             when {
-                fileBusy -> if (fileTotal > 0) "Bagian $fileDone dari $fileTotal" else UiStrings.s175
+                fileBusy -> if (fileTotal > 0) UiStrings.s358.format(fileDone, fileTotal) else UiStrings.s175
                 running && statusText.isNotBlank() -> statusText
                 running -> when (mode) {
                     CaptureMode.MIC -> UiStrings.s048

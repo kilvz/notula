@@ -7,7 +7,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Deteksi bunyi non-ucapan memakai YAMNet (AudioSet, 521 kelas) via TFLite.
+ * Deteksi bunyi non-ucapan memakai YAMNet (AudioSet, 521 kelas) via LiteRT (TensorFlow Lite successor, same API).
  * Berjalan on-device; keluaran dipetakan ke istilah Indonesia.
  */
 class SoundDetector(context: Context, private val threshold: Float = 0.35f) : Closeable {

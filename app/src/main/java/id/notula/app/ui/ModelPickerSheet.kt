@@ -110,7 +110,7 @@ fun ModelPickerSheet(
                 Column(Modifier.weight(1f)) {
                     Text(UiStrings.s231, color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "${engine.title} · daftar diambil langsung dari penyedia",
+                        UiStrings.s360.format(engine.title),
                         color = TextLow, fontSize = 11.5.sp
                     )
                 }

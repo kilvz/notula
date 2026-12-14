@@ -26,15 +26,15 @@ jobs:
       - name: Install SDK components
         run: |
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;27.3.13750724" "cmake;3.22.1"
+          sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;27.3.13750724" "cmake;3.22.1"
 
       - uses: gradle/actions/setup-gradle@v3
 
       - name: Unit tests
-        run: gradle :app:testReleaseUnitTest
+        run: ./gradlew :app:testReleaseUnitTest
 
       - name: Build public APK
-        run: gradle :app:assembleRelease -Pabi=arm64-v8a
+        run: ./gradlew :app:assembleRelease -Pabi=arm64-v8a
 
       - name: Sign APK (CI key from secret)
         env:

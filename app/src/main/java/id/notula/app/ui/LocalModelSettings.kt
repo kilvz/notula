@@ -590,9 +590,9 @@ fun LocalModelsCard(
     deleteRequest?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteRequest = null },
-            title = { Text("Hapus model ${target.title}?") },
+            title = { Text(UiStrings.s364.format(target.title)) },
             text = {
-                Text("Berkas ${target.sizeMb} MB akan dihapus dari HP. Kamu bisa mengunduhnya lagi kapan saja.")
+                Text(UiStrings.s359.format(target.sizeMb))
             },
             confirmButton = {
                 TextButton(onClick = {

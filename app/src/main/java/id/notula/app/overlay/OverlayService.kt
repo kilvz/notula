@@ -153,6 +153,7 @@ class OverlayService : Service() {
             val size = dp(44)
             layoutParams = LinearLayout.LayoutParams(size, size)
             background = circleBackground()
+            contentDescription = "Notula captions"
         }
         val icon = ImageView(this).apply {
             setImageResource(R.drawable.ic_stat_wave)

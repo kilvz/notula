@@ -41,6 +41,15 @@ object FileJob {
 
     fun start(context: Context, uri: Uri, fileName: String) {
         if (_state.value.active) return
+        val liveStatus = id.notula.app.core.SessionBus.status.value
+        if (liveStatus == id.notula.app.core.CaptureStatus.RUNNING ||
+            liveStatus == id.notula.app.core.CaptureStatus.STARTING
+        ) {
+            _state.value = State(
+                active = false, error = "Hentikan transkripsi dulu untuk mengimpor file."
+            )
+            return
+        }
         cancelled = false
         _state.value = State(active = true, fileName = fileName)
         val prefs = History.prefs.prefs

@@ -22,9 +22,27 @@ class PrefsStore(context: Context) {
 
     val prefs: Prefs get() = _state.value
 
-    private fun load(): Prefs {
-        val keys = Engine.entries.associate { it.name to (sp.getString("key_${it.name}", "") ?: "") }
+    private fun loadKeys(): Map<String, String> {
+        val enc = sp.getString("keys_enc_v2", null)
+        if (enc != null) {
+            return KeystoreCrypto.decryptKeys(enc)?.filterValues { it.isNotBlank() }
+                ?: emptyMap()
+        }
+        val legacy = Engine.entries.associate { it.name to (sp.getString("key_${it.name}", "") ?: "") }
             .filterValues { it.isNotBlank() }
+        if (legacy.isNotEmpty()) {
+            KeystoreCrypto.encryptKeys(legacy)?.let { cipherText ->
+                sp.edit().apply {
+                    putString("keys_enc_v2", cipherText)
+                    Engine.entries.forEach { remove("key_${it.name}") }
+                }.apply()
+            }
+        }
+        return legacy
+    }
+
+    private fun load(): Prefs {
+        val keys = loadKeys()
         val models = Engine.entries.associate { it.name to (sp.getString("model_${it.name}", "") ?: "") }
             .filterValues { it.isNotBlank() }
         return Prefs(
@@ -80,7 +98,7 @@ class PrefsStore(context: Context) {
             // wizard lagi; instalasi bersih mulai dari wizard.
             onboardingDone = sp.getBoolean(
                 "onboarding_done",
-                sp.contains("engine") || sp.contains("language")
+                sp.contains("engine") || sp.contains("language") || sp.contains("keys_enc_v2")
             ),
             rejectedModels = sp.getStringSet("rejected_models", emptySet())?.toSet() ?: emptySet(),
             verifiedModels = sp.getStringSet("verified_models", emptySet())?.toSet() ?: emptySet(),
@@ -96,6 +114,7 @@ class PrefsStore(context: Context) {
     }
 
     private fun persist(p: Prefs) {
+        val encKeys = KeystoreCrypto.encryptKeys(p.keys)
         sp.edit().apply {
             putString("engine", p.engine.name)
             putString("language", p.language)
@@ -147,8 +166,15 @@ class PrefsStore(context: Context) {
             putStringSet("verified_models", p.verifiedModels)
             putStringSet("corrupt_models", p.corruptModels)
             Engine.entries.forEach { e ->
-                putString("key_${e.name}", p.keys[e.name] ?: "")
                 putString("model_${e.name}", p.models[e.name] ?: "")
+            }
+            if (encKeys != null) {
+                putString("keys_enc_v2", encKeys)
+                Engine.entries.forEach { e -> remove("key_${e.name}") }
+            } else {
+                Engine.entries.forEach { e ->
+                    putString("key_${e.name}", p.keys[e.name] ?: "")
+                }
             }
         }.apply()
     }

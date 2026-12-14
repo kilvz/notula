@@ -17,7 +17,7 @@ val ciSign = (project.findProperty("ciSign") as String?)?.toBoolean() ?: false
 
 android {
     namespace = "id.notula.app"
-    compileSdk = 34
+    compileSdk = 36
     ndkVersion = "27.3.13750724"
 
     signingConfigs {
@@ -41,9 +41,9 @@ android {
     defaultConfig {
         applicationId = "id.notula.app"
         minSdk = 26
-        targetSdk = 34
-        versionCode = 46
-        versionName = "1.45"
+        targetSdk = 36
+        versionCode = 47
+        versionName = "1.46"
 
         buildConfigField("String", "GITHUB_OWNER", "\"$ghOwner\"")
         buildConfigField("String", "GITHUB_REPO", "\"$ghRepo\"")
@@ -89,8 +89,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
     }
     buildFeatures {
         compose = true
@@ -133,7 +135,7 @@ dependencies {
     implementation("com.google.mlkit:language-id:17.0.6")
 
     // Deteksi bunyi on-device (YAMNet)
-    implementation("org.tensorflow:tensorflow-lite:2.16.1")
+    implementation("com.google.ai.edge.litert:litert:2.4.1") // successor of TensorFlow Lite, same org.tensorflow.lite API, 16 KB aligned
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
