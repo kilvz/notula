@@ -165,3 +165,4 @@ If Notula helps you — following conversations, calls, classes, or videos throu
 - TensorFlow Lite / LiteRT (YAMNet sound detection) — Apache-2.0.
 - Google Fonts fonts — SIL Open Font License 1.1.
 - This app's code was created specifically for the Notula project.
+- Native libraries: whisper.cpp is vendored from source under `app/src/main/cpp/whisper.cpp`; sherpa-onnx and ONNX Runtime ship as prebuilt binaries in `app/src/main/jniLibs/` (see their upstream releases for provenance).
