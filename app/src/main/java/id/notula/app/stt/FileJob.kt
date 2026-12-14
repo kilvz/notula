@@ -46,7 +46,7 @@ object FileJob {
             liveStatus == id.notula.app.core.CaptureStatus.STARTING
         ) {
             _state.value = State(
-                active = false, error = "Hentikan transkripsi dulu untuk mengimpor file."
+                active = false, error = id.notula.app.core.UiStrings.s365
             )
             return
         }
