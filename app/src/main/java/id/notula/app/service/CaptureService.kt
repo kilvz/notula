@@ -610,11 +610,20 @@ class CaptureService : Service() {
         }
         val handler = Handler(Looper.getMainLooper())
         mainHandler = handler
-        val recognizer = SpeechRecognizer.createSpeechRecognizer(this@CaptureService)
+        val onDevice = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(this@CaptureService) }
+                .getOrDefault(false)
+        val recognizer = if (onDevice) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(this@CaptureService)
+        } else {
+            SpeechRecognizer.createSpeechRecognizer(this@CaptureService)
+        }
         speech = recognizer
+        android.util.Log.i("CaptureService", "AndroidSTT onDevice=$onDevice")
 
-        val langCode = id.notula.app.core.LangCodes.whisperCode(prefs.language)
-        val locale = if (langCode == null) Locale.getDefault() else Locale.forLanguageTag(langCode)
+        var langCode = id.notula.app.core.LangCodes.cloudCode(prefs.language)
+        var locale = if (langCode == null) Locale.getDefault() else Locale.forLanguageTag(langCode)
+        var retriedWithDefaultLocale = false
 
         fun listen() {
             if (!running) return
@@ -624,7 +633,10 @@ class CaptureService : Service() {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, onDevice)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
             }
             runCatching { recognizer.startListening(i) }
         }
@@ -647,16 +659,40 @@ class CaptureService : Service() {
             override fun onError(error: Int) {
                 if (!running) return
                 when (error) {
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                        SessionBus.status("Izin mikrofon ditolak")
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                        val msg = "Izin mikrofon ditolak"
+                        SessionBus.fail(msg)
+                        scope.launch { shutdown(msg) }
+                        return
+                    }
                     SpeechRecognizer.ERROR_CLIENT ->
                         SessionBus.status("Pengenal suara terputus, menyambung ulang…")
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
                         SessionBus.status("Jaringan bermasalah, mencoba lagi…")
+                        if (onDevice) {
+                            handler.postDelayed({ listen() }, 1000)
+                            return
+                        }
+                    }
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
                         SessionBus.running("Mendengarkan…")
-                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
                         SessionBus.status("Mesin sibuk, menunggu…")
+                        handler.postDelayed({ listen() }, 1200)
+                        return
+                    }
+                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> {
+                        if (!retriedWithDefaultLocale) {
+                            retriedWithDefaultLocale = true
+                            locale = Locale.getDefault()
+                            SessionBus.status("Bahasa tidak didukung perangkat, memakai bahasa perangkat…")
+                            handler.postDelayed({ listen() }, 600)
+                        } else {
+                            SessionBus.status("Bahasa tidak didukung perangkat")
+                            handler.postDelayed({ listen() }, 1500)
+                        }
+                        return
+                    }
                     else -> SessionBus.status("Gagal mengenali (kode $error)")
                 }
                 handler.postDelayed({ listen() }, 450)
