@@ -1086,6 +1086,20 @@ fun SettingsScreen(
                         }
                         .padding(vertical = 4.dp)
                 )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "Lapor bug / minta fitur: github.com/kilvz/notula/issues",
+                    color = TextLow, fontSize = 11.sp,
+                    modifier = Modifier
+                        .clickable {
+                            runCatching {
+                                ctx.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kilvz/notula/issues"))
+                                )
+                            }
+                        }
+                        .padding(vertical = 4.dp)
+                )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     UiStrings.s156,

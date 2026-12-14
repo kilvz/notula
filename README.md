@@ -144,7 +144,7 @@ Build output APK: `app/build/outputs/apk/release/app-release.apk`.
 app/src/main/
   cpp/                     whisper.cpp + JNI (whisper_jni.cpp)
   java/id/notula/app/
-    capture/               Accessibility service + app tracker
+    capture/               App detection (Accessibility on GitHub build, Usage Access on Play build)
     core/                  models, preferences, state bus, session storage
     service/               recording & transcription foreground service
     stt/                   STT engines (local Whisper, APIs, VAD, file decoder)
