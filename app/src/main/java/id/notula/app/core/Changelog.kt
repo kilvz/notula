@@ -6,6 +6,12 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.47", listOf(
+                "Android on-device engine now uses the offline recognizer when available, with the right language format",
+                "Permission loss or an unsupported language now ends the session cleanly instead of retrying forever"
+            )
+        ),
+        Entry(
             "1.46", listOf(
                 "Importing an audio file while live recording is now blocked with a message instead of running two engines at once",
                 "Qwen and speaker-model downloads are also blocked during a session",
