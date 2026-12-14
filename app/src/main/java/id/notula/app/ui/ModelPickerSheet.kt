@@ -63,6 +63,7 @@ import id.notula.app.ui.theme.TextLow
 import id.notula.app.ui.theme.TextMid
 import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
+import id.notula.app.core.UiStrings
 
 /**
  * Daftar model diambil langsung dari penyedia memakai API key pengguna.
@@ -92,7 +93,7 @@ fun ModelPickerSheet(
         result.onSuccess { list ->
             models = list.ifEmpty { ModelCatalog.fallback(engine) }
         }.onFailure { e ->
-            error = e.message ?: "Gagal mengambil daftar model"
+            error = e.message ?: UiStrings.s086
             models = ModelCatalog.fallback(engine)
         }
         loading = false
@@ -107,7 +108,7 @@ fun ModelPickerSheet(
         Column(Modifier.padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Pilih model", color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Text(UiStrings.s231, color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     Text(
                         "${engine.title} · daftar diambil langsung dari penyedia",
                         color = TextLow, fontSize = 11.5.sp
@@ -121,7 +122,7 @@ fun ModelPickerSheet(
                         .clickable { reload++ },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Refresh, "Muat ulang", tint = TextMid, modifier = Modifier.size(17.dp))
+                    Icon(Icons.Rounded.Refresh, UiStrings.s202, tint = TextMid, modifier = Modifier.size(17.dp))
                 }
             }
 
@@ -137,7 +138,7 @@ fun ModelPickerSheet(
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), color = VioletSoft, strokeWidth = 2.dp)
                     Spacer(Modifier.width(10.dp))
-                    Text("Mengambil daftar model…", color = TextMid, fontSize = 12.5.sp)
+                    Text(UiStrings.s170, color = TextMid, fontSize = 12.5.sp)
                 }
 
                 else -> {
@@ -153,7 +154,7 @@ fun ModelPickerSheet(
                             Icon(Icons.Rounded.CloudOff, null, tint = Amber, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(8.dp))
                             Column {
-                                Text("Memakai daftar cadangan", color = Amber, fontSize = 11.5.sp)
+                                Text(UiStrings.s166, color = Amber, fontSize = 11.5.sp)
                                 Text(error ?: "", color = TextLow, fontSize = 10.sp, maxLines = 1)
                             }
                         }
@@ -180,7 +181,7 @@ fun ModelPickerSheet(
                     OutlinedTextField(
                         value = manual,
                         onValueChange = { manual = it },
-                        label = { Text("Atau ketik model manual", fontSize = 11.5.sp) },
+                        label = { Text(UiStrings.s013, fontSize = 11.5.sp) },
                         placeholder = { Text(current.ifBlank { "whisper-1" }, fontSize = 12.sp) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
@@ -198,7 +199,7 @@ fun ModelPickerSheet(
                         trailingIcon = {
                             if (manual.isNotBlank()) {
                                 Text(
-                                    "Pakai",
+                                    UiStrings.s214,
                                     color = Mint,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -257,11 +258,11 @@ private fun ModelRow(model: ApiModel, engine: Engine, selected: Boolean, onClick
                 )
                 if (model.recommended) {
                     Spacer(Modifier.width(6.dp))
-                    Badge("Rekomendasi", VioletSoft)
+                    Badge(UiStrings.s249, VioletSoft)
                 }
                 if (model.free) {
                     Spacer(Modifier.width(5.dp))
-                    Badge("Gratis", Mint)
+                    Badge(UiStrings.s095, Mint)
                 }
             }
             if (model.note.isNotBlank()) {

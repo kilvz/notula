@@ -7,6 +7,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import id.notula.app.R
+import id.notula.app.core.UiStrings
 
 data class FontChoice(
     val id: String,
@@ -17,20 +18,20 @@ data class FontChoice(
 object Fonts {
 
     val choices = listOf(
-        FontChoice("system", "Sistem", "Sans bawaan Android"),
-        FontChoice("inter", "Inter", "Netral & sangat mudah dibaca"),
-        FontChoice("poppins", "Poppins", "Geometris, ramah"),
-        FontChoice("plusjakarta", "Plus Jakarta", "Karya desainer Jakarta"),
-        FontChoice("spacegrotesk", "Space Grotesk", "Teknis, modern"),
-        FontChoice("lexend", "Lexend", "Dioptimalkan untuk membaca"),
-        FontChoice("rubik", "Rubik", "Sedikit membulat"),
-        FontChoice("nunito", "Nunito", "Lembut & santai"),
-        FontChoice("quicksand", "Quicksand", "Ringan, bulat"),
-        FontChoice("mono", "JetBrains Mono", "Monospace untuk kode"),
-        FontChoice("lora", "Lora", "Serif klasik"),
-        FontChoice("merriweather", "Merriweather", "Serif nyaman dibaca"),
-        FontChoice("playfair", "Playfair Display", "Serif elegan"),
-        FontChoice("caveat", "Caveat", "Tulisan tangan")
+        FontChoice("system", UiStrings.s280, UiStrings.s261),
+        FontChoice("inter", "Inter", UiStrings.s206),
+        FontChoice("poppins", "Poppins", UiStrings.s093),
+        FontChoice("plusjakarta", "Plus Jakarta", UiStrings.s135),
+        FontChoice("spacegrotesk", "Space Grotesk", UiStrings.s297),
+        FontChoice("lexend", "Lexend", UiStrings.s073),
+        FontChoice("rubik", "Rubik", UiStrings.s262),
+        FontChoice("nunito", "Nunito", UiStrings.s154),
+        FontChoice("quicksand", "Quicksand", UiStrings.s250),
+        FontChoice("mono", "JetBrains Mono", UiStrings.s201),
+        FontChoice("lora", "Lora", UiStrings.s275),
+        FontChoice("merriweather", "Merriweather", UiStrings.s276),
+        FontChoice("playfair", "Playfair Display", UiStrings.s274),
+        FontChoice("caveat", "Caveat", UiStrings.s313)
     )
 
     private val weights = listOf(300, 400, 500, 600, 700)

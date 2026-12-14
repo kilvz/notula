@@ -80,6 +80,7 @@ import id.notula.app.ui.theme.VioletSoft
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import id.notula.app.core.UiStrings
 
 /** Dialog untuk mengganti/memberi nama pembicara pada satu baris transkrip. */
 @Composable
@@ -94,11 +95,11 @@ fun SpeakerRenameDialog(
     val profiles by History.voices.profiles.collectAsStateWithLifecycle()
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Nama pembicara") },
+        title = { Text(UiStrings.s204) },
         text = {
             Column {
                 Text(
-                    "Beri nama agar Notula mengenali suara ini di transkrip berikutnya.",
+                    UiStrings.s041,
                     color = TextLow, fontSize = 12.sp
                 )
                 Spacer(Modifier.height(10.dp))
@@ -106,7 +107,7 @@ fun SpeakerRenameDialog(
                     value = name,
                     onValueChange = { name = it.take(40) },
                     singleLine = true,
-                    placeholder = { Text("mis. Aku, Budi, Rina…", fontSize = 13.sp) },
+                    placeholder = { Text(UiStrings.s339, fontSize = 13.sp) },
                     shape = RoundedCornerShape(13.dp),
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -118,7 +119,7 @@ fun SpeakerRenameDialog(
                 )
                 if (profiles.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
-                    Text("Profil tersimpan", color = TextMid, fontSize = 11.sp)
+                    Text(UiStrings.s239, color = TextMid, fontSize = 11.sp)
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         profiles.take(4).forEach { p ->
@@ -138,14 +139,14 @@ fun SpeakerRenameDialog(
                 if (!hasVoiceSample) {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "Sampel suara untuk baris ini tidak tersedia, jadi namanya hanya diubah " +
-                            "pada teks. Unduh model pengenal suara agar Notula bisa belajar.",
+                        UiStrings.s259 +
+                            UiStrings.s340,
                         color = Coral, fontSize = 10.5.sp, lineHeight = 15.sp
                     )
                 } else {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "Baris lain di sesi ini yang suaranya mirip juga akan ikut dinamai.",
+                        UiStrings.s027,
                         color = TextLow, fontSize = 10.5.sp, lineHeight = 15.sp
                     )
                 }
@@ -159,9 +160,9 @@ fun SpeakerRenameDialog(
             TextButton(
                 onClick = { if (name.isNotBlank()) onConfirm(name) },
                 enabled = name.isNotBlank()
-            ) { Text("Simpan", color = VioletSoft) }
+            ) { Text(UiStrings.s279, color = VioletSoft) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(UiStrings.s029) } },
         containerColor = Surface1
     )
 }
@@ -190,7 +191,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
     androidx.compose.runtime.LaunchedEffect(progress.done) {
         if (progress.done) {
             installed = SpeakerModel.installed(ctx)
-            Toast.makeText(ctx, "Model pengenal suara siap", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, UiStrings.s199, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -201,7 +202,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
         ) {
             Toast.makeText(
                 ctx,
-                "Hentikan transkripsi dulu, lalu rekam sampel suara.",
+                UiStrings.s110,
                 Toast.LENGTH_LONG
             ).show()
             return
@@ -209,7 +210,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            Toast.makeText(ctx, "Beri izin mikrofon dulu di Pengaturan Android", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, UiStrings.s039, Toast.LENGTH_SHORT).show()
             return
         }
         val mem = MemoryGuard.info(ctx)
@@ -222,7 +223,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
             return
         }
         if (!SpeakerModel.installed(ctx)) {
-            Toast.makeText(ctx, "Unduh model pengenal suara dulu", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, UiStrings.s326, Toast.LENGTH_SHORT).show()
             return
         }
         recording = true
@@ -231,7 +232,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
             val pcm = runCatching { recordSample(5) }.getOrNull()
             recording = false
             if (pcm == null) {
-                Toast.makeText(ctx, "Gagal merekam suara", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, UiStrings.s089, Toast.LENGTH_SHORT).show()
                 return@launch
             }
             // Tolak sampel sunyi/terlalu pelan: embedding sunyi tetap terbentuk
@@ -243,7 +244,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
             if (rms < 0.004) {
                 Toast.makeText(
                     ctx,
-                    "Suara terlalu pelan atau sunyi. Dekatkan mic dan bicara lebih keras.",
+                    UiStrings.s284,
                     Toast.LENGTH_LONG
                 ).show()
                 return@launch
@@ -253,7 +254,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
             }
             val emb = guess?.emb
             if (emb == null) {
-                Toast.makeText(ctx, "Suara tidak terbaca, coba lagi lebih dekat ke mic", Toast.LENGTH_SHORT)
+                Toast.makeText(ctx, UiStrings.s285, Toast.LENGTH_SHORT)
                     .show()
                 return@launch
             }
@@ -270,10 +271,10 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
         contentColor = TextHigh
     ) {
         Column(Modifier.padding(horizontal = 16.dp)) {
-            Text("Profil suara", color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            Text(UiStrings.s237, color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Daftarkan suara kamu dan teman-teman. Embedding suara disimpan di HP, " +
-                    "bukan rekaman mentah.",
+                UiStrings.s064 +
+                    UiStrings.s335,
                 color = TextLow, fontSize = 11.5.sp, lineHeight = 16.sp
             )
             Spacer(Modifier.height(12.dp))
@@ -287,7 +288,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         .border(1.dp, Line, RoundedCornerShape(13.dp))
                         .clickable(enabled = !progress.active) {
                             if (id.notula.app.core.SessionGuard.isBusy()) {
-                                Toast.makeText(ctx, "Hentikan transkripsi dulu untuk mengunduh model.", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, UiStrings.s109, Toast.LENGTH_SHORT).show()
                             } else {
                                 SpeakerModel.download(ctx)
                             }
@@ -300,11 +301,11 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             if (progress.active) "Mengunduh model… ${(progress.fraction * 100).toInt()}%"
-                            else "Unduh model pengenal suara (30 MB)",
+                            else UiStrings.s325,
                             color = TextHigh, fontSize = 12.5.sp, fontWeight = FontWeight.Medium
                         )
                         Text(
-                            progress.error ?: "Sekali unduh, lalu bekerja offline.",
+                            progress.error ?: UiStrings.s263,
                             color = if (progress.error != null) Coral else TextLow,
                             fontSize = 10.5.sp
                         )
@@ -337,18 +338,18 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             when {
-                                recording -> "Merekam… bicara 5 detik"
-                                captureBusy -> "Transkripsi sedang berjalan"
-                                else -> "Daftarkan suara baru"
+                                recording -> UiStrings.s178
+                                captureBusy -> UiStrings.s311
+                                else -> UiStrings.s063
                             },
                             color = if (captureBusy) TextMid else TextHigh,
                             fontSize = 12.5.sp, fontWeight = FontWeight.Medium
                         )
                         Text(
                             when {
-                                recording -> "Ucapkan kalimat pendek dengan suara normal."
-                                captureBusy -> "Hentikan transkripsi dulu, lalu rekam sampel suara."
-                                else -> "Rekam 5 detik, lalu beri nama."
+                                recording -> UiStrings.s317
+                                captureBusy -> UiStrings.s110
+                                else -> UiStrings.s247
                             },
                             color = TextLow, fontSize = 10.5.sp
                         )
@@ -369,14 +370,14 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         .border(1.dp, Violet.copy(alpha = 0.45f), RoundedCornerShape(13.dp))
                         .padding(12.dp)
                 ) {
-                    Text("Sampel terekam", color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                    Text(UiStrings.s260, color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = pendingName,
                         onValueChange = { pendingName = it.take(40) },
                         singleLine = true,
-                        label = { Text("Nama pembicara", fontSize = 12.sp) },
-                        placeholder = { Text("mis. Aku, Budi, Rina", fontSize = 13.sp) },
+                        label = { Text(UiStrings.s204, fontSize = 12.sp) },
+                        placeholder = { Text(UiStrings.s338, fontSize = 13.sp) },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -393,7 +394,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                     Spacer(Modifier.height(9.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "Simpan",
+                            UiStrings.s279,
                             color = Color(0xFF0B0B12), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(11.dp))
@@ -414,7 +415,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                                         }
                                         Toast.makeText(
                                             ctx,
-                                            if (ok) "Profil suara disimpan" else "Gagal menyimpan profil",
+                                            if (ok) UiStrings.s238 else UiStrings.s088,
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     }
@@ -422,7 +423,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                                 .padding(horizontal = 14.dp, vertical = 8.dp)
                         )
                         Text(
-                            "Ulangi",
+                            UiStrings.s320,
                             color = TextMid, fontSize = 12.sp,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(11.dp))
@@ -445,8 +446,8 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
             Spacer(Modifier.height(6.dp))
             if (profiles.isEmpty()) {
                 Text(
-                    "Belum ada profil. Kamu juga bisa memberi nama langsung dari transkrip: " +
-                        "ketuk label suara pada baris, lalu simpan nama.",
+                    UiStrings.s034 +
+                        UiStrings.s337,
                     color = TextLow, fontSize = 11.sp, lineHeight = 16.sp
                 )
             } else {
@@ -517,7 +518,7 @@ private fun ProfileRow(p: VoiceProfile, onDelete: () -> Unit) {
             )
         }
         Icon(
-            Icons.Rounded.Close, "Hapus profil",
+            Icons.Rounded.Close, UiStrings.s101,
             tint = TextLow,
             modifier = Modifier
                 .size(20.dp)

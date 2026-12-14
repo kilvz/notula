@@ -87,6 +87,7 @@ import id.notula.app.ui.theme.VioletSoft
 import id.notula.app.util.Fmt
 import id.notula.app.util.toImageBitmap
 import kotlinx.coroutines.launch
+import id.notula.app.core.UiStrings
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -184,18 +185,18 @@ fun LiveScreen(
                     letterSpacing = (-0.4).sp
                 )
                 Text(
-                    "suara ke teks, langsung",
+                    UiStrings.s341,
                     color = TextLow,
                     fontSize = 11.sp
                 )
             }
             StatusPill(
                 text = when {
-                    fileBusy -> "Memproses"
-                    status == CaptureStatus.RUNNING -> "Merekam"
-                    status == CaptureStatus.STARTING -> "Menyiapkan"
-                    status == CaptureStatus.ERROR -> "Gagal"
-                    else -> "Siap"
+                    fileBusy -> UiStrings.s168
+                    status == CaptureStatus.RUNNING -> UiStrings.s177
+                    status == CaptureStatus.STARTING -> UiStrings.s173
+                    status == CaptureStatus.ERROR -> UiStrings.s084
+                    else -> UiStrings.s278
                 },
                 active = recording,
                 tone = when {
@@ -206,7 +207,7 @@ fun LiveScreen(
                 }
             )
             IconButton(onClick = onOpenSettings) {
-                Icon(Icons.Rounded.Settings, "Pengaturan", tint = TextMid)
+                Icon(Icons.Rounded.Settings, UiStrings.s219, tint = TextMid)
             }
         }
 
@@ -220,7 +221,7 @@ fun LiveScreen(
                         if (running || fileBusy) {
                             Toast.makeText(
                                 ctx,
-                                "Hentikan transkripsi dulu untuk berpindah mode.",
+                                UiStrings.s105,
                                 Toast.LENGTH_SHORT
                             ).show()
                         } else {
@@ -273,7 +274,7 @@ fun LiveScreen(
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 9.dp)
                 )
                 IconChip(
-                    text = "Hapus",
+                    text = UiStrings.s099,
                     icon = Icons.Rounded.Delete,
                     tone = Coral,
                     onClick = { confirmClear = true },
@@ -289,10 +290,10 @@ fun LiveScreen(
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!micGranted) {
                 InfoBanner(
-                    title = "Izin mikrofon dicabut",
-                    body = "Notula butuh izin mikrofon untuk merekam. Ketuk untuk memberikannya kembali.",
+                    title = UiStrings.s121,
+                    body = UiStrings.s210,
                     tone = Coral,
-                    actionLabel = "Minta izin",
+                    actionLabel = UiStrings.s189,
                     onAction = onRequestPermissions
                 )
             }
@@ -300,11 +301,11 @@ fun LiveScreen(
                 if (prefs.engine == Engine.QWEN) {
                     val mb = id.notula.app.stt.QwenManager.installedBytes(ctx) / 1024 / 1024
                     InfoBanner(
-                        title = "Model Qwen3-ASR belum lengkap",
+                        title = UiStrings.s193,
                         body = if (mb > 0)
                             "Terunduh $mb dari 941 MB. Buka Pengaturan > Lokal > Qwen > Lanjutkan."
                         else
-                            "Belum ada berkas. Unduh ±941 MB di Pengaturan > Lokal > Qwen.",
+                            UiStrings.s033,
                         tone = Amber,
                         actionLabel = "Buka pengaturan",
                         onAction = onOpenSettings
@@ -319,7 +320,7 @@ fun LiveScreen(
                     )
                 } else {
                     InfoBanner(
-                        title = "API key belum diisi",
+                        title = UiStrings.s004,
                         body = "${prefs.engine.title} butuh kunci API. Buka pengaturan mesin untuk menempelkannya.",
                         tone = Amber,
                         actionLabel = "Buka pengaturan",
@@ -329,21 +330,21 @@ fun LiveScreen(
             }
             if (status == CaptureStatus.ERROR && statusText.isNotBlank()) {
                 InfoBanner(
-                    title = "Tidak bisa melanjutkan",
+                    title = UiStrings.s304,
                     body = statusText,
                     tone = Coral
                 )
             }
             if (fallbackNote != null) {
                 InfoBanner(
-                    title = "Mode fallback",
+                    title = UiStrings.s190,
                     body = fallbackNote ?: "",
                     tone = Amber
                 )
             }
             if (tuningMessage != null) {
                 InfoBanner(
-                    title = "Menyiapkan model lokal",
+                    title = UiStrings.s176,
                     body = tuningMessage,
                     tone = VioletSoft
                 )
@@ -358,14 +359,14 @@ fun LiveScreen(
             }
             if (fileJob.finished && !fileJob.active) {
                 InfoBanner(
-                    title = "File selesai diproses",
+                    title = UiStrings.s077,
                     body = "${lines.size} baris transkrip tersimpan di Riwayat.",
                     tone = Mint
                 )
             }
             if (fileJob.error != null && !fileJob.active) {
                 InfoBanner(
-                    title = "Gagal memproses file",
+                    title = UiStrings.s085,
                     body = fileJob.error ?: "",
                     tone = Coral
                 )
@@ -374,10 +375,10 @@ fun LiveScreen(
                 currentApp != null && status == CaptureStatus.IDLE
             ) {
                 InfoBanner(
-                    title = "Filter aplikasi aktif",
+                    title = UiStrings.s079,
                     body = "Daftar masih kosong, jadi semua aplikasi ikut ditranskrip. Pilih aplikasi tertentu kalau mau dibatasi.",
                     tone = Amber,
-                    actionLabel = "Pilih aplikasi",
+                    actionLabel = UiStrings.s227,
                     onAction = onOpenApps
                 )
             }
@@ -476,7 +477,7 @@ fun LiveScreen(
                     .padding(top = 10.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                QuickAction("Aa", Icons.Rounded.TextFields, "Font", onOpenFont)
+                QuickAction("Aa", Icons.Rounded.TextFields, UiStrings.s082, onOpenFont)
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     if (fileBusy) {
                         Box(
@@ -506,7 +507,7 @@ fun LiveScreen(
                         }
                     }
                 }
-                QuickAction("Apps", Icons.Rounded.Apps, "Aplikasi", onOpenApps)
+                QuickAction("Apps", Icons.Rounded.Apps, UiStrings.s011, onOpenApps)
             }
 
             Text(
@@ -514,7 +515,7 @@ fun LiveScreen(
                     interim.isNotBlank() -> interim
                     fileBusy -> "Mentranskripsi file… ${fileJob.done}/${fileJob.total} · ketuk lingkaran untuk batal"
                     running && statusText.isNotBlank() -> statusText
-                    running -> "Mendengarkan…"
+                    running -> UiStrings.s169
                     else -> prefs.mode.tagline
                 },
                 color = if (interim.isNotBlank()) TextHigh else TextLow,
@@ -544,17 +545,17 @@ fun LiveScreen(
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text("Hapus semua transkrip?") },
-            text = { Text("Layar transkrip dan seluruh riwayat akan dihapus permanen.") },
+            title = { Text(UiStrings.s104) },
+            text = { Text(UiStrings.s153) },
             confirmButton = {
                 TextButton(onClick = {
                     SessionBus.clearLines()
                     History.store.clearAllSync()
                     confirmClear = false
-                }) { Text("Hapus", color = Coral) }
+                }) { Text(UiStrings.s099, color = Coral) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text("Batal") }
+                TextButton(onClick = { confirmClear = false }) { Text(UiStrings.s029) }
             },
             containerColor = Surface1
         )
@@ -607,9 +608,9 @@ private fun EmptyTranscript(
         Spacer(Modifier.height(16.dp))
         Text(
             when {
-                fileBusy -> "Mentranskripsi file..."
-                running -> "Menunggu suara…"
-                else -> "Belum ada transkrip"
+                fileBusy -> UiStrings.s171
+                running -> UiStrings.s172
+                else -> UiStrings.s036
             },
             color = TextHigh,
             fontSize = 16.sp,
@@ -618,17 +619,17 @@ private fun EmptyTranscript(
         Spacer(Modifier.height(6.dp))
         Text(
             when {
-                fileBusy -> if (fileTotal > 0) "Bagian $fileDone dari $fileTotal" else "Menyiapkan audio…"
+                fileBusy -> if (fileTotal > 0) "Bagian $fileDone dari $fileTotal" else UiStrings.s175
                 running && statusText.isNotBlank() -> statusText
                 running -> when (mode) {
-                    CaptureMode.MIC -> "Bicara atau putar suara di dekat HP."
-                    CaptureMode.DEVICE -> "Putar video atau voice note di aplikasi lain."
-                    CaptureMode.DUAL -> "Mic dan audio aplikasi direkam bersamaan."
+                    CaptureMode.MIC -> UiStrings.s048
+                    CaptureMode.DEVICE -> UiStrings.s242
+                    CaptureMode.DUAL -> UiStrings.s185
                 }
                 else -> when (mode) {
-                    CaptureMode.MIC -> "Tekan tombol mic untuk mulai. Semua bahasa didukung lewat mesin yang kamu pilih."
-                    CaptureMode.DEVICE -> "Tekan tombol mic, izinkan sistem menangkap audio, lalu putar video atau voice note."
-                    CaptureMode.DUAL -> "Rekam mic sekaligus audio aplikasi — cocok untuk rapat online dan panggilan speaker."
+                    CaptureMode.MIC -> UiStrings.s295
+                    CaptureMode.DEVICE -> UiStrings.s296
+                    CaptureMode.DUAL -> UiStrings.s248
                 }
             },
             color = TextMid,
@@ -641,27 +642,27 @@ private fun EmptyTranscript(
 }
 
 fun languageLabel(code: String): String = when (code) {
-    "auto" -> "Otomatis"
+    "auto" -> UiStrings.s212
     "id" -> "Indonesia"
-    "en" -> "Inggris"
+    "en" -> UiStrings.s115
     "ms" -> "Melayu"
-    "ar" -> "Arab"
-    "zh" -> "Mandarin"
-    "ja" -> "Jepang"
-    "ko" -> "Korea"
-    "es" -> "Spanyol"
-    "fr" -> "Prancis"
-    "de" -> "Jerman"
-    "pt" -> "Portugis"
-    "ru" -> "Rusia"
-    "hi" -> "Hindi"
-    "th" -> "Thai"
-    "vi" -> "Vietnam"
-    "tr" -> "Turki"
-    "nl" -> "Belanda"
-    "it" -> "Italia"
-    "fil" -> "Filipino"
-    "jv" -> "Jawa"
-    "su" -> "Sunda"
+    "ar" -> UiStrings.s012
+    "zh" -> UiStrings.s163
+    "ja" -> UiStrings.s131
+    "ko" -> UiStrings.s145
+    "es" -> UiStrings.s281
+    "fr" -> UiStrings.s236
+    "de" -> UiStrings.s132
+    "pt" -> UiStrings.s235
+    "ru" -> UiStrings.s254
+    "hi" -> UiStrings.s112
+    "th" -> UiStrings.s303
+    "vi" -> UiStrings.s330
+    "tr" -> UiStrings.s314
+    "nl" -> UiStrings.s031
+    "it" -> UiStrings.s118
+    "fil" -> UiStrings.s078
+    "jv" -> UiStrings.s129
+    "su" -> UiStrings.s288
     else -> code.uppercase()
 }

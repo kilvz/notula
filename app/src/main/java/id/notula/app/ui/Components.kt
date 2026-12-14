@@ -81,6 +81,7 @@ import id.notula.app.ui.theme.VioletSoft
 import id.notula.app.util.Fmt
 import kotlin.math.abs
 import kotlin.math.sin
+import id.notula.app.core.UiStrings
 
 @Composable
 fun NotulaBackground(content: @Composable () -> Unit) {
@@ -276,7 +277,7 @@ fun RecordButton(recording: Boolean, onClick: () -> Unit) {
         ) {
             Icon(
                 imageVector = if (recording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                contentDescription = if (recording) "Berhenti" else "Mulai merekam",
+                contentDescription = if (recording) UiStrings.s038 else UiStrings.s203,
                 tint = if (recording) Coral else TextHigh,
                 modifier = Modifier.size(36.dp)
             )
