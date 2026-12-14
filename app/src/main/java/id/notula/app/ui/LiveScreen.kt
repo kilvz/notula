@@ -312,10 +312,10 @@ fun LiveScreen(
                     )
                 } else if (prefs.engine == Engine.LOCAL) {
                     InfoBanner(
-                        title = "Model lokal belum ada",
-                        body = "Unduh model Whisper sekali saja (±142 MB untuk Base). Setelah itu transkripsi berjalan offline tanpa internet.",
+                        title = UiStrings.s344,
+                        body = UiStrings.s345,
                         tone = Amber,
-                        actionLabel = "Unduh sekarang",
+                        actionLabel = UiStrings.s346,
                         onAction = onDownloadModel
                     )
                 } else {

@@ -350,4 +350,17 @@ object UiStrings {
     val s341: String get() = if (isEn) "speech to text, instantly" else "suara ke teks, langsung"
     val s342: String get() = if (isEn) "Local transcription stays on your phone. API mode sends audio chunks to your chosen provider." else "transkripsi lokal tetap di HP. Mode API mengirim potongan audio ke penyedia pilihanmu."
     val s343: String get() = if (isEn) "✓ Verified (SHA-256)" else "✓ Terverifikasi (SHA-256)"
+    // Manual entries (long literals / templates)
+    val s344: String get() = if (isEn) "Local model not available" else "Model lokal belum ada"
+    val s345: String get() = if (isEn) "Download a Whisper model once (+/-142 MB for Base). After that, transcription runs offline without internet." else "Unduh model Whisper sekali saja (±142 MB untuk Base). Setelah itu transkripsi berjalan offline tanpa internet."
+    val s346: String get() = if (isEn) "Download now" else "Unduh sekarang"
+    val s347: String get() = if (isEn) "Spoken language. This is forced to the model (Whisper, Qwen, and APIs) so short words aren't misdetected." else "Bahasa yang akan kamu ucapkan. Ini dipaksa ke model (Whisper, Qwen, dan API) supaya kata pendek tidak salah deteksi."
+    val s348: String get() = if (isEn) "Transcript language. Transcripts can be auto-translated to this language." else "Bahasa output. Transkrip bisa otomatis diterjemahkan ke bahasa ini."
+    val s349: String get() = if (isEn) "Local runs fully on your phone; APIs use the internet. Everything can be changed anytime in Settings." else "Lokal berjalan penuh di HP; API memakai internet. Semua bisa diganti kapan saja di tab Atur."
+    val s350: String get() = if (isEn) "Download a local model now, or paste your own API key. You can also skip this and set it later." else "Unduh model lokal sekarang, atau tempel API key milikmu. Bisa juga dilewati dan diatur nanti."
+    val s351: String get() = if (isEn) "Where audio is captured from: microphone, other apps' audio, or both." else "Dari mana suara ditangkap: mikrofon, audio aplikasi lain, atau keduanya."
+    val s352: String get() = if (isEn) "Microphone is required for transcripts. Other permissions can be granted now or later in Settings." else "Mikrofon wajib untuk transkrip. Izin lain bisa diberikan sekarang atau nanti di Pengaturan."
+    val s353: String get() = if (isEn) "Sound detection, speaker recognition, overlay, and transcript appearance." else "Deteksi bunyi, pengenalan pembicara, overlay, dan tampilan transkrip."
+    val s354: String get() = if (isEn) "Review your choices. Everything can be changed anytime in the Settings tab." else "Periksa pilihanmu. Semua bisa diubah kapan saja di tab Atur."
+    val s355: String get() = if (isEn) "All done. You're ready to use Notula." else "Semuanya siap. Tekan tombol di bawah untuk mulai."
 }

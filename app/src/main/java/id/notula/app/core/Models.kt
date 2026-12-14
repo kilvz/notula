@@ -102,10 +102,30 @@ enum class Engine(
     fun displayModel(model: String): String = model
 }
 
-enum class CaptureMode(val label: String, val tagline: String) {
-    MIC("Mikrofon", "Suara sekitar & panggilan speaker"),
-    DEVICE("Suara aplikasi", "Video, voice note, musik"),
-    DUAL("Mic + aplikasi", "Keduanya sekaligus")
+enum class CaptureMode {
+    MIC, DEVICE, DUAL;
+
+    val label: String
+        get() = if (java.util.Locale.getDefault().language == "id") when (this) {
+            MIC -> "Mikrofon"
+            DEVICE -> "Suara aplikasi"
+            DUAL -> "Mic + aplikasi"
+        } else when (this) {
+            MIC -> "Microphone"
+            DEVICE -> "App audio"
+            DUAL -> "Mic + app"
+        }
+
+    val tagline: String
+        get() = if (java.util.Locale.getDefault().language == "id") when (this) {
+            MIC -> "Suara sekitar & panggilan speaker"
+            DEVICE -> "Video, voice note, musik"
+            DUAL -> "Keduanya sekaligus"
+        } else when (this) {
+            MIC -> "Surrounding sound & speaker calls"
+            DEVICE -> "Video, voice notes, music"
+            DUAL -> "Both at the same time"
+        }
 }
 
 enum class CaptureStatus { IDLE, STARTING, RUNNING, ERROR }
