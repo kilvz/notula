@@ -84,7 +84,12 @@ private val STEP_TITLES = listOf(
     UiStrings.s251
 )
 
-private val STEP_SUBTITLES = listOf(
+private val isEnWizard: Boolean get() = java.util.Locale.getDefault().language != "id"
+
+private val STEP_SUBTITLES: List<String> get() = if (isEnWizard) listOf(
+    UiStrings.s347, UiStrings.s348, UiStrings.s349, UiStrings.s350,
+    UiStrings.s351, UiStrings.s352, UiStrings.s353, UiStrings.s354
+) else listOf(
     "Bahasa yang akan kamu ucapkan. Ini dipaksa ke model (Whisper, Qwen, dan API) supaya kata pendek tidak salah deteksi.",
     "Bahasa teks transkrip yang kamu baca. Transkrip bisa otomatis diterjemahkan ke sini.",
     "Lokal berjalan penuh di HP; API memakai internet. Semua bisa diganti kapan saja di tab Atur.",
@@ -183,7 +188,7 @@ fun OnboardingWizard(
             )
         }
         Spacer(Modifier.height(6.dp))
-        Text("Langkah ${step + 1} dari $total", color = TextLow, fontSize = 11.sp)
+        Text(if (isEnWizard) "Step ${step + 1} of $total" else "Langkah ${step + 1} dari $total", color = TextLow, fontSize = 11.sp)
 
         Column(
             Modifier
