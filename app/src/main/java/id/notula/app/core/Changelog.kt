@@ -6,6 +6,11 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.45", listOf(
+                "Interface fully available in English and Indonesian (automatic by device language)"
+            )
+        ),
+        Entry(
             "1.44", listOf(
                 "The whole interface is now available in English as well as Indonesian (automatic by device language)",
                 "Unit tests and stricter CI: releases can no longer ship unsigned by accident",
