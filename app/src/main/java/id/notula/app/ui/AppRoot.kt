@@ -369,7 +369,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
 
     fun importAudio() {
         if (id.notula.app.core.SessionGuard.isBusy()) {
-            toast("Hentikan transkripsi dulu untuk mengimpor file.")
+            toast(UiStrings.s365)
             return
         }
         importLauncher.launch(arrayOf("audio/*"))

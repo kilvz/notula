@@ -74,7 +74,7 @@ object ModelManager {
         val model = LocalModels.byId(id) ?: return false
         if (isInstalled(ctx, id)) return true
         if (SessionGuard.isBusy()) {
-            _progress.value = Progress(active = false, modelId = id, error = "Hentikan transkripsi dulu untuk mengunduh model.")
+            _progress.value = Progress(active = false, modelId = id, error = id.notula.app.core.UiStrings.s366)
             return false
         }
         val target = LocalModels.fileFor(ctx, id) ?: return false

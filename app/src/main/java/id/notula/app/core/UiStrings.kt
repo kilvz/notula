@@ -372,4 +372,6 @@ object UiStrings {
     val s362: String get() = if (isEn) "Sounds like: %1\$s" else "Terdengar seperti: %1\$s"
     val s363: String get() = if (isEn) "Processing %1\$s" else "Memproses %1\$s"
     val s364: String get() = if (isEn) "Delete model %1\$s?" else "Hapus model %1\$s?"
+    val s365: String get() = if (isEn) "Stop transcription first to import a file." else "Hentikan transkripsi dulu untuk mengimpor file."
+    val s366: String get() = if (isEn) "Stop transcription first to download a model." else "Hentikan transkripsi dulu untuk mengunduh model."
 }
