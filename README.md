@@ -9,7 +9,10 @@ An Android app (Kotlin + Jetpack Compose) that displays speech as text in real t
 
 ## Download
 
-Get the latest public APK from [GitHub Releases](https://github.com/kilvz/notula/releases). Free, no account needed.
+- **Google Play:** https://play.google.com/store/apps/details?id=id.notula.app
+- **Direct APK:** latest public build from [GitHub Releases](https://github.com/kilvz/notula/releases)
+
+Free, no account needed. The Play version updates through Google Play; the GitHub APK updates from GitHub Releases.
 
 ## Issues & feature requests
 
@@ -141,7 +144,7 @@ Build output APK: `app/build/outputs/apk/release/app-release.apk`.
 app/src/main/
   cpp/                     whisper.cpp + JNI (whisper_jni.cpp)
   java/id/notula/app/
-    capture/               Accessibility service + app tracker
+    capture/               App detection (Accessibility on GitHub build, Usage Access on Play build)
     core/                  models, preferences, state bus, session storage
     service/               recording & transcription foreground service
     stt/                   STT engines (local Whisper, APIs, VAD, file decoder)
@@ -162,3 +165,4 @@ If Notula helps you — following conversations, calls, classes, or videos throu
 - TensorFlow Lite / LiteRT (YAMNet sound detection) — Apache-2.0.
 - Google Fonts fonts — SIL Open Font License 1.1.
 - This app's code was created specifically for the Notula project.
+- Native libraries: whisper.cpp is vendored from source under `app/src/main/cpp/whisper.cpp`; sherpa-onnx and ONNX Runtime ship as prebuilt binaries in `app/src/main/jniLibs/` (see their upstream releases for provenance).
