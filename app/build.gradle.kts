@@ -42,8 +42,8 @@ android {
         applicationId = "id.notula.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 41
-        versionName = "1.40"
+        versionCode = 44
+        versionName = "1.43"
 
         buildConfigField("String", "GITHUB_OWNER", "\"$ghOwner\"")
         buildConfigField("String", "GITHUB_REPO", "\"$ghRepo\"")
@@ -136,4 +136,5 @@ dependencies {
     implementation("org.tensorflow:tensorflow-lite:2.16.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
 }

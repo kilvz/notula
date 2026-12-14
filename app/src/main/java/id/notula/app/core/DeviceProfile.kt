@@ -50,7 +50,15 @@ data class DeviceProfile(
 
 object DeviceDetect {
 
+    @Volatile private var cached: DeviceProfile? = null
+
+    /** Profil perangkat (di-cache: pembacaan /sys tidak diulang tiap recompose). */
     fun profile(context: Context): DeviceProfile {
+        cached?.let { return it }
+        return compute(context).also { cached = it }
+    }
+
+    private fun compute(context: Context): DeviceProfile {
         val ramGb = runCatching {
             val am = context.getSystemService(ActivityManager::class.java)
             val info = ActivityManager.MemoryInfo()

@@ -19,6 +19,7 @@ import id.notula.app.core.ModelPaths
 import id.notula.app.util.Hash
 import id.notula.app.service.DownloadService
 import java.util.concurrent.TimeUnit
+import id.notula.app.core.SessionGuard
 
 /**
  * Unduh model Qwen3-ASR 0.6B (int8) untuk sherpa-onnx.
@@ -250,6 +251,7 @@ object QwenManager {
     }
 
     fun delete(context: Context) {
+        if (SessionGuard.isBusy()) return
         dir(context).deleteRecursively()
         legacyDirs(context).forEach { runCatching { it.deleteRecursively() } }
         History.prefs.update {

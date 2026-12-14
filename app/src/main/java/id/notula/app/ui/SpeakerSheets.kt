@@ -286,7 +286,11 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         .background(Surface2)
                         .border(1.dp, Line, RoundedCornerShape(13.dp))
                         .clickable(enabled = !progress.active) {
-                            SpeakerModel.download(ctx)
+                            if (id.notula.app.core.SessionGuard.isBusy()) {
+                                Toast.makeText(ctx, "Hentikan transkripsi dulu untuk mengunduh model.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                SpeakerModel.download(ctx)
+                            }
                         }
                         .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically

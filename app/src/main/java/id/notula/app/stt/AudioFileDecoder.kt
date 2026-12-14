@@ -45,7 +45,7 @@ object AudioFileDecoder {
             require(trackIndex >= 0 && format != null) { "File ini tidak berisi audio" }
             extractor.selectTrack(trackIndex)
 
-            val mime = format.getString(MediaFormat.KEY_MIME)!!
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: error("Format audio tidak dikenal")
             val codec = MediaCodec.createDecoderByType(mime)
             codec.configure(format, null, null, 0)
             codec.start()
@@ -67,7 +67,7 @@ object AudioFileDecoder {
                 if (!inputDone) {
                     val inIdx = codec.dequeueInputBuffer(10_000)
                     if (inIdx >= 0) {
-                        val buf = codec.getInputBuffer(inIdx)!!
+                        val buf = codec.getInputBuffer(inIdx) ?: continue
                         buf.clear()
                         val size = extractor.readSampleData(buf, 0)
                         if (size < 0) {

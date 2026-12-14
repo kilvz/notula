@@ -21,6 +21,7 @@ import id.notula.app.core.History
 import id.notula.app.util.Hash
 import id.notula.app.service.DownloadService
 import java.util.concurrent.TimeUnit
+import id.notula.app.core.SessionGuard
 
 /** Unduh model Whisper (ggml) untuk pemakaian offline. */
 object ModelManager {
@@ -67,6 +68,10 @@ object ModelManager {
         cancelled = false
         val model = LocalModels.byId(id) ?: return false
         if (isInstalled(ctx, id)) return true
+        if (SessionGuard.isBusy()) {
+            _progress.value = Progress(active = false, modelId = id, error = "Hentikan transkripsi dulu untuk mengunduh model.")
+            return false
+        }
         val target = LocalModels.fileFor(ctx, id) ?: return false
         if (History.prefs.prefs.corruptModels.contains(id)) {
             target.delete()
@@ -79,7 +84,8 @@ object ModelManager {
         return try {
             val have = if (part.exists()) part.length() else 0L
             val need = total - have
-            if (need > 0 && ctx.filesDir.usableSpace < need) {
+            val spaceBase = target.parentFile ?: ctx.filesDir
+            if (need > 0 && spaceBase.usableSpace < need) {
                 error("Penyimpanan tidak cukup (butuh ${need / 1024 / 1024} MB).")
             }
             if (cancelled) error("Dibatalkan")
@@ -183,6 +189,7 @@ object ModelManager {
     }
 
     fun delete(ctx: Context, id: String) {
+        if (SessionGuard.isBusy()) return
         val model = LocalModels.byId(id) ?: return
         ModelPaths.candidates(ctx).forEach { root ->
             runCatching { File(root, model.file).delete() }

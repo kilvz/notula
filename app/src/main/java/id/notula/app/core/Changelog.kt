@@ -6,6 +6,24 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.43", listOf(
+                "Fixed: storage switching while a session is running no longer risks a crash"
+            )
+        ),
+        Entry(
+            "1.42", listOf(
+                "Fixed crashes when changing/downloading models while transcription is running — the app now asks you to stop first",
+                "Device profile is cached so tapping around during a session no longer stalls the UI",
+                "Overlay service hardened: no crash if the overlay permission is revoked or the app is in the background"
+            )
+        ),
+        Entry(
+            "1.41", listOf(
+                "Models already on disk are detected instead of downloaded again",
+                "Download free-space check now uses the actual target volume"
+            )
+        ),
+        Entry(
             "1.40", listOf(
                 "The selected language is now truly forced through to Whisper, Qwen, and the cloud APIs",
                 "Clear markers for non-speech sounds in history and exported text",
