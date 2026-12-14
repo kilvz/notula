@@ -30,6 +30,9 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v3
 
+      - name: Unit tests
+        run: gradle :app:testReleaseUnitTest
+
       - name: Build public APK
         run: gradle :app:assembleRelease -Pabi=arm64-v8a
 
@@ -37,13 +40,19 @@ jobs:
         env:
           CI_KEYSTORE_B64: ${{ secrets.CI_KEYSTORE_B64 }}
         run: |
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -n1)
           if [ -n "$CI_KEYSTORE_B64" ]; then
             echo "$CI_KEYSTORE_B64" | base64 -d > ci-keystore.jks
-            APK=$(find app/build/outputs/apk/release -name '*.apk' | head -n1)
             $ANDROID_HOME/build-tools/34.0.0/apksigner sign \
               --ks ci-keystore.jks --ks-pass pass:notula-public \
               --key-pass pass:notula-public --ks-key-alias notula "$APK"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            echo "::error::Release tag build tanpa secret CI_KEYSTORE_B64 menghasilkan APK unsigned. Aborting."
+            exit 1
+          else
+            echo "::warning::Secret CI_KEYSTORE_B64 kosong — APK tidak ditandatangani (workflow_dispatch saja)."
           fi
+          $ANDROID_HOME/build-tools/34.0.0/apksigner verify "$APK" || true
 
       - uses: softprops/action-gh-release@v2
         with:

@@ -76,12 +76,13 @@ class SpeakerIdentifier(context: Context) : Closeable {
     }
 
     private fun embedding(pcm: FloatArray): FloatArray? = runCatching {
-        val stream = extractor!!.createStream()
+        val ext = extractor ?: return@runCatching null
+        val stream = ext.createStream()
         try {
             stream.acceptWaveform(pcm, 16000)
             stream.inputFinished()
-            if (!extractor.isReady(stream)) return@runCatching null
-            VoiceStore.normalize(extractor.compute(stream))
+            if (!ext.isReady(stream)) return@runCatching null
+            VoiceStore.normalize(ext.compute(stream))
         } finally {
             stream.release()
         }

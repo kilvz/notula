@@ -41,7 +41,12 @@ class QwenLocalEngine(
                     // (sherpa-onnx membaca opsi stream "language" untuk Qwen3-ASR;
                     // versi lama mengabaikannya dengan aman).
                     if (!languageName.isNullOrBlank()) {
-                        runCatching { stream.setOption("language", languageName) }
+                        val res = runCatching { stream.setOption("language", languageName) }
+                        res.onFailure { t ->
+                            android.util.Log.w("QwenLocalEngine", "setOption language=$languageName gagal: ${t.message}")
+                        }.onSuccess {
+                            android.util.Log.d("QwenLocalEngine", "language option applied: $languageName")
+                        }
                     }
                     stream.acceptWaveform(floats, sampleRate)
                     rec.decode(stream)

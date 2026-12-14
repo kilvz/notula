@@ -4,9 +4,9 @@ import id.notula.app.stt.FileJob
 
 /** Apakah ada sesi transkripsi/berkas yang sedang berjalan. */
 object SessionGuard {
-    fun isBusy(): Boolean {
-        val st = SessionBus.status.value
-        return st == CaptureStatus.RUNNING || st == CaptureStatus.STARTING ||
-            FileJob.state.value.active
-    }
+    /** Versi murni untuk unit test. */
+    fun isBusy(status: CaptureStatus, fileJobActive: Boolean): Boolean =
+        status == CaptureStatus.RUNNING || status == CaptureStatus.STARTING || fileJobActive
+
+    fun isBusy(): Boolean = isBusy(SessionBus.status.value, FileJob.state.value.active)
 }

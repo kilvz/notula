@@ -162,4 +162,5 @@ dependencies {
     implementation("com.google.ai.edge.litert:litert:2.4.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
 }

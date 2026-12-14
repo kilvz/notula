@@ -58,8 +58,8 @@ object MemoryGuard {
             return canLoad(context, id)
         }
 
-        val preferred = if (prefs.autoModel && !prefs.bestModelId.isNullOrBlank())
-            prefs.bestModelId!! else prefs.localModelId
+        val preferred = if (prefs.autoModel) prefs.bestModelId?.takeIf { it.isNotBlank() } ?: prefs.localModelId
+            else prefs.localModelId
         val preferredIndex = ORDER.indexOf(preferred)
 
         if (preferredIndex >= 0) {

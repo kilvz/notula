@@ -89,7 +89,12 @@ object ModelManager {
         return try {
             val have = if (part.exists()) part.length() else 0L
             val need = total - have
-            if (need > 0 && ctx.filesDir.usableSpace < need) {
+            // Cek ruang di volume tujuan nyata: saat SAF, unduhan tetap
+            // men-staging di internal dulu, jadi filesDir yang relevan;
+            // selain itu periksa volume target (internal/kartu SD).
+            val spaceBase = if (ModelPaths.isSafMode()) ctx.filesDir
+                else (target.parentFile ?: ctx.filesDir)
+            if (need > 0 && spaceBase.usableSpace < need) {
                 error("Penyimpanan tidak cukup (butuh ${need / 1024 / 1024} MB).")
             }
             if (cancelled) error("Dibatalkan")

@@ -99,20 +99,27 @@ object ModelPaths {
      * supaya model yang sudah ada langsung terdeteksi setelah folder dipilih
      * (atau setelah reinstall) tanpa perlu mengunduh ulang.
      */
-    fun safDocument(context: Context, relative: String): DocumentFile? {
-        val root = safRoot(context) ?: return null
+    /** Urutan kandidat path relatif di pohon SAF (murni, bisa diuji unit test). */
+    fun safCandidatePaths(relative: String): List<List<String>> {
         val parts = relative.split('/').filter { it.isNotBlank() }
-        if (parts.isEmpty()) return null
-        walkPath(root, parts)?.let { return it }
+        if (parts.isEmpty()) return emptyList()
         val prefixes = listOf(
+            emptyList(),
             listOf("models"),
             listOf("Notula", "models"),
             listOf("notula", "models"),
             listOf("Notula"),
             listOf("notula")
         )
-        for (prefix in prefixes) {
-            walkPath(root, prefix + parts)?.let { return it }
+        return prefixes.map { it + parts }.distinct()
+    }
+
+    fun safDocument(context: Context, relative: String): DocumentFile? {
+        val root = safRoot(context) ?: return null
+        val parts = relative.split('/').filter { it.isNotBlank() }
+        if (parts.isEmpty()) return null
+        for (candidate in safCandidatePaths(relative)) {
+            walkPath(root, candidate)?.let { return it }
         }
         // Pindai satu tingkat subfolder berdasarkan nama berkas.
         val name = parts.last()
@@ -151,6 +158,11 @@ object ModelPaths {
         if (found.isNotEmpty()) {
             History.prefs.update { it.copy(verifiedModels = it.verifiedModels + found) }
         }
+        // Bersihkan salinan staging lama yang tidak lagi terdeteksi.
+        val keep = found.mapNotNull { LocalModels.byId(it)?.file }.toMutableSet()
+        History.prefs.prefs.localModelId.let { LocalModels.byId(it)?.file }?.let { keep += it }
+        keep += "speaker/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
+        pruneStagedCopies(context, keep)
         return found.size
     }
 
@@ -199,6 +211,24 @@ object ModelPaths {
     fun openNativeModel(context: Context, modelId: String): NativeHandle? {
         val file = LocalModels.byId(modelId)?.file ?: return null
         return openNative(context, file)
+    }
+
+    /**
+     * Hapus salinan staging lama di internal yang tidak lagi dipakai,
+     * agar model SAF tidak menggandakan ruang penyimpanan selamanya.
+     * Berkas yang namanya ada di [keepRelatives] (relatif terhadap root
+     * internal, mis. "ggml-base.bin") dipertahankan. Berkas `.tmp` selalu dibersihkan.
+     */
+    fun pruneStagedCopies(context: Context, keepRelatives: Set<String>) {
+        val root = internalRoot(context)
+        if (!root.exists()) return
+        root.walkTopDown().filter { it.isFile }.forEach { f ->
+            val rel = f.relativeTo(root).path
+            val staleTmp = f.name.endsWith(".tmp")
+            if (staleTmp || rel !in keepRelatives) {
+                runCatching { f.delete() }
+            }
+        }
     }
 
     /**

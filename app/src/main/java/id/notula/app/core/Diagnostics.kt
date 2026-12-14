@@ -69,7 +69,7 @@ object Diagnostics {
                 ?: return@runCatching null
             val detail = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && mine.traceInputStream != null) {
-                    mine.traceInputStream!!.bufferedReader().use { it.readText() }
+                    mine.traceInputStream?.bufferedReader()?.use { it.readText() } ?: ""
                 } else ""
             }.getOrNull().orEmpty()
             ExitInfo(

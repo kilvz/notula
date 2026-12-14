@@ -94,7 +94,8 @@ object UsageTracker {
 
     fun currentSource(context: Context): SourceApp? {
         val pkg = currentPackage(context) ?: return null
-        if (pkg == cachedPkg && cachedLabel != null) return SourceApp(pkg, cachedLabel!!)
+        val cached = cachedLabel
+        if (pkg == cachedPkg && cached != null) return SourceApp(pkg, cached)
         val label = runCatching {
             val pm = context.packageManager
             pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
