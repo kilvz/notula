@@ -22,6 +22,7 @@ import id.notula.app.util.Hash
 import id.notula.app.service.DownloadService
 import java.util.concurrent.TimeUnit
 import id.notula.app.core.SessionGuard
+import id.notula.app.core.UiStrings
 
 /** Unduh model Whisper (ggml) untuk pemakaian offline. */
 object ModelManager {
@@ -69,7 +70,7 @@ object ModelManager {
         val model = LocalModels.byId(id) ?: return false
         if (isInstalled(ctx, id)) return true
         if (SessionGuard.isBusy()) {
-            _progress.value = Progress(active = false, modelId = id, error = id.notula.app.core.UiStrings.s366)
+            _progress.value = Progress(active = false, modelId = id, error = UiStrings.s366)
             return false
         }
         val target = LocalModels.fileFor(ctx, id) ?: return false
