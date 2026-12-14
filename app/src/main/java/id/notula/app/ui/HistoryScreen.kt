@@ -68,6 +68,7 @@ import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
 import id.notula.app.util.Fmt
 import kotlinx.coroutines.launch
+import id.notula.app.core.UiStrings
 
 @Composable
 fun HistoryScreen(onBack: () -> Unit) {
@@ -85,7 +86,7 @@ fun HistoryScreen(onBack: () -> Unit) {
                 .padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Riwayat", color = TextHigh, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text(UiStrings.s252, color = TextHigh, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
             Text("${sessions.size} sesi", color = TextLow, fontSize = 12.sp)
         }
@@ -109,10 +110,10 @@ fun HistoryScreen(onBack: () -> Unit) {
                     Icon(Icons.Rounded.History, null, tint = VioletSoft, modifier = Modifier.size(30.dp))
                 }
                 Spacer(Modifier.height(14.dp))
-                Text("Belum ada rekaman", color = TextHigh, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(UiStrings.s035, color = TextHigh, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(5.dp))
                 Text(
-                    "Setiap sesi transkripsi otomatis tersimpan di sini setelah kamu menekan berhenti.",
+                    UiStrings.s277,
                     color = TextMid, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
             }
@@ -162,7 +163,7 @@ private fun SessionCard(session: Session, onClick: () -> Unit) {
             Text(" · ", color = TextLow, fontSize = 11.sp)
             Text(Fmt.duration(duration), color = TextLow, fontSize = 11.sp)
             Spacer(Modifier.weight(1f))
-            Text("Buka", color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(UiStrings.s051, color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(8.dp))
         Text(
@@ -203,18 +204,18 @@ private fun SessionDetail(
             )
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionPill("Salin", Icons.Rounded.ContentCopy, VioletSoft) {
+                ActionPill(UiStrings.s256, Icons.Rounded.ContentCopy, VioletSoft) {
                     clipboard.setText(AnnotatedString(session.plainText))
                 }
-                ActionPill("Bagikan", Icons.Rounded.Share, Mint) {
+                ActionPill(UiStrings.s018, Icons.Rounded.Share, Mint) {
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_SUBJECT, "Transkrip Notula · ${Fmt.fullStamp(session.startedAt)}")
                         putExtra(Intent.EXTRA_TEXT, session.plainText)
                     }
-                    ctx.startActivity(Intent.createChooser(send, "Bagikan transkrip"))
+                    ctx.startActivity(Intent.createChooser(send, UiStrings.s019))
                 }
-                ActionPill("Hapus", Icons.Rounded.Delete, Coral) {
+                ActionPill(UiStrings.s099, Icons.Rounded.Delete, Coral) {
                     scope.launch {
                         History.store.delete(session.id)
                         if (SessionBus.status.value == CaptureStatus.IDLE) SessionBus.clearLines()
@@ -251,7 +252,7 @@ private fun SessionDetail(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                "Bunyi non-ucap",
+                                UiStrings.s053,
                                 color = TextLow, fontSize = 9.5.sp,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))

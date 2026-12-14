@@ -82,6 +82,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import id.notula.app.core.UiStrings
 
 private const val TAB_LIVE = 0
 private const val TAB_HISTORY = 1
@@ -181,7 +182,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             }
             if (!id.notula.app.core.ModelPaths.safAccessValid(ctx)) {
                 // Izin folder hilang: jangan unduh diam-diam ke internal.
-                toast("Folder model tidak dapat diakses. Pilih ulang di Pengaturan.")
+                toast(UiStrings.s081)
                 return@LaunchedEffect
             }
         }
@@ -203,7 +204,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                         autoModel = false
                     )
                 }
-                toast("Model lokal siap — pilih mesin Lokal kapan saja")
+                toast(UiStrings.s198)
             }
             ModelManager.clearMessage()
         }
@@ -216,7 +217,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         if (result.resultCode == Activity.RESULT_OK && data != null) {
             CaptureService.start(ctx, result.resultCode, data)
         } else {
-            toast("Izin audio aplikasi dibatalkan")
+            toast(UiStrings.s120)
         }
     }
 
@@ -227,12 +228,12 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         val needsDevice = prefs.mode != CaptureMode.MIC
         if (needsDevice) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                toast("Audio aplikasi butuh Android 10 ke atas. Pakai mode Mikrofon.")
+                toast(UiStrings.s016)
                 return
             }
             val mgr = ctx.getSystemService(MediaProjectionManager::class.java)
             if (mgr == null) {
-                toast("Perangkat ini tidak mendukung tangkapan audio")
+                toast(UiStrings.s222)
                 return
             }
             runCatching { projectionLauncher.launch(mgr.createScreenCaptureIntent()) }
@@ -258,7 +259,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             History.prefs.update { it.copy(overlayEnabled = true) }
             OverlayService.start(ctx)
         } else {
-            toast("Izin overlay belum diberikan")
+            toast(UiStrings.s123)
         }
     }
 
@@ -308,7 +309,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
         if (grants[Manifest.permission.RECORD_AUDIO] == true) launchCapture()
-        else toast("Izin mikrofon diperlukan untuk transkripsi")
+        else toast(UiStrings.s122)
     }
 
     fun start() {
@@ -320,8 +321,8 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             tab = TAB_SETTINGS
             toast(
                 when (prefs.engine) {
-                    Engine.LOCAL -> "Unduh model lokal dulu"
-                    Engine.QWEN -> "Unduh model Qwen dulu (eksperimental)"
+                    Engine.LOCAL -> UiStrings.s323
+                    Engine.QWEN -> UiStrings.s322
                     else -> "Isi API key ${prefs.engine.title} dulu"
                 }
             )
@@ -329,7 +330,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         }
         choice.message?.let { toast(it) }
         if (prefs.engine == Engine.ANDROID && prefs.mode != CaptureMode.MIC) {
-            toast("Engine Android hanya untuk mikrofon — pilih Whisper atau API")
+            toast(UiStrings.s076)
             tab = TAB_SETTINGS
             return
         }
@@ -361,7 +362,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
                 if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
             }
-        }.getOrNull() ?: "file audio"
+        }.getOrNull() ?: UiStrings.s336
         FileJob.start(ctx, uri, name)
         tab = TAB_LIVE
     }
@@ -381,18 +382,18 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                     ctx.contentResolver.openInputStream(uri)?.use { input ->
                         target.outputStream().use { out -> input.copyTo(out) }
                     }
-                    if (target.length() < 1_000_000) error("Berkas terlalu kecil")
+                    if (target.length() < 1_000_000) error(UiStrings.s045)
                     History.prefs.update { it.copy(customModelPath = target.absolutePath, localModelId = "custom", autoModel = false, engine = Engine.LOCAL) }
                     true
                 }.getOrElse { false }
             }
-            toast(if (ok) "Model kustom diimpor" else "Gagal mengimpor model")
+            toast(if (ok) UiStrings.s195 else UiStrings.s087)
         }
     }
 
     fun pickCustomModel() {
         if (id.notula.app.core.SessionGuard.isBusy()) {
-            toast("Hentikan transkripsi dulu untuk mengimpor model.")
+            toast(UiStrings.s107)
             return
         }
         modelImportLauncher.launch(arrayOf("*/*"))
@@ -493,9 +494,9 @@ private fun isUnmetered(context: android.content.Context): Boolean = runCatching
 @Composable
 private fun BottomNav(current: Int, onSelect: (Int) -> Unit) {
     val items = listOf(
-        Triple(TAB_LIVE, "Transkrip", Icons.Rounded.Mic),
-        Triple(TAB_HISTORY, "Riwayat", Icons.Rounded.History),
-        Triple(TAB_SETTINGS, "Atur", Icons.Rounded.Settings)
+        Triple(TAB_LIVE, UiStrings.s308, Icons.Rounded.Mic),
+        Triple(TAB_HISTORY, UiStrings.s252, Icons.Rounded.History),
+        Triple(TAB_SETTINGS, UiStrings.s014, Icons.Rounded.Settings)
     )
     Row(
         Modifier

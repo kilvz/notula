@@ -70,6 +70,7 @@ import id.notula.app.ui.theme.VioletSoft
 import id.notula.app.util.toImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import id.notula.app.core.UiStrings
 
 data class InstalledApp(val pkg: String, val label: String)
 
@@ -147,16 +148,16 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
         contentColor = TextHigh
     ) {
         Column(Modifier.padding(horizontal = 16.dp)) {
-            Text("Sumber aplikasi", color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            Text(UiStrings.s286, color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Pilih aplikasi yang audionya ingin ditranskrip. Kosong = semua aplikasi.",
+                UiStrings.s228,
                 color = TextLow, fontSize = 11.5.sp
             )
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Cari aplikasi…", fontSize = 13.sp) },
+                placeholder = { Text(UiStrings.s060, fontSize = 13.sp) },
                 leadingIcon = { Icon(Icons.Rounded.Search, null, tint = TextLow, modifier = Modifier.size(18.dp)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -176,7 +177,7 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
                 )
                 if (prefs.selectedApps.isNotEmpty()) {
                     Text(
-                        "Bersihkan",
+                        UiStrings.s047,
                         color = TextMid, fontSize = 12.sp,
                         modifier = Modifier.clickable {
                             History.prefs.update { it.copy(selectedApps = emptySet()) }
@@ -256,11 +257,11 @@ fun FontSheet(prefs: Prefs, onDismiss: () -> Unit) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Tipografi transkrip", color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                    Text("Pilih huruf, atur ukuran dan spasinya.", color = TextLow, fontSize = 11.5.sp)
+                    Text(UiStrings.s307, color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Text(UiStrings.s229, color = TextLow, fontSize = 11.5.sp)
                 }
                 Icon(
-                    Icons.Rounded.Close, "Tutup", tint = TextMid,
+                    Icons.Rounded.Close, UiStrings.s315, tint = TextMid,
                     modifier = Modifier.size(20.dp).clickable { onDismiss() }
                 )
             }
@@ -275,7 +276,7 @@ fun FontSheet(prefs: Prefs, onDismiss: () -> Unit) {
                     .padding(16.dp)
             ) {
                 Text(
-                    "Halo! Ini contoh transkrip suara kamu.",
+                    UiStrings.s097,
                     color = TextHigh,
                     fontSize = prefs.fontSize.sp,
                     fontFamily = Fonts.family(prefs.fontId),
@@ -326,25 +327,25 @@ fun FontSheet(prefs: Prefs, onDismiss: () -> Unit) {
 
             Spacer(Modifier.height(10.dp))
             SliderRow(
-                label = "Ukuran",
+                label = UiStrings.s318,
                 value = prefs.fontSize,
                 range = 13f..40f,
                 valueText = "${prefs.fontSize.toInt()} sp"
             ) { v -> History.prefs.update { it.copy(fontSize = v) } }
             SliderRow(
-                label = "Ketebalan",
+                label = UiStrings.s143,
                 value = prefs.fontWeight.toFloat(),
                 range = 300f..700f,
                 valueText = "${prefs.fontWeight}"
             ) { v -> History.prefs.update { it.copy(fontWeight = (v / 50).toInt() * 50) } }
             SliderRow(
-                label = "Jarak huruf",
+                label = UiStrings.s128,
                 value = prefs.letterSpacing,
                 range = -0.5f..2.5f,
                 valueText = String.format("%.1f", prefs.letterSpacing)
             ) { v -> History.prefs.update { it.copy(letterSpacing = v) } }
             SliderRow(
-                label = "Tinggi baris",
+                label = UiStrings.s305,
                 value = prefs.lineHeight,
                 range = 1.0f..2.0f,
                 valueText = String.format("%.2f", prefs.lineHeight)

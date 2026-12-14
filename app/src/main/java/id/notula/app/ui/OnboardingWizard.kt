@@ -66,6 +66,7 @@ import id.notula.app.ui.theme.TextLow
 import id.notula.app.ui.theme.TextMid
 import id.notula.app.ui.theme.VioletSoft
 import java.util.Locale
+import id.notula.app.core.UiStrings
 
 private val AUDIO_LANGS = listOf(
     "auto", "id", "en", "ms", "ar", "zh", "ja", "ko", "es", "fr",
@@ -73,14 +74,14 @@ private val AUDIO_LANGS = listOf(
 )
 
 private val STEP_TITLES = listOf(
-    "Bahasa audio",
-    "Bahasa output",
-    "Mesin transkripsi",
-    "Model & API key",
-    "Sumber suara",
-    "Izin aplikasi",
-    "Fitur & tampilan",
-    "Ringkasan"
+    UiStrings.s021,
+    UiStrings.s023,
+    UiStrings.s184,
+    UiStrings.s192,
+    UiStrings.s287,
+    UiStrings.s119,
+    UiStrings.s080,
+    UiStrings.s251
 )
 
 private val STEP_SUBTITLES = listOf(
@@ -146,11 +147,11 @@ fun OnboardingWizard(
     ) {
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Selamat datang di Notula", color = VioletSoft, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(UiStrings.s266, color = VioletSoft, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
             if (step < total - 1) {
                 Text(
-                    "Lewati wizard",
+                    UiStrings.s155,
                     color = TextLow,
                     fontSize = 12.sp,
                     modifier = Modifier
@@ -219,7 +220,7 @@ fun OnboardingWizard(
         ) {
             if (step > 0) {
                 Text(
-                    "Kembali",
+                    UiStrings.s137,
                     color = TextMid,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -244,7 +245,7 @@ fun OnboardingWizard(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    if (step == total - 1) "Selesai — mulai menggunakan Notula" else "Lanjut",
+                    if (step == total - 1) UiStrings.s267 else UiStrings.s149,
                     color = Color(0xFF0B0B12),
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Bold
@@ -257,7 +258,7 @@ fun OnboardingWizard(
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun AudioLanguageStep(prefs: Prefs) {
-    SectionCard(title = "Bahasa yang diucapkan", accent = Mint) {
+    SectionCard(title = UiStrings.s025, accent = Mint) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             AUDIO_LANGS.forEach { code ->
                 WizardChip(
@@ -278,9 +279,9 @@ private fun AudioLanguageStep(prefs: Prefs) {
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun OutputLanguageStep(prefs: Prefs) {
-    SectionCard(title = "Bahasa teks transkrip", subtitle = "Transkrip diterjemahkan ke bahasa ini.", accent = Mint) {
+    SectionCard(title = UiStrings.s024, subtitle = UiStrings.s309, accent = Mint) {
         val langs = listOf(
-            "same" to "Sama dengan audio",
+            "same" to UiStrings.s258,
             "id" to "Indonesia",
             "en" to "English",
             "ms" to "Melayu"
@@ -297,19 +298,19 @@ private fun OutputLanguageStep(prefs: Prefs) {
         if (prefs.outputLanguage != "same") {
             Spacer(Modifier.height(12.dp))
             WizardSwitchRow(
-                title = "Selalu terjemahkan",
-                subtitle = "Jika mati: hanya aksara non-Latin yang diterjemahkan",
+                title = UiStrings.s265,
+                subtitle = UiStrings.s133,
                 checked = prefs.translateAlways,
                 onChange = { v -> History.prefs.update { it.copy(translateAlways = v) } }
             )
             Spacer(Modifier.height(10.dp))
-            Text("Mesin terjemahan", color = TextMid, fontSize = 11.5.sp)
+            Text(UiStrings.s183, color = TextMid, fontSize = 11.5.sp)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 listOf(
-                    "auto" to "Otomatis",
-                    "google" to "Google (online)",
-                    "mlkit" to "ML Kit (offline)"
+                    "auto" to UiStrings.s212,
+                    "google" to UiStrings.s094,
+                    "mlkit" to UiStrings.s162
                 ).forEach { (id, label) ->
                     WizardChip(
                         label = label,
@@ -332,7 +333,7 @@ private fun OutputLanguageStep(prefs: Prefs) {
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "Paksa bahasa audio: " + when (prefs.outputLanguage) {
+                UiStrings.s216 + when (prefs.outputLanguage) {
                     "en" -> "English"
                     "ms" -> "Melayu"
                     else -> "Indonesia"
@@ -350,7 +351,7 @@ private fun OutputLanguageStep(prefs: Prefs) {
 
 @Composable
 private fun EngineStep(prefs: Prefs) {
-    SectionCard(title = "Pilih mesin transkripsi", accent = Mint) {
+    SectionCard(title = UiStrings.s230, accent = Mint) {
         val engines = Engine.entries.filter { it != Engine.QWEN }
         engines.forEach { engine ->
             val active = prefs.engine == engine || (engine == Engine.LOCAL && prefs.engine == Engine.QWEN)
@@ -374,7 +375,7 @@ private fun EngineStep(prefs: Prefs) {
                     Text(engine.blurb, color = TextLow, fontSize = 11.sp)
                 }
                 if (active) {
-                    Text("Dipakai", color = Mint, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(UiStrings.s074, color = Mint, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -453,7 +454,7 @@ private fun ModelStep(
 @Composable
 private fun SourceStep(prefs: Prefs, onOpenApps: () -> Unit) {
     val ctx = LocalContext.current
-    SectionCard(title = "Sumber suara", subtitle = "Mic, audio aplikasi lain, atau keduanya.", accent = Mint) {
+    SectionCard(title = UiStrings.s287, subtitle = UiStrings.s186, accent = Mint) {
         ModeChips(
             selected = prefs.mode,
             onSelect = { m -> History.prefs.update { it.copy(mode = m) } }
@@ -462,7 +463,7 @@ private fun SourceStep(prefs: Prefs, onOpenApps: () -> Unit) {
         Text(prefs.mode.tagline, color = TextLow, fontSize = 11.sp)
         Spacer(Modifier.height(14.dp))
         WizardSwitchRow(
-            title = "Batasi ke aplikasi tertentu",
+            title = UiStrings.s030,
             subtitle = "Hanya transkripsikan audio dari aplikasi yang dipilih",
             checked = prefs.filterApps,
             onChange = { v -> History.prefs.update { it.copy(filterApps = v) } }
@@ -476,7 +477,7 @@ private fun SourceStep(prefs: Prefs, onOpenApps: () -> Unit) {
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "Pilih aplikasi",
+                UiStrings.s227,
                 color = Mint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
                     .clip(RoundedCornerShape(9.dp))
@@ -496,7 +497,7 @@ private fun SourceStep(prefs: Prefs, onOpenApps: () -> Unit) {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Buka pengaturan deteksi aplikasi",
+            UiStrings.s052,
             color = VioletSoft, fontSize = 12.sp,
             modifier = Modifier.clickable {
                 runCatching {
@@ -524,25 +525,25 @@ private fun PermissionStep(permTick: Int, onRequestPermissions: () -> Unit) {
         PackageManager.PERMISSION_GRANTED
     val overlayGranted = Settings.canDrawOverlays(ctx)
 
-    SectionCard(title = "Izin aplikasi", subtitle = "Mikrofon wajib. Izin lain bersifat opsional.", accent = Mint) {
+    SectionCard(title = UiStrings.s119, subtitle = UiStrings.s187, accent = Mint) {
         WizardPermRow(
             title = "Mikrofon",
             granted = micGranted,
-            actionLabel = "Berikan",
+            actionLabel = UiStrings.s042,
             onAction = onRequestPermissions
         )
         if (Build.VERSION.SDK_INT >= 33) {
             WizardPermRow(
-                title = "Notifikasi",
+                title = UiStrings.s208,
                 granted = notifGranted,
-                actionLabel = "Berikan",
+                actionLabel = UiStrings.s042,
                 onAction = onRequestPermissions
             )
         }
         WizardPermRow(
-            title = "Tampil di atas aplikasi (overlay)",
+            title = UiStrings.s289,
             granted = overlayGranted,
-            actionLabel = "Berikan",
+            actionLabel = UiStrings.s042,
             onAction = {
                 runCatching {
                     ctx.startActivity(
@@ -565,9 +566,9 @@ private fun PermissionStep(permTick: Int, onRequestPermissions: () -> Unit) {
 
 @Composable
 private fun FeaturesStep(prefs: Prefs) {
-    SectionCard(title = "Deteksi bunyi", accent = Amber) {
+    SectionCard(title = UiStrings.s068, accent = Amber) {
         WizardSwitchRow(
-            title = "Aktifkan deteksi bunyi",
+            title = UiStrings.s009,
             subtitle = "Berjalan di perangkat (YAMNet): hujan, benturan, tepuk tangan ditandai sebagai bunyi non-ucapan.",
             checked = prefs.soundDetection,
             accent = Amber,
@@ -576,25 +577,25 @@ private fun FeaturesStep(prefs: Prefs) {
         if (prefs.soundDetection) {
             Spacer(Modifier.height(6.dp))
             SliderRow(
-                label = "Sensitivitas",
+                label = UiStrings.s273,
                 value = prefs.soundThreshold,
                 range = 0.2f..0.7f,
                 valueText = "${(prefs.soundThreshold * 100).toInt()}%"
             ) { v -> History.prefs.update { it.copy(soundThreshold = v) } }
         }
     }
-    SectionCard(title = "Pembicara", accent = Mint) {
+    SectionCard(title = UiStrings.s218, accent = Mint) {
         WizardSwitchRow(
-            title = "Kenali pembicara",
-            subtitle = "Label suara pria/wanita dari pitch; nama muncul bila profilnya tersimpan.",
+            title = UiStrings.s139,
+            subtitle = UiStrings.s148,
             checked = prefs.speakerId,
             onChange = { v -> History.prefs.update { it.copy(speakerId = v) } }
         )
         if (prefs.speakerId) {
             Spacer(Modifier.height(10.dp))
             WizardSwitchRow(
-                title = "Kelompokkan pembicara tak dikenal",
-                subtitle = "Beri label Pria 1, Wanita 2, … agar bisa dibedakan lalu dinamai.",
+                title = UiStrings.s136,
+                subtitle = UiStrings.s040,
                 checked = prefs.diarize,
                 onChange = { v -> History.prefs.update { it.copy(diarize = v) } }
             )
@@ -602,38 +603,38 @@ private fun FeaturesStep(prefs: Prefs) {
         if (prefs.speakerId && prefs.diarize) {
             Spacer(Modifier.height(8.dp))
             SliderRow(
-                label = "Kepekaan pengelompokan",
+                label = UiStrings.s141,
                 value = prefs.diarizeThreshold,
                 range = 0.25f..0.65f,
                 valueText = "${(prefs.diarizeThreshold * 100).toInt()}%"
             ) { v -> History.prefs.update { it.copy(diarizeThreshold = v) } }
         }
     }
-    SectionCard(title = "Overlay & tampilan", accent = Mint) {
+    SectionCard(title = UiStrings.s213, accent = Mint) {
         WizardSwitchRow(
-            title = "Caption mengambang (overlay)",
-            subtitle = "Tampilkan transkrip di atas film, video, atau aplikasi lain. Butuh izin overlay.",
+            title = UiStrings.s058,
+            subtitle = UiStrings.s293,
             checked = prefs.overlayEnabled,
             onChange = { v -> History.prefs.update { it.copy(overlayEnabled = v) } }
         )
         Spacer(Modifier.height(10.dp))
         WizardSwitchRow(
-            title = "Tampilkan waktu",
-            subtitle = "Stempel waktu di setiap baris transkrip",
+            title = UiStrings.s294,
+            subtitle = UiStrings.s282,
             checked = prefs.showTimestamps,
             onChange = { v -> History.prefs.update { it.copy(showTimestamps = v) } }
         )
         Spacer(Modifier.height(10.dp))
         WizardSwitchRow(
-            title = "Gulir otomatis",
-            subtitle = "Selalu ikuti baris terbaru",
+            title = UiStrings.s096,
+            subtitle = UiStrings.s264,
             checked = prefs.autoScroll,
             onChange = { v -> History.prefs.update { it.copy(autoScroll = v) } }
         )
         Spacer(Modifier.height(10.dp))
         WizardSwitchRow(
-            title = "Layar tetap menyala",
-            subtitle = "Saat merekam berlangsung",
+            title = UiStrings.s152,
+            subtitle = UiStrings.s255,
             checked = prefs.keepScreenOn,
             onChange = { v -> History.prefs.update { it.copy(keepScreenOn = v) } }
         )
@@ -643,25 +644,25 @@ private fun FeaturesStep(prefs: Prefs) {
 @Composable
 private fun SummaryStep(prefs: Prefs) {
     val ctx = LocalContext.current
-    SectionCard(title = "Pilihanmu", accent = Mint) {
+    SectionCard(title = UiStrings.s233, accent = Mint) {
         val rows = listOf(
-            "Bahasa audio" to languageLabel(prefs.language),
-            "Bahasa output" to when (prefs.outputLanguage) {
-                "same" -> "Sama dengan audio"
+            UiStrings.s021 to languageLabel(prefs.language),
+            UiStrings.s023 to when (prefs.outputLanguage) {
+                "same" -> UiStrings.s258
                 "en" -> "English"
                 "ms" -> "Melayu"
                 else -> "Indonesia"
             },
-            "Mesin" to prefs.engine.title,
-            "Model lokal" to if (prefs.engine == Engine.LOCAL || prefs.engine == Engine.QWEN) {
+            UiStrings.s179 to prefs.engine.title,
+            UiStrings.s196 to if (prefs.engine == Engine.LOCAL || prefs.engine == Engine.QWEN) {
                 if (prefs.engine == Engine.QWEN) "Qwen3-ASR" else prefs.localModelLabel
             } else "—",
-            "Sumber suara" to prefs.mode.label,
+            UiStrings.s287 to prefs.mode.label,
             "Filter aplikasi" to if (prefs.filterApps) {
                 if (prefs.selectedApps.isEmpty()) "Aktif (semua aplikasi)" else "Aktif (${prefs.selectedApps.size} aplikasi)"
             } else "Nonaktif",
-            "Deteksi bunyi" to if (prefs.soundDetection) "Aktif" else "Nonaktif",
-            "Kenali pembicara" to if (prefs.speakerId) "Aktif" else "Nonaktif",
+            UiStrings.s068 to if (prefs.soundDetection) "Aktif" else "Nonaktif",
+            UiStrings.s139 to if (prefs.speakerId) "Aktif" else "Nonaktif",
             "Overlay" to if (prefs.overlayEnabled) "Aktif" else "Nonaktif"
         )
         rows.forEach { (label, value) ->
@@ -676,7 +677,7 @@ private fun SummaryStep(prefs: Prefs) {
         Text(
             when {
                 prefs.engine == Engine.LOCAL && !localReady ->
-                    "Model lokal belum terunduh — pengunduhan dimulai otomatis setelah wizard selesai."
+                    UiStrings.s197
                 prefs.engine.needsKey && prefs.keyOf(prefs.engine).isBlank() ->
                     "API key ${prefs.engine.title} belum diisi — kamu akan diarahkan ke Pengaturan bila mencoba merekam."
                 else -> "Semuanya siap. Tekan tombol di bawah untuk mulai."
@@ -755,7 +756,7 @@ private fun WizardPermRow(title: String, granted: Boolean, actionLabel: String, 
         Column(Modifier.weight(1f)) {
             Text(title, color = TextHigh, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
             Text(
-                if (granted) "Diberikan" else "Belum diberikan",
+                if (granted) UiStrings.s072 else UiStrings.s037,
                 color = if (granted) Mint else Amber,
                 fontSize = 11.sp
             )

@@ -77,9 +77,10 @@ import id.notula.app.ui.theme.VioletSoft
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import id.notula.app.core.UiStrings
 
 /**
- * Isi kartu "Lokal" di Pengaturan: model Whisper + Qwen3-ASR dalam satu tempat,
+ * Isi kartu UiStrings.s158 di Pengaturan: model Whisper + Qwen3-ASR dalam satu tempat,
  * muncul saat mesin Lokal (atau Qwen) dipilih.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -107,7 +108,7 @@ fun LocalModelsCard(
     // engine native crash (berkas dipakai/diganti). Minta berhenti dulu.
     fun guarded(action: () -> Unit) {
         if (sessionBusy) {
-            Toast.makeText(ctx, "Hentikan transkripsi dulu untuk mengubah model.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
         } else {
             action()
         }
@@ -165,16 +166,16 @@ fun LocalModelsCard(
     val profile = remember(ctx) { id.notula.app.core.DeviceDetect.profile(ctx) }
 
     SectionCard(
-        title = "Lokal · Whisper & Qwen",
-        subtitle = "Pilih satu model (Whisper atau Qwen). Radio = dipakai, Hapus = buang berkas.",
+        title = UiStrings.s160,
+        subtitle = UiStrings.s232,
         accent = Mint
     ) {
         Text(
             when {
-                prefs.engine == Engine.QWEN && QwenManager.isInstalled(ctx) -> "Mesin aktif: Qwen3-ASR"
+                prefs.engine == Engine.QWEN && QwenManager.isInstalled(ctx) -> UiStrings.s181
                 prefs.engine == Engine.LOCAL -> "Mesin aktif: Whisper " +
                     (LocalModels.byId(prefs.localModelId)?.title ?: prefs.localModelId)
-                else -> "Mesin lokal: pilih radio di bawah"
+                else -> UiStrings.s182
             },
             color = Mint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold
         )
@@ -189,7 +190,7 @@ fun LocalModelsCard(
                 .padding(10.dp)
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Perangkat terdeteksi", color = TextHigh, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(UiStrings.s223, color = TextHigh, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                 Text(profile.summary(), color = TextLow, fontSize = 10.sp, lineHeight = 14.sp)
                 Text(profile.reason(), color = Mint, fontSize = 10.sp)
             }
@@ -204,10 +205,10 @@ fun LocalModelsCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Penyimpanan model", color = TextHigh, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(UiStrings.s220, color = TextHigh, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     when {
-                        publicStorage -> "Publik: /Notula/models — aman saat update/reinstall"
+                        publicStorage -> UiStrings.s241
                         BuildConfig.PLAY && prefs.storageChoice == "saf" ->
                             "Folder pilihan: ${safFolderName ?: "—"} — tetap ada saat uninstall"
                         BuildConfig.PLAY && prefs.storageChoice == "external" ->
@@ -222,7 +223,7 @@ fun LocalModelsCard(
             }
             if (!publicStorage && !BuildConfig.PLAY) {
                 Text(
-                    "Izinkan",
+                    UiStrings.s124,
                     color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -247,17 +248,17 @@ fun LocalModelsCard(
         }
         if (BuildConfig.PLAY) {
             Spacer(Modifier.height(10.dp))
-            Text("Lokasi penyimpanan model", color = TextHigh, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(UiStrings.s161, color = TextHigh, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             StorageChoiceRow(
-                title = "Internal aplikasi",
-                subtitle = "Di folder data aplikasi (default).",
+                title = UiStrings.s117,
+                subtitle = UiStrings.s070,
                 selected = prefs.storageChoice == "internal"
             ) {
                 History.prefs.update { it.copy(storageChoice = "internal") }
             }
             StorageChoiceRow(
-                title = "Kartu SD (folder aplikasi)",
+                title = UiStrings.s134,
                 subtitle = "Di Android/data aplikasi ini — terlihat dari PC, tetap ada saat update (hilang bila di-uninstall).",
                 selected = prefs.storageChoice == "external"
             ) {
@@ -286,7 +287,7 @@ fun LocalModelsCard(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Pindai ulang folder",
+                        UiStrings.s234,
                         color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(9.dp))
@@ -384,7 +385,7 @@ fun LocalModelsCard(
         Spacer(Modifier.height(8.dp))
 
         Text(
-            "Ketuk radio untuk memilih model. Tahan baris atau ketuk Hapus untuk menghapus (ada konfirmasi).",
+            UiStrings.s144,
             color = TextLow, fontSize = 10.sp, lineHeight = 14.sp
         )
         Spacer(Modifier.height(6.dp))
@@ -447,7 +448,7 @@ fun LocalModelsCard(
                         if (selected) {
                             Spacer(Modifier.width(7.dp))
                             Text(
-                                "AKTIF",
+                                UiStrings.s003,
                                 color = Mint,
                                 fontSize = 8.sp,
                                 fontWeight = FontWeight.Bold,
@@ -460,9 +461,9 @@ fun LocalModelsCard(
                     }
                     Text(m.note, color = TextLow, fontSize = 11.sp)
                     if (corrupt) {
-                        Text("Checksum tidak cocok — unduh ulang", color = Coral, fontSize = 10.sp)
+                        Text(UiStrings.s062, color = Coral, fontSize = 10.sp)
                     } else if (verified && installed) {
-                        Text("✓ Terverifikasi (SHA-256)", color = Mint, fontSize = 9.5.sp)
+                        Text(UiStrings.s343, color = Mint, fontSize = 9.5.sp)
                     } else if (partial) {
                         Text(
                             "Terputus: ${ModelManager.partialBytes(ctx, m.id) / 1024 / 1024} MB — bisa dilanjutkan",
@@ -470,7 +471,7 @@ fun LocalModelsCard(
                         )
                     }
                     if (installed && !MemoryGuard.canLoad(ctx, m.id)) {
-                        Text("RAM tidak cukup saat ini", color = Coral, fontSize = 10.sp)
+                        Text(UiStrings.s245, color = Coral, fontSize = 10.sp)
                     }
                     if (downloading) {
                         Spacer(Modifier.height(6.dp))
@@ -494,7 +495,7 @@ fun LocalModelsCard(
                 Spacer(Modifier.width(12.dp))
                 when {
                     corrupt -> Text(
-                        "Unduh ulang",
+                        UiStrings.s327,
                         color = Amber,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -505,7 +506,7 @@ fun LocalModelsCard(
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     )
                     partial -> Text(
-                        "Lanjutkan",
+                        UiStrings.s150,
                         color = Amber,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -516,7 +517,7 @@ fun LocalModelsCard(
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     )
                     downloading -> Text(
-                        "Batal",
+                        UiStrings.s029,
                         color = Coral,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -526,7 +527,7 @@ fun LocalModelsCard(
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     )
                     installed -> Text(
-                        "Hapus",
+                        UiStrings.s099,
                         color = Coral,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -537,7 +538,7 @@ fun LocalModelsCard(
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                     else -> Text(
-                        "Unduh",
+                        UiStrings.s321,
                         color = VioletSoft,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -577,7 +578,7 @@ fun LocalModelsCard(
                     Text("Qwen3-ASR", color = if (qwenInstalled) TextHigh else TextMid, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "Eksperimental",
+                        UiStrings.s075,
                         color = Amber, fontSize = 8.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(5.dp))
@@ -587,7 +588,7 @@ fun LocalModelsCard(
                     if (qwenSelected) {
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "AKTIF",
+                            UiStrings.s003,
                             color = Amber, fontSize = 8.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(5.dp))
@@ -601,9 +602,9 @@ fun LocalModelsCard(
                     color = TextLow, fontSize = 11.sp
                 )
                 if (qwenCorrupt) {
-                    Text("Checksum tidak cocok — unduh ulang", color = Coral, fontSize = 10.sp)
+                    Text(UiStrings.s062, color = Coral, fontSize = 10.sp)
                 } else if (qwenVerified && qwenInstalled) {
-                    Text("✓ Terverifikasi (SHA-256)", color = Mint, fontSize = 9.5.sp)
+                    Text(UiStrings.s343, color = Mint, fontSize = 9.5.sp)
                 }
                 if (qwenSelected) {
                     // badge AKTIF sudah ditampilkan di atas
@@ -624,7 +625,7 @@ fun LocalModelsCard(
                     color = Amber, fontSize = 11.5.sp
                 )
                 qwenCorrupt -> Text(
-                    "Unduh ulang",
+                    UiStrings.s327,
                     color = Amber, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(9.dp))
@@ -633,7 +634,7 @@ fun LocalModelsCard(
                         .padding(horizontal = 10.dp, vertical = 8.dp)
                 )
                 qwenInstalled -> Text(
-                    "Hapus",
+                    UiStrings.s099,
                     color = Coral, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(9.dp))
@@ -642,7 +643,7 @@ fun LocalModelsCard(
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
                 QwenManager.isSupported(ctx) -> Text(
-                    if (qwenPartial) "Lanjutkan" else "Unduh",
+                    if (qwenPartial) UiStrings.s150 else UiStrings.s321,
                     color = Amber, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(9.dp))
@@ -651,7 +652,7 @@ fun LocalModelsCard(
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
                 else -> Text(
-                    if (!QwenManager.isArm64()) "Butuh arm64" else "RAM kurang",
+                    if (!QwenManager.isArm64()) UiStrings.s054 else UiStrings.s244,
                     color = TextLow, fontSize = 10.5.sp
                 )
             }
@@ -676,7 +677,7 @@ fun LocalModelsCard(
                     color = TextLow, fontSize = 10.sp, modifier = Modifier.weight(1f)
                 )
                 Text(
-                    "Batal", color = Coral, fontSize = 11.sp,
+                    UiStrings.s029, color = Coral, fontSize = 11.sp,
                     modifier = Modifier.clickable { QwenManager.cancel() }.padding(6.dp)
                 )
             }
@@ -700,10 +701,10 @@ fun LocalModelsCard(
             Icon(Icons.Rounded.UploadFile, null, tint = Mint, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))
             Column {
-                Text("Impor model .bin lain", color = TextHigh, fontSize = 12.5.sp)
+                Text(UiStrings.s114, color = TextHigh, fontSize = 12.5.sp)
                 Text(
                     prefs.customModelPath?.let { "Aktif: ${it.substringAfterLast('/')}" }
-                        ?: "GGML dari whisper.cpp, model fine-tune, dll.",
+                        ?: UiStrings.s083,
                     color = TextLow, fontSize = 10.5.sp
                 )
             }
@@ -739,10 +740,10 @@ fun LocalModelsCard(
                     }
                     deleteRequest = null
                     modelsRev++
-                }) { Text("Hapus", color = Coral) }
+                }) { Text(UiStrings.s099, color = Coral) }
             },
             dismissButton = {
-                TextButton(onClick = { deleteRequest = null }) { Text("Batal") }
+                TextButton(onClick = { deleteRequest = null }) { Text(UiStrings.s029) }
             },
             containerColor = id.notula.app.ui.theme.Surface1
         )
@@ -751,8 +752,8 @@ fun LocalModelsCard(
     if (confirmQwenDelete) {
         AlertDialog(
             onDismissRequest = { confirmQwenDelete = false },
-            title = { Text("Hapus model Qwen?") },
-            text = { Text("Berkas ±941 MB akan dihapus. Kamu bisa mengunduhnya lagi nanti.") },
+            title = { Text(UiStrings.s100) },
+            text = { Text(UiStrings.s046) },
             confirmButton = {
                 TextButton(onClick = {
                     QwenManager.delete(ctx)
@@ -760,10 +761,10 @@ fun LocalModelsCard(
                         History.prefs.update { it.copy(engine = Engine.LOCAL) }
                     }
                     confirmQwenDelete = false
-                }) { Text("Hapus", color = Coral) }
+                }) { Text(UiStrings.s099, color = Coral) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmQwenDelete = false }) { Text("Batal") }
+                TextButton(onClick = { confirmQwenDelete = false }) { Text(UiStrings.s029) }
             },
             containerColor = id.notula.app.ui.theme.Surface1
         )

@@ -48,25 +48,26 @@ import id.notula.app.ui.theme.TextLow
 import id.notula.app.ui.theme.TextMid
 import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
+import id.notula.app.core.UiStrings
 
 private val swatches = listOf(
-    "Putih" to 0xFFFFFFFF.toInt(),
+    UiStrings.s243 to 0xFFFFFFFF.toInt(),
     "Mint" to 0xFF6EE7C8.toInt(),
-    "Kuning" to 0xFFFFD166.toInt(),
-    "Violet" to 0xFFB9A6FF.toInt(),
+    UiStrings.s146 to 0xFFFFD166.toInt(),
+    UiStrings.s331 to 0xFFB9A6FF.toInt(),
     "Coral" to 0xFFFF7A9A.toInt(),
-    "Biru" to 0xFF8FD6FF.toInt(),
-    "Hitam" to 0xFF111118.toInt()
+    UiStrings.s049 to 0xFF8FD6FF.toInt(),
+    UiStrings.s113 to 0xFF111118.toInt()
 )
 
 private val bgSwatches = listOf(
-    "Hitam" to 0xFF08080E.toInt(),
-    "Navy" to 0xFF101A33.toInt(),
-    "Ungu" to 0xFF1B1030.toInt(),
-    "Marun" to 0xFF2A1018.toInt(),
-    "Hijau" to 0xFF0C241C.toInt(),
-    "Abu" to 0xFF1C1C24.toInt(),
-    "Putih" to 0xFFF2F2F7.toInt()
+    UiStrings.s113 to 0xFF08080E.toInt(),
+    UiStrings.s205 to 0xFF101A33.toInt(),
+    UiStrings.s328 to 0xFF1B1030.toInt(),
+    UiStrings.s164 to 0xFF2A1018.toInt(),
+    UiStrings.s111 to 0xFF0C241C.toInt(),
+    UiStrings.s005 to 0xFF1C1C24.toInt(),
+    UiStrings.s243 to 0xFFF2F2F7.toInt()
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -87,11 +88,11 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Tampilan overlay", color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                    Text("Caption yang muncul di atas film atau video.", color = TextLow, fontSize = 11.5.sp)
+                    Text(UiStrings.s290, color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Text(UiStrings.s059, color = TextLow, fontSize = 11.5.sp)
                 }
                 Icon(
-                    Icons.Rounded.Close, "Tutup", tint = TextMid,
+                    Icons.Rounded.Close, UiStrings.s315, tint = TextMid,
                     modifier = Modifier
                         .size(20.dp)
                         .clickable { onDismiss() }
@@ -131,7 +132,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Ini contoh caption yang mengambang di atas video.",
+                        UiStrings.s116,
                         color = Color(prefs.overlayTextColor),
                         fontSize = prefs.overlayFontSize.sp,
                         fontFamily = Fonts.family(prefs.overlayFontId),
@@ -143,7 +144,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
             }
 
             Spacer(Modifier.height(16.dp))
-            Text("Jenis huruf", color = TextMid, fontSize = 12.sp)
+            Text(UiStrings.s130, color = TextMid, fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -172,38 +173,38 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
 
             Spacer(Modifier.height(14.dp))
             SliderRow(
-                label = "Ukuran huruf",
+                label = UiStrings.s319,
                 value = prefs.overlayFontSize,
                 range = 10f..40f,
                 valueText = "${prefs.overlayFontSize.toInt()} sp"
             ) { v -> History.prefs.update { it.copy(overlayFontSize = v) } }
             SliderRow(
-                label = "Ketebalan",
+                label = UiStrings.s143,
                 value = prefs.overlayFontWeight.toFloat(),
                 range = 300f..800f,
                 valueText = "${prefs.overlayFontWeight}"
             ) { v -> History.prefs.update { it.copy(overlayFontWeight = (v / 50).toInt() * 50) } }
             SliderRow(
-                label = "Baris maksimum",
+                label = UiStrings.s028,
                 value = prefs.overlayLines.toFloat(),
                 range = 1f..4f,
                 valueText = "${prefs.overlayLines} baris"
             ) { v -> History.prefs.update { it.copy(overlayLines = v.toInt()) } }
             SliderRow(
-                label = "Transparansi lingkaran",
+                label = UiStrings.s312,
                 value = prefs.overlayBubbleAlpha,
                 range = 0.15f..1f,
                 valueText = "${(prefs.overlayBubbleAlpha * 100).toInt()}%"
             ) { v -> History.prefs.update { it.copy(overlayBubbleAlpha = v) } }
             SliderRow(
-                label = "Kepekatan latar",
+                label = UiStrings.s142,
                 value = prefs.overlayBgAlpha,
                 range = 0.2f..1f,
                 valueText = "${(prefs.overlayBgAlpha * 100).toInt()}%"
             ) { v -> History.prefs.update { it.copy(overlayBgAlpha = v) } }
 
             Spacer(Modifier.height(6.dp))
-            Text("Warna teks", color = TextMid, fontSize = 12.sp)
+            Text(UiStrings.s333, color = TextMid, fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 swatches.forEach { (name, color) ->
@@ -224,7 +225,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
             }
 
             Spacer(Modifier.height(12.dp))
-            Text("Warna latar panel", color = TextMid, fontSize = 12.sp)
+            Text(UiStrings.s332, color = TextMid, fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 bgSwatches.forEach { (name, color) ->
@@ -254,13 +255,13 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
 
             Spacer(Modifier.height(10.dp))
             ToggleRow(
-                title = "Rata tengah",
-                subtitle = "Caption di tengah seperti subtitle film",
+                title = UiStrings.s246,
+                subtitle = UiStrings.s057,
                 checked = prefs.overlayCenter
             ) { v -> History.prefs.update { it.copy(overlayCenter = v) } }
             ToggleRow(
-                title = "Tampilkan waktu",
-                subtitle = "Stempel waktu kecil sebelum teks",
+                title = UiStrings.s294,
+                subtitle = UiStrings.s283,
                 checked = prefs.overlayShowTime
             ) { v -> History.prefs.update { it.copy(overlayShowTime = v) } }
 
@@ -275,7 +276,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Kembalikan ukuran panel otomatis", color = VioletSoft, fontSize = 11.5.sp)
+                Text(UiStrings.s138, color = VioletSoft, fontSize = 11.5.sp)
             }
 
             Spacer(Modifier.height(10.dp))

@@ -110,6 +110,7 @@ import id.notula.app.ui.theme.TextLow
 import id.notula.app.ui.theme.TextMid
 import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
+import id.notula.app.core.UiStrings
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -170,15 +171,15 @@ fun SettingsScreen(
     ) {
         item {
             Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Pengaturan", color = TextHigh, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text(UiStrings.s219, color = TextHigh, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             }
         }
 
         // ------------------------------------------------------ engine
         item {
             SectionCard(
-                title = "Mesin transkripsi",
-                subtitle = "Lokal untuk privasi penuh, API untuk akurasi tertinggi."
+                title = UiStrings.s184,
+                subtitle = UiStrings.s159
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -186,11 +187,11 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        if (enginesExpanded) "Semua mesin" else "Mesin aktif",
+                        if (enginesExpanded) UiStrings.s272 else UiStrings.s180,
                         color = TextLow, fontSize = 11.sp
                     )
                     Text(
-                        if (enginesExpanded) "Tutup \u25B2" else "Ganti mesin \u25BC",
+                        if (enginesExpanded) UiStrings.s316 else UiStrings.s091,
                         color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(9.dp))
@@ -248,12 +249,12 @@ fun SettingsScreen(
                     title = "${engine.title} — konfigurasi",
                     subtitle = when {
                         engine == Engine.GROQ ->
-                            "Provider API Groq. Tempel API key milikmu untuk memakai kuotamu sendiri."
+                            UiStrings.s240
                         engine == Engine.QWEN ->
                             "Mesin eksperimental. Model ±940 MB, butuh RAM besar. Unduh di bagian Qwen di bawah."
                         engine.needsKey ->
-                            "Butuh internet. Kunci disimpan hanya di HP kamu dan hanya dikirim ke penyedia API."
-                        else -> "Model berjalan sepenuhnya di perangkat."
+                            UiStrings.s055
+                        else -> UiStrings.s194
                     }
                 ) {
                     if (engine == Engine.CUSTOM) {
@@ -292,13 +293,13 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text("Model", color = TextLow, fontSize = 10.5.sp)
+                                Text(UiStrings.s191, color = TextLow, fontSize = 10.5.sp)
                                 Text(
                                     prefs.displayModelOf(engine),
                                     color = TextHigh, fontSize = 12.5.sp, fontWeight = FontWeight.Medium
                                 )
                             }
-                            Text("Pilih", color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(UiStrings.s226, color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.width(4.dp))
                             Icon(Icons.Rounded.ChevronRight, null, tint = VioletSoft, modifier = Modifier.size(16.dp))
                         }
@@ -332,8 +333,8 @@ fun SettingsScreen(
         // ------------------------------------------------------ language
         item {
             SectionCard(
-                title = "Bahasa audio",
-                subtitle = "Bahasa yang diucapkan. Otomatis mendeteksi; pilih manual jika hasilnya melenceng.",
+                title = UiStrings.s021,
+                subtitle = UiStrings.s026,
                 accent = Mint
             ) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -367,7 +368,7 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Whisper mendukung 99 bahasa; API pihak ketiga mengikuti kemampuan masing-masing model.",
+                    UiStrings.s334,
                     color = TextLow, fontSize = 10.5.sp
                 )
             }
@@ -376,11 +377,11 @@ fun SettingsScreen(
         // ------------------------------------------------------ output language
         item {
             SectionCard(
-                title = "Bahasa aplikasi (output)",
-                subtitle = "Transkrip diterjemahkan ke bahasa ini. Teks Cina/Rusia/Arab otomatis jadi huruf Latin.",
+                title = UiStrings.s020,
+                subtitle = UiStrings.s310,
                 accent = Mint
             ) {
-                val langs = listOf("same" to "Sama dengan audio", "id" to "Indonesia", "en" to "English", "ms" to "Melayu")
+                val langs = listOf("same" to UiStrings.s258, "id" to "Indonesia", "en" to "English", "ms" to "Melayu")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     langs.forEach { (code, label) ->
                         val active = prefs.outputLanguage == code
@@ -409,14 +410,14 @@ fun SettingsScreen(
                 if (prefs.outputLanguage != "same" && prefs.language == "auto") {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Bahasa audio masih Otomatis — model bisa salah deteksi pada kata pendek " +
-                            "(mis. \u201Ctolong\u201D terbaca sebagai aksara lain lalu diterjemahkan keliru). " +
-                            "Paksa bahasa audio sesuai bahasa yang Anda ucapkan:",
+                        UiStrings.s022 +
+                            UiStrings.s002 +
+                            UiStrings.s215,
                         color = Amber, fontSize = 10.5.sp, lineHeight = 15.sp
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Paksa bahasa audio: " + when (prefs.outputLanguage) {
+                        UiStrings.s216 + when (prefs.outputLanguage) {
                             "en" -> "English"
                             "ms" -> "Melayu"
                             else -> "Indonesia"
@@ -435,9 +436,9 @@ fun SettingsScreen(
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Selalu terjemahkan", color = TextHigh, fontSize = 12.5.sp)
+                            Text(UiStrings.s265, color = TextHigh, fontSize = 12.5.sp)
                             Text(
-                                "Jika mati: hanya aksara non-Latin yang diterjemahkan",
+                                UiStrings.s133,
                                 color = TextLow, fontSize = 10.5.sp
                             )
                         }
@@ -454,13 +455,13 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("Mesin terjemahan", color = TextMid, fontSize = 11.5.sp)
+                Text(UiStrings.s183, color = TextMid, fontSize = 11.5.sp)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     listOf(
-                        "auto" to "Otomatis",
-                        "google" to "Google (online)",
-                        "mlkit" to "ML Kit (offline)"
+                        "auto" to UiStrings.s212,
+                        "google" to UiStrings.s094,
+                        "mlkit" to UiStrings.s162
                     ).forEach { (id, label) ->
                         val active = prefs.translationEngine == id
                         Text(
@@ -492,8 +493,8 @@ fun SettingsScreen(
         // ------------------------------------------------------ sources
         item {
             SectionCard(
-                title = "Sumber suara",
-                subtitle = "Mic, audio aplikasi lain, atau keduanya."
+                title = UiStrings.s287,
+                subtitle = UiStrings.s186
             ) {
                 ModeChips(
                     selected = prefs.mode,
@@ -504,7 +505,7 @@ fun SettingsScreen(
                         if (busy) {
                             Toast.makeText(
                                 ctx,
-                                "Hentikan transkripsi dulu untuk berpindah mode.",
+                                UiStrings.s105,
                                 Toast.LENGTH_SHORT
                             ).show()
                         } else {
@@ -518,9 +519,9 @@ fun SettingsScreen(
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Batasi ke aplikasi tertentu", color = TextHigh, fontSize = 13.sp)
+                        Text(UiStrings.s030, color = TextHigh, fontSize = 13.sp)
                         Text(
-                            "Hanya transkrip audio dari aplikasi yang dipilih.",
+                            UiStrings.s098,
                             color = TextLow, fontSize = 11.sp
                         )
                     }
@@ -549,7 +550,7 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.Language, null, tint = VioletSoft, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            if (prefs.selectedApps.isEmpty()) "Semua aplikasi (belum dibatasi)"
+                            if (prefs.selectedApps.isEmpty()) UiStrings.s271
                             else "${prefs.selectedApps.size} aplikasi dipilih",
                             color = TextHigh, fontSize = 12.5.sp, modifier = Modifier.weight(1f)
                         )
@@ -591,14 +592,14 @@ fun SettingsScreen(
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                if (detectOn) "Deteksi aplikasi aktif" else "Aktifkan deteksi aplikasi",
+                                if (detectOn) UiStrings.s067 else UiStrings.s008,
                                 color = if (detectOn) Mint else Amber, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold
                             )
                             Text(
                                 if (detectOn) {
-                                    if (BuildConfig.PLAY) "Akses penggunaan aktif (tanpa layanan aksesibilitas)."
-                                    else "Layanan aksesibilitas berjalan."
-                                } else "Notula butuh ini untuk tahu aplikasi mana yang sedang berbunyi.",
+                                    if (BuildConfig.PLAY) UiStrings.s007
+                                    else UiStrings.s151
+                                } else UiStrings.s209,
                                 color = TextLow, fontSize = 10.5.sp
                             )
                         }
@@ -607,7 +608,7 @@ fun SettingsScreen(
 
                 Spacer(Modifier.height(12.dp))
                 InfoBanner(
-                    title = "Kenapa sebagian suara kosong?",
+                    title = UiStrings.s140,
                     body = "Android hanya mengizinkan rekaman audio media (video, musik, voice note) dan aplikasi bisa menolaknya. Panggilan suara & audio ber-DRM umumnya terkunci — untuk panggilan, pakai mode Mikrofon + speaker.",
                     tone = Amber
                 )
@@ -617,8 +618,8 @@ fun SettingsScreen(
         // ------------------------------------------------------ permissions
         item {
             SectionCard(
-                title = "Izin aplikasi",
-                subtitle = "Notula mengecek izin saat dibuka dan meminta kembali jika dicabut.",
+                title = UiStrings.s119,
+                subtitle = UiStrings.s211,
                 accent = Coral
             ) {
                 val micOk = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
@@ -636,12 +637,12 @@ fun SettingsScreen(
                     onAction = onRequestPermissions
                 )
                 PermissionRow(
-                    title = "Notifikasi",
+                    title = UiStrings.s208,
                     granted = notifOk,
                     onAction = onRequestPermissions
                 )
                 PermissionRow(
-                    title = "Tampil di atas aplikasi (overlay)",
+                    title = UiStrings.s289,
                     granted = overlayOk,
                     onAction = {
                         runCatching {
@@ -655,7 +656,7 @@ fun SettingsScreen(
                     }
                 )
                 if (!BuildConfig.PLAY) PermissionRow(
-                    title = "Penyimpanan model (/Notula)",
+                    title = UiStrings.s221,
                     granted = storageOk,
                     onAction = {
                         runCatching {
@@ -669,7 +670,7 @@ fun SettingsScreen(
                     }
                 )
                 if (BuildConfig.PLAY) PermissionRow(
-                    title = "Deteksi aplikasi (akses penggunaan)",
+                    title = UiStrings.s065,
                     granted = UsageTracker.hasAccess(ctx),
                     onAction = {
                         runCatching {
@@ -678,7 +679,7 @@ fun SettingsScreen(
                     }
                 )
                 if (!BuildConfig.PLAY) PermissionRow(
-                    title = "Deteksi aplikasi (aksesibilitas)",
+                    title = UiStrings.s066,
                     granted = a11yOk,
                     onAction = {
                         runCatching {
@@ -692,15 +693,15 @@ fun SettingsScreen(
         // ------------------------------------------------------ sound events
         item {
             SectionCard(
-                title = "Deteksi bunyi (eksperimental)",
+                title = UiStrings.s069,
                 subtitle = "Tampilkan bunyi non-ucapan (hujan, benturan, tepuk tangan) sebagai teks kecil sesuai waktunya.",
                 accent = Amber
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Aktifkan deteksi bunyi", color = TextHigh, fontSize = 13.sp)
+                        Text(UiStrings.s009, color = TextHigh, fontSize = 13.sp)
                         Text(
-                            "Berjalan di perangkat (YAMNet). Bisa dimatikan kapan saja.",
+                            UiStrings.s043,
                             color = TextLow, fontSize = 10.5.sp
                         )
                     }
@@ -718,13 +719,13 @@ fun SettingsScreen(
                 if (prefs.soundDetection) {
                     Spacer(Modifier.height(6.dp))
                     SliderRow(
-                        label = "Sensitivitas",
+                        label = UiStrings.s273,
                         value = prefs.soundThreshold,
                         range = 0.2f..0.7f,
                         valueText = "${(prefs.soundThreshold * 100).toInt()}%"
                     ) { v -> History.prefs.update { it.copy(soundThreshold = v) } }
                     Text(
-                        "Semakin tinggi = semakin sedikit bunyi yang ditampilkan.",
+                        UiStrings.s269,
                         color = TextLow, fontSize = 10.sp
                     )
                 }
@@ -735,15 +736,15 @@ fun SettingsScreen(
         item {
             val installed = SpeakerModel.installed(ctx)
             SectionCard(
-                title = "Pembicara",
+                title = UiStrings.s218,
                 subtitle = "Kenali pria/wanita, bedakan pembicara tak dikenal, dan simpan nama suara (kamu, teman, rekan rapat).",
                 accent = Mint
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Kenali pembicara", color = TextHigh, fontSize = 13.sp)
+                        Text(UiStrings.s139, color = TextHigh, fontSize = 13.sp)
                         Text(
-                            "Label suara pria/wanita dari pitch. Nama muncul bila profilnya tersimpan.",
+                            UiStrings.s147,
                             color = TextLow, fontSize = 10.5.sp, lineHeight = 15.sp
                         )
                     }
@@ -762,9 +763,9 @@ fun SettingsScreen(
                     Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Kelompokkan pembicara tak dikenal", color = TextHigh, fontSize = 13.sp)
+                            Text(UiStrings.s136, color = TextHigh, fontSize = 13.sp)
                             Text(
-                                "Beri label Pria 1, Wanita 2, … agar bisa dibedakan lalu dinamai.",
+                                UiStrings.s040,
                                 color = TextLow, fontSize = 10.5.sp, lineHeight = 15.sp
                             )
                         }
@@ -783,7 +784,7 @@ fun SettingsScreen(
                 if (prefs.speakerId && prefs.diarize) {
                     Spacer(Modifier.height(8.dp))
                     SliderRow(
-                        label = "Kepekaan pengelompokan",
+                        label = UiStrings.s141,
                         value = prefs.diarizeThreshold,
                         range = 0.25f..0.65f,
                         valueText = "${(prefs.diarizeThreshold * 100).toInt()}%"
@@ -807,20 +808,20 @@ fun SettingsScreen(
                     Icon(Icons.Rounded.Person, null, tint = Mint, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(9.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Profil suara", color = TextHigh, fontSize = 12.5.sp)
+                        Text(UiStrings.s237, color = TextHigh, fontSize = 12.5.sp)
                         Text(
                             when {
                                 speakerProgress.active ->
                                     "Mengunduh model… ${(speakerProgress.fraction * 100).toInt()}%"
                                 installed && voiceCount.isNotEmpty() ->
                                     "${voiceCount.size} profil · model siap"
-                                installed -> "Model siap · belum ada profil"
-                                else -> "Unduh model pengenal (30 MB) · sekali saja"
+                                installed -> UiStrings.s200
+                                else -> UiStrings.s324
                             },
                             color = TextLow, fontSize = 10.5.sp
                         )
                     }
-                    Text("Atur", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(UiStrings.s014, color = Mint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Spacer(Modifier.height(7.dp))
                 Text(
@@ -834,18 +835,18 @@ fun SettingsScreen(
         // ------------------------------------------------------ overlay
         item {
             SectionCard(
-                title = "Caption mengambang (overlay)",
-                subtitle = "Tampilkan transkrip di atas film, video, atau aplikasi lain.",
+                title = UiStrings.s058,
+                subtitle = UiStrings.s292,
                 accent = Mint
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Aktifkan overlay", color = TextHigh, fontSize = 13.sp)
+                        Text(UiStrings.s010, color = TextHigh, fontSize = 13.sp)
                         Text(
                             when {
-                                overlayActive -> "Berjalan — gelembung bisa digeser di layar."
+                                overlayActive -> UiStrings.s044
                                 !overlayPermitted -> "Butuh izin \"tampil di atas aplikasi lain\"."
-                                else -> "Gelembung kecil + panel caption yang bisa diatur."
+                                else -> UiStrings.s092
                             },
                             color = if (overlayActive) Mint else TextLow,
                             fontSize = 10.5.sp
@@ -875,14 +876,14 @@ fun SettingsScreen(
                     Icon(Icons.Rounded.TextFields, null, tint = VioletSoft, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(9.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Atur tampilan overlay", color = TextHigh, fontSize = 12.5.sp)
+                        Text(UiStrings.s015, color = TextHigh, fontSize = 12.5.sp)
                         Text(
                             "${Fonts.choices.firstOrNull { it.id == prefs.overlayFontId }?.title ?: "Inter"} · " +
                                 "${prefs.overlayFontSize.toInt()} sp · ${prefs.overlayLines} baris",
                             color = TextLow, fontSize = 10.5.sp
                         )
                     }
-                    Text("Atur", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(UiStrings.s014, color = Mint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -890,7 +891,7 @@ fun SettingsScreen(
         // ------------------------------------------------------ appearance
         item {
             SectionCard(
-                title = "Tampilan transkrip",
+                title = UiStrings.s291,
                 accent = Violet
             ) {
                 Row(
@@ -905,62 +906,62 @@ fun SettingsScreen(
                     Icon(Icons.Rounded.TextFields, null, tint = VioletSoft, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Jenis huruf", color = TextHigh, fontSize = 13.sp)
+                        Text(UiStrings.s130, color = TextHigh, fontSize = 13.sp)
                         Text(
                             Fonts.choices.firstOrNull { it.id == prefs.fontId }?.title ?: "Inter",
                             color = TextLow, fontSize = 11.sp
                         )
                     }
                     Text(
-                        "Ganti",
+                        UiStrings.s090,
                         color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
                     )
                 }
                 Spacer(Modifier.height(12.dp))
                 SliderRow(
-                    label = "Ukuran huruf",
+                    label = UiStrings.s319,
                     value = prefs.fontSize,
                     range = 13f..40f,
                     valueText = "${prefs.fontSize.toInt()} sp"
                 ) { v -> History.prefs.update { it.copy(fontSize = v) } }
                 SliderRow(
-                    label = "Ketebalan",
+                    label = UiStrings.s143,
                     value = prefs.fontWeight.toFloat(),
                     range = 300f..700f,
                     valueText = when {
-                        prefs.fontWeight <= 350 -> "Tipis"
-                        prefs.fontWeight <= 450 -> "Normal"
-                        prefs.fontWeight <= 550 -> "Medium"
-                        prefs.fontWeight <= 650 -> "Semi"
-                        else -> "Bold"
+                        prefs.fontWeight <= 350 -> UiStrings.s306
+                        prefs.fontWeight <= 450 -> UiStrings.s207
+                        prefs.fontWeight <= 550 -> UiStrings.s165
+                        prefs.fontWeight <= 650 -> UiStrings.s270
+                        else -> UiStrings.s050
                     }
                 ) { v -> History.prefs.update { it.copy(fontWeight = (v / 50).toInt() * 50) } }
                 SliderRow(
-                    label = "Jarak antar huruf",
+                    label = UiStrings.s127,
                     value = prefs.letterSpacing,
                     range = -0.5f..2.5f,
                     valueText = String.format("%.1f", prefs.letterSpacing)
                 ) { v -> History.prefs.update { it.copy(letterSpacing = v) } }
                 SliderRow(
-                    label = "Tinggi baris",
+                    label = UiStrings.s305,
                     value = prefs.lineHeight,
                     range = 1.0f..2.0f,
                     valueText = String.format("%.2f", prefs.lineHeight)
                 ) { v -> History.prefs.update { it.copy(lineHeight = v) } }
                 Spacer(Modifier.height(4.dp))
                 ToggleRow(
-                    title = "Tampilkan waktu",
-                    subtitle = "Stempel waktu di setiap baris transkrip",
+                    title = UiStrings.s294,
+                    subtitle = UiStrings.s282,
                     checked = prefs.showTimestamps
                 ) { v -> History.prefs.update { it.copy(showTimestamps = v) } }
                 ToggleRow(
-                    title = "Gulir otomatis",
-                    subtitle = "Selalu ikuti baris terbaru",
+                    title = UiStrings.s096,
+                    subtitle = UiStrings.s264,
                     checked = prefs.autoScroll
                 ) { v -> History.prefs.update { it.copy(autoScroll = v) } }
                 ToggleRow(
-                    title = "Layar tetap menyala",
-                    subtitle = "Saat merekam berlangsung",
+                    title = UiStrings.s152,
+                    subtitle = UiStrings.s255,
                     checked = prefs.keepScreenOn
                 ) { v -> History.prefs.update { it.copy(keepScreenOn = v) } }
             }
@@ -969,8 +970,8 @@ fun SettingsScreen(
         // ------------------------------------------------------ diagnostics
         item {
             SectionCard(
-                title = "Diagnostik",
-                subtitle = "Catatan lokal mengapa aplikasi terakhir tertutup. Tidak dikirim ke mana pun.",
+                title = UiStrings.s071,
+                subtitle = UiStrings.s061,
                 accent = Coral
             ) {
                 val exit = diagReport.lastExit
@@ -992,7 +993,7 @@ fun SettingsScreen(
                     if (!diagReport.crashLog.isNullOrBlank()) {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Ada exception terakhir yang tercatat.",
+                            UiStrings.s006,
                             color = TextMid, fontSize = 10.5.sp
                         )
                     }
@@ -1000,7 +1001,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Salin laporan",
+                        UiStrings.s257,
                         color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                         modifier = Modifier
                             .clip(RoundedCornerShape(11.dp))
@@ -1012,7 +1013,7 @@ fun SettingsScreen(
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                     Text(
-                        "Muat ulang",
+                        UiStrings.s202,
                         color = TextMid, fontSize = 12.sp,
                         modifier = Modifier
                             .clip(RoundedCornerShape(11.dp))
@@ -1026,7 +1027,7 @@ fun SettingsScreen(
 
         // ------------------------------------------------------ about
         item {
-            SectionCard(title = "Tentang Notula", accent = Mint) {
+            SectionCard(title = UiStrings.s299, accent = Mint) {
                 Text(
                     if (BuildConfig.PLAY) {
                         "Notula mengubah suara menjadi teks secara langsung, termasuk caption mengambang di atas " +
@@ -1064,7 +1065,7 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Rounded.Delete, null, tint = Coral, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Hapus semua riwayat transkrip", color = Coral, fontSize = 12.5.sp)
+                    Text(UiStrings.s102, color = Coral, fontSize = 12.5.sp)
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
@@ -1087,7 +1088,7 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Lisensi komponen",
+                    UiStrings.s156,
                     color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
@@ -1097,14 +1098,14 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Jalankan wizard awal lagi",
+                    UiStrings.s125,
                     color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .background(Violet.copy(alpha = 0.12f))
                         .clickable {
                             if (id.notula.app.core.SessionGuard.isBusy()) {
-                                Toast.makeText(ctx, "Hentikan transkripsi dulu untuk membuka wizard.", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, UiStrings.s106, Toast.LENGTH_SHORT).show()
                             } else {
                                 History.prefs.update { it.copy(onboardingDone = false) }
                             }
@@ -1115,7 +1116,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(12.dp))
                 DividerLine()
                 Spacer(Modifier.height(10.dp))
-                Text("Riwayat perubahan", color = TextHigh, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(UiStrings.s253, color = TextHigh, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 Changelog.entries.take(6).forEach { entry ->
                     Row(Modifier.padding(vertical = 3.dp)) {
@@ -1136,9 +1137,9 @@ fun SettingsScreen(
                     Spacer(Modifier.height(12.dp))
                     DividerLine()
                     Spacer(Modifier.height(10.dp))
-                    Text("Pembaruan", color = TextHigh, fontSize = 12.5.sp)
+                    Text(UiStrings.s217, color = TextHigh, fontSize = 12.5.sp)
                     Text(
-                        "Versi ini diperbarui otomatis melalui Google Play.",
+                        UiStrings.s329,
                         color = TextLow, fontSize = 10.5.sp
                     )
                 } else {
@@ -1151,14 +1152,14 @@ fun SettingsScreen(
                 val updateMsg by UpdateState.message.collectAsStateWithLifecycle()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Pembaruan", color = TextHigh, fontSize = 12.5.sp)
+                        Text(UiStrings.s217, color = TextHigh, fontSize = 12.5.sp)
                         Text(
                             updateMsg ?: "Notula ${appVersion(ctx)}",
                             color = TextLow, fontSize = 10.5.sp
                         )
                     }
                     Text(
-                        if (checking) "Memeriksa…" else "Periksa",
+                        if (checking) UiStrings.s167 else UiStrings.s224,
                         color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(9.dp))
@@ -1193,7 +1194,7 @@ fun SettingsScreen(
                                 Text(info.notes, color = TextLow, fontSize = 9.5.sp, maxLines = 3, lineHeight = 13.sp)
                             }
                         }
-                        Text("Unduh", color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        Text(UiStrings.s321, color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 }
@@ -1237,10 +1238,10 @@ fun SettingsScreen(
                     }
                     deleteRequest = null
                     modelsRev++
-                }) { Text("Hapus", color = Coral) }
+                }) { Text(UiStrings.s099, color = Coral) }
             },
             dismissButton = {
-                TextButton(onClick = { deleteRequest = null }) { Text("Batal") }
+                TextButton(onClick = { deleteRequest = null }) { Text(UiStrings.s029) }
             },
             containerColor = Surface1
         )
@@ -1254,11 +1255,11 @@ fun SettingsScreen(
         val licensesText = remember {
             runCatching {
                 ctx.assets.open("licenses.txt").bufferedReader().use { it.readText() }
-            }.getOrDefault("Lisensi tidak tersedia.")
+            }.getOrDefault(UiStrings.s157)
         }
         AlertDialog(
             onDismissRequest = { showLicenses = false },
-            title = { Text("Lisensi komponen") },
+            title = { Text(UiStrings.s156) },
             text = {
                 Text(
                     licensesText,
@@ -1269,7 +1270,7 @@ fun SettingsScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { showLicenses = false }) { Text("Tutup", color = VioletSoft) }
+                TextButton(onClick = { showLicenses = false }) { Text(UiStrings.s315, color = VioletSoft) }
             },
             containerColor = Surface1
         )
@@ -1278,17 +1279,17 @@ fun SettingsScreen(
     if (confirmReset) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
-            title = { Text("Hapus semua riwayat?") },
-            text = { Text("Seluruh sesi transkrip akan dihapus permanen dari perangkat ini.") },
+            title = { Text(UiStrings.s103) },
+            text = { Text(UiStrings.s268) },
             confirmButton = {
                 TextButton(onClick = {
                     History.store.clearAllSync()
                     SessionBus.clearLines()
                     confirmReset = false
-                }) { Text("Hapus", color = Coral) }
+                }) { Text(UiStrings.s099, color = Coral) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmReset = false }) { Text("Batal") }
+                TextButton(onClick = { confirmReset = false }) { Text(UiStrings.s029) }
             },
             containerColor = Surface1
         )
@@ -1334,7 +1335,7 @@ private fun EngineRow(engine: Engine, prefs: Prefs, selected: Boolean, onSelect:
                 if (engine.experimental) {
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "Eksperimental",
+                        UiStrings.s075,
                         color = Amber,
                         fontSize = 8.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1401,14 +1402,14 @@ private fun PermissionRow(title: String, granted: Boolean, onAction: () -> Unit)
         Spacer(Modifier.width(8.dp))
         Text(title, color = TextHigh, fontSize = 12.sp, modifier = Modifier.weight(1f))
         Text(
-            if (granted) "Diberikan" else "Belum",
+            if (granted) UiStrings.s072 else UiStrings.s032,
             color = if (granted) Mint else Coral,
             fontSize = 10.5.sp
         )
         Spacer(Modifier.width(8.dp))
         if (!granted) {
             Text(
-                "Minta",
+                UiStrings.s188,
                 color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
