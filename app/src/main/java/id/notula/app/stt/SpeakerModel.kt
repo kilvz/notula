@@ -69,6 +69,10 @@ object SpeakerModel {
 
     fun download(ctx: Context) {
         if (job?.isActive == true) return
+        if (id.notula.app.core.SessionGuard.isBusy()) {
+            _progress.value = Progress(active = false, error = "Hentikan transkripsi dulu untuk mengunduh model.")
+            return
+        }
         job = scope.launch { run(ctx.applicationContext) }
     }
 

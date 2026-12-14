@@ -57,8 +57,8 @@ android {
         applicationId = "id.notula.app"
         minSdk = 26
         targetSdk = if (playBuild) 36 else 34
-        versionCode = 46
-        versionName = "1.45"
+        versionCode = 47
+        versionName = "1.46"
 
         buildConfigField("boolean", "PLAY", playBuild.toString())
         buildConfigField("String", "GITHUB_OWNER", "\"$ghOwner\"")

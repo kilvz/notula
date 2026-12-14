@@ -152,7 +152,7 @@ fun SpeakerRenameDialog(
                 }
                 VoiceStore.label(genderHint)?.let {
                     Spacer(Modifier.height(6.dp))
-                    Text("Perkiraan: $it", color = TextLow, fontSize = 10.5.sp)
+                    Text(UiStrings.s361.format(it), color = TextLow, fontSize = 10.5.sp)
                 }
             }
         },
@@ -389,7 +389,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                     )
                     VoiceStore.label(pendingGender)?.let {
                         Spacer(Modifier.height(5.dp))
-                        Text("Terdengar seperti: $it", color = TextLow, fontSize = 10.5.sp)
+                        Text(UiStrings.s362.format(it), color = TextLow, fontSize = 10.5.sp)
                     }
                     Spacer(Modifier.height(9.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

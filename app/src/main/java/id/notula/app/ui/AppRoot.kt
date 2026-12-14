@@ -367,7 +367,13 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         tab = TAB_LIVE
     }
 
-    fun importAudio() = importLauncher.launch(arrayOf("audio/*"))
+    fun importAudio() {
+        if (id.notula.app.core.SessionGuard.isBusy()) {
+            toast("Hentikan transkripsi dulu untuk mengimpor file.")
+            return
+        }
+        importLauncher.launch(arrayOf("audio/*"))
+    }
 
 
     val modelImportLauncher = rememberLauncherForActivityResult(
