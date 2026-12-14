@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">Notula</string>
     <string name="accessibility_label">Notula — audio source app detection</string>
-    <string name="accessibility_desc">Lets Notula know which app is currently on screen, so transcription can be restricted to apps you choose. Notula does not read screen content, only the foreground app&apos;s package name.</string>
+    <string name="accessibility_desc">Lets Notula know which app is currently on screen, so transcription can be restricted to apps you choose. Notula does not read screen content, only the foreground app\'s package name.</string>
     <string name="channel_capture">Recording &amp; transcription</string>
 </resources>
