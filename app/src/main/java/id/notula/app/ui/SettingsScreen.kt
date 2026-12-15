@@ -331,6 +331,45 @@ fun SettingsScreen(
             }
         }
 
+        // ------------------------------------------------------ app language
+        item {
+            SectionCard(
+                title = UiText.uiLangTitle,
+                subtitle = UiText.uiLangSubtitle,
+                accent = Mint
+            ) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    listOf(
+                        "auto" to UiText.uiLangSystem,
+                        "en" to "English",
+                        "id" to "Indonesia"
+                    ).forEach { (code, label) ->
+                        val active = prefs.uiLanguage == code
+                        Row(
+                            Modifier
+                                .padding(vertical = 4.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) Mint.copy(alpha = 0.16f) else Surface2)
+                                .border(
+                                    1.dp,
+                                    if (active) Mint.copy(alpha = 0.5f) else Line.copy(alpha = 0.6f),
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable { History.prefs.update { it.copy(uiLanguage = code) } }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                label,
+                                color = if (active) Mint else TextMid,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // ------------------------------------------------------ language
         item {
             SectionCard(

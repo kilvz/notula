@@ -18,7 +18,7 @@ class PrefsStore(context: Context) {
     }
 
     private val _state = MutableStateFlow(load()).also {
-        UiStrings.syncLanguage(it.value.language)
+        UiStrings.syncLanguage(it.value.uiLanguage)
     }
     val state: StateFlow<Prefs> = _state.asStateFlow()
 
@@ -54,6 +54,7 @@ class PrefsStore(context: Context) {
                 ?: Engine.LOCAL,
             language = sp.getString("language", "auto") ?: "auto",
             outputLanguage = sp.getString("output_language", "id") ?: "id",
+            uiLanguage = sp.getString("ui_language", "auto") ?: "auto",
             translateAlways = sp.getBoolean("translate_always", true),
             translationEngine = sp.getString("translation_engine", "auto") ?: "auto",
             mode = CaptureMode.entries.firstOrNull { it.name == sp.getString("mode", null) } ?: CaptureMode.MIC,
@@ -116,8 +117,8 @@ class PrefsStore(context: Context) {
         val next = block(_state.value)
         if (next == _state.value) return
         persist(next)
-        // Bahasa tampilan mengikuti pilihan bahasa audio ("spoken language").
-        UiStrings.syncLanguage(next.language)
+        // Bahasa tampilan dari pengaturan bahasa aplikasi sendiri.
+        UiStrings.syncLanguage(next.uiLanguage)
         _state.value = next
     }
 
@@ -127,6 +128,7 @@ class PrefsStore(context: Context) {
             putString("engine", p.engine.name)
             putString("language", p.language)
             putString("output_language", p.outputLanguage)
+            putString("ui_language", p.uiLanguage)
             putBoolean("translate_always", p.translateAlways)
             putString("translation_engine", p.translationEngine)
             putString("mode", p.mode.name)

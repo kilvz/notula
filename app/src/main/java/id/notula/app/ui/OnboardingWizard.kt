@@ -271,6 +271,22 @@ private fun AudioLanguageStep(prefs: Prefs) {
             color = TextLow, fontSize = 11.sp, lineHeight = 16.sp
         )
     }
+    Spacer(Modifier.height(12.dp))
+    SectionCard(title = UiText.uiLangTitle, subtitle = UiText.uiLangSubtitle, accent = Mint) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            listOf(
+                "auto" to UiText.uiLangSystem,
+                "en" to "English",
+                "id" to "Indonesia"
+            ).forEach { (code, label) ->
+                WizardChip(
+                    label = label,
+                    active = prefs.uiLanguage == code,
+                    onClick = { History.prefs.update { it.copy(uiLanguage = code) } }
+                )
+            }
+        }
+    }
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)

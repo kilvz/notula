@@ -797,4 +797,11 @@ object UiText {
     val preparingDownload: String get() = t("Preparing download…", "Menyiapkan unduhan…")
     fun savedProfiles(count: Int): String = t("Saved profiles ($count)", "Profil tersimpan ($count)")
     fun localWhisperWithModel(id: String): String = t("Local Whisper · $id", "Whisper lokal · $id")
+
+    val uiLangTitle: String get() = t("App language", "Bahasa aplikasi")
+    val uiLangSubtitle: String get() = t(
+        "Language used by the app's menus and labels.",
+        "Bahasa untuk menu dan label aplikasi."
+    )
+    val uiLangSystem: String get() = t("System", "Ikuti sistem")
 }
