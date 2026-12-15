@@ -94,7 +94,7 @@ object FileJob {
                 }
                 var workPcm = pcm
                 if (prefs.denoise) {
-                    val handle = DenoiseModel.openHandle(context)
+                    val handle = DenoiseModel.open(context)
                     if (handle != null) {
                         SessionBus.status(UiText.reducingNoise)
                         val enh = runCatching { SpeechEnhancer(handle.path) }.getOrNull()

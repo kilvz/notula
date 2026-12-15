@@ -61,9 +61,19 @@ object DenoiseModel {
             file(ctx) != null
         }
 
+    /** Model yang siap dibaca mesin native; tutup setelah selesai. */
+    class Opened(val path: String, private val handle: ModelPaths.NativeHandle?) : java.io.Closeable {
+        override fun close() {
+            runCatching { handle?.close() }
+        }
+    }
+
     /** Buka berkas model untuk mesin native (internal maupun SAF). Pemanggil wajib menutupnya. */
-    fun openHandle(ctx: Context): ModelPaths.NativeHandle? =
-        if (!installed(ctx)) null else runCatching { ModelPaths.openNative(ctx, REL) }.getOrNull()
+    fun open(ctx: Context): Opened? {
+        if (!installed(ctx)) return null
+        val h = runCatching { ModelPaths.openNative(ctx, REL) }.getOrNull() ?: return null
+        return Opened(h.path, h)
+    }
 
     fun download(ctx: Context) {
         if (job?.isActive == true) return

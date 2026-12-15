@@ -107,7 +107,7 @@ class CaptureService : Service() {
     private var engine: SttEngine? = null
     private var speakerRef: SpeakerIdentifier? = null
     private var enhancer: SpeechEnhancer? = null
-    private var denoiseHandle: id.notula.app.core.ModelPaths.NativeHandle? = null
+    private var denoiseHandle: DenoiseModel.Opened? = null
     private var projection: MediaProjection? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var speech: SpeechRecognizer? = null
@@ -331,7 +331,7 @@ class CaptureService : Service() {
         memoryNote?.let { SessionBus.setNote(it) }
         // Pengurang derau eksperimental (model GTCRN diunduh terpisah).
         if (prefs.denoise) {
-            val handle = DenoiseModel.openHandle(this)
+            val handle = DenoiseModel.open(this)
             if (handle == null) {
                 SessionBus.setNote(UiText.denoiseModelMissing)
             } else {
