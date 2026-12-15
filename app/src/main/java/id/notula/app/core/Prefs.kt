@@ -95,6 +95,7 @@ class PrefsStore(context: Context) {
             soundDetection = sp.getBoolean("sound_detection", false),
             denoise = sp.getBoolean("denoise", false),
             denoiseModel = sp.getString("denoise_model", "gtcrn") ?: "gtcrn",
+            micGain = sp.getFloat("mic_gain", 1f).coerceIn(0.5f, 3f),
             speakerId = sp.getBoolean("speaker_id", true),
             diarize = sp.getBoolean("diarize", true),
             diarizeThreshold = sp.getFloat("diarize_threshold", 0.42f),
@@ -169,6 +170,7 @@ class PrefsStore(context: Context) {
             putBoolean("sound_detection", p.soundDetection)
             putBoolean("denoise", p.denoise)
             putString("denoise_model", p.denoiseModel)
+            putFloat("mic_gain", p.micGain)
             putBoolean("speaker_id", p.speakerId)
             putBoolean("diarize", p.diarize)
             putFloat("diarize_threshold", p.diarizeThreshold)

@@ -120,6 +120,7 @@ object DenoiseModel {
         val downloaded: Long = 0,
         val total: Long = 0,
         val done: Boolean = false,
+        val extracting: Boolean = false,
         val error: String? = null
     ) {
         val fraction: Float
@@ -137,6 +138,8 @@ object DenoiseModel {
     private val _progress = MutableStateFlow(Progress())
     val progress: StateFlow<Progress> = _progress.asStateFlow()
     private var job: Job? = null
+    @Volatile private var cancelled = false
+    @Volatile private var currentCall: okhttp3.Call? = null
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -189,12 +192,21 @@ object DenoiseModel {
             return
         }
         val sp = spec(modelId)
+        cancelled = false
         job = scope.launch { run(ctx.applicationContext, sp) }
     }
 
     fun cancel() {
+        cancelled = true
+        runCatching { currentCall?.cancel() }
+        currentCall = null
         job?.cancel()
+        job = null
         _progress.value = Progress()
+    }
+
+    private fun checkCancelled() {
+        if (cancelled) throw kotlinx.coroutines.CancellationException("cancelled")
     }
 
     private fun run(ctx: Context, sp: Spec) {
@@ -205,31 +217,57 @@ object DenoiseModel {
             if (archive != null) {
                 val part = File(ModelPaths.target(ctx, "enhance/.voxlock.tar.bz2.part").absolutePath)
                 part.parentFile?.mkdirs()
+                if (part.exists() && part.length() == archive.size) {
+                    // Arsip sudah lengkap (mis. unduhan dibatalkan saat mengekstrak):
+                    // langsung verifikasi & ekstrak.
+                    val hash0 = id.notula.app.util.Hash.sha256(part)
+                    if (hash0.equals(archive.sha256, ignoreCase = true)) {
+                        _progress.value = Progress(
+                            active = true, modelId = sp.id, downloaded = total, total = total, extracting = true
+                        )
+                        extractArchive(ctx, part, archive)
+                        part.delete()
+                        _progress.value = Progress(
+                            active = false, modelId = sp.id, downloaded = total, total = total, done = true
+                        )
+                        return@runCatching
+                    } else {
+                        part.delete()
+                    }
+                }
                 val have = if (part.exists()) part.length() else 0L
                 val req = Request.Builder().url(archive.url)
                     .apply { if (have > 0) header("Range", "bytes=$have-") }
                     .build()
-                client.newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) error(UiText.httpDownloadFailed(res.code))
-                    val body = res.body ?: error(UiText.emptyResponse)
-                    val append = have > 0 && res.code == 206
-                    val start = if (append) have else 0L
-                    if (!append && part.exists()) part.delete()
-                    FileOutputStream(part, append).use { out ->
-                        body.byteStream().use { input ->
-                            val buf = ByteArray(128 * 1024)
-                            var read: Int
-                            var sum = 0L
-                            while (input.read(buf).also { read = it } > 0) {
-                                out.write(buf, 0, read)
-                                sum += read
-                                _progress.value = Progress(
-                                    active = true, modelId = sp.id,
-                                    downloaded = start + sum, total = total
-                                )
+                val call = client.newCall(req)
+                currentCall = call
+                try {
+                    call.execute().use { res ->
+                        checkCancelled()
+                        if (!res.isSuccessful) error(UiText.httpDownloadFailed(res.code))
+                        val body = res.body ?: error(UiText.emptyResponse)
+                        val append = have > 0 && res.code == 206
+                        val start = if (append) have else 0L
+                        if (!append && part.exists()) part.delete()
+                        FileOutputStream(part, append).use { out ->
+                            body.byteStream().use { input ->
+                                val buf = ByteArray(128 * 1024)
+                                var read: Int
+                                var sum = 0L
+                                while (input.read(buf).also { read = it } > 0) {
+                                    checkCancelled()
+                                    out.write(buf, 0, read)
+                                    sum += read
+                                    _progress.value = Progress(
+                                        active = true, modelId = sp.id,
+                                        downloaded = start + sum, total = total
+                                    )
+                                }
                             }
                         }
                     }
+                } finally {
+                    if (currentCall === call) currentCall = null
                 }
                 if (part.length() != archive.size) {
                     part.delete()
@@ -240,6 +278,9 @@ object DenoiseModel {
                     part.delete()
                     error(UiText.speakerChecksumMismatch)
                 }
+                _progress.value = Progress(
+                    active = true, modelId = sp.id, downloaded = total, total = total, extracting = true
+                )
                 extractArchive(ctx, part, archive)
                 part.delete()
             } else {
@@ -257,28 +298,37 @@ object DenoiseModel {
                     val req = Request.Builder().url(f.url)
                         .apply { if (have > 0) header("Range", "bytes=$have-") }
                         .build()
-                    client.newCall(req).execute().use { res ->
-                        if (!res.isSuccessful) error(UiText.httpDownloadFailed(res.code))
-                        val body = res.body ?: error(UiText.emptyResponse)
-                        val append = have > 0 && res.code == 206
-                        val start = if (append) have else 0L
-                        if (!append && part.exists()) part.delete()
-                        FileOutputStream(part, append).use { out ->
-                            body.byteStream().use { input ->
-                                val buf = ByteArray(128 * 1024)
-                                var read: Int
-                                var sum = 0L
-                                while (input.read(buf).also { read = it } > 0) {
-                                    out.write(buf, 0, read)
-                                    sum += read
-                                    _progress.value = Progress(
-                                        active = true, modelId = sp.id,
-                                        downloaded = doneBytes + start + sum, total = total
-                                    )
+                    val call = client.newCall(req)
+                    currentCall = call
+                    try {
+                        call.execute().use { res ->
+                            checkCancelled()
+                            if (!res.isSuccessful) error(UiText.httpDownloadFailed(res.code))
+                            val body = res.body ?: error(UiText.emptyResponse)
+                            val append = have > 0 && res.code == 206
+                            val start = if (append) have else 0L
+                            if (!append && part.exists()) part.delete()
+                            FileOutputStream(part, append).use { out ->
+                                body.byteStream().use { input ->
+                                    val buf = ByteArray(128 * 1024)
+                                    var read: Int
+                                    var sum = 0L
+                                    while (input.read(buf).also { read = it } > 0) {
+                                        checkCancelled()
+                                        out.write(buf, 0, read)
+                                        sum += read
+                                        _progress.value = Progress(
+                                            active = true, modelId = sp.id,
+                                            downloaded = doneBytes + start + sum, total = total
+                                        )
+                                    }
                                 }
                             }
                         }
+                    } finally {
+                        if (currentCall === call) currentCall = null
                     }
+                    checkCancelled()
                     if (part.length() != f.size) {
                         part.delete()
                         error(UiText.downloadIncomplete(part.length(), f.size))
@@ -296,7 +346,7 @@ object DenoiseModel {
                 active = false, modelId = sp.id, downloaded = total, total = total, done = true
             )
         }.onFailure { t ->
-            if (t is kotlinx.coroutines.CancellationException) {
+            if (cancelled || t is kotlinx.coroutines.CancellationException) {
                 _progress.value = Progress()
             } else {
                 _progress.value = Progress(
@@ -332,6 +382,7 @@ object DenoiseModel {
         val found = HashMap<String, ArchiveEntry>()
         TarArchiveInputStream(BZip2CompressorInputStream(archiveFile.inputStream().buffered())).use { tar ->
             while (true) {
+                checkCancelled()
                 val entry = tar.nextEntry ?: break
                 if (entry.isDirectory) continue
                 val want = wanted[entry.name] ?: continue

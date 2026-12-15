@@ -6,6 +6,12 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.56", listOf(
+                "New setting: Microphone sensitivity (50–300%) — boosts or cuts the mic input before sound detection and transcription; useful for quiet voices or clipping audio",
+                "Noise reduction model downloads can be cancelled and resumed properly, show an extracting status for VoxLock, and refresh to 'model ready' immediately when done"
+            )
+        ),
+        Entry(
             "1.55", listOf(
                 "Noise reduction phase 2 (experimental, optional models): pick between GTCRN (0.5 MB), DPDFNet (10 MB, higher quality) and VoxLock voice isolation (74 MB, keeps the main speaker and removes other voices; heavy on CPU/battery)"
             )

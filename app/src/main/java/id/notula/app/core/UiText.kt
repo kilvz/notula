@@ -873,4 +873,17 @@ object UiText {
         "The model archive is incomplete — try downloading again.",
         "Arsip model tidak lengkap — coba unduh lagi."
     )
+
+    val micSensitivityTitle: String get() = t("Microphone sensitivity", "Sensitivitas mikrofon")
+    val micSensitivitySubtitle: String get() = t(
+        "Boost or cut the mic input before sound detection and transcription. Raise it for quiet voices; lower it if the audio clips. Not applied with the built-in Android engine.",
+        "Naikkan atau turunkan input mikrofon sebelum deteksi bunyi dan transkripsi. Naikkan untuk suara pelan; turunkan jika audio pecah. Tidak berlaku untuk engine Android bawaan."
+    )
+    val micGainNotForAndroid: String get() = t(
+        "Microphone sensitivity isn't applied with the built-in Android engine.",
+        "Sensitivitas mikrofon tidak dipakai dengan engine Android bawaan."
+    )
+
+    val downloadAction: String get() = t("Download", "Unduh")
+    val extractingModel: String get() = t("Extracting model…", "Mengekstrak model…")
 }
