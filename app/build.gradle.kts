@@ -42,8 +42,8 @@ android {
         applicationId = "id.notula.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 55
-        versionName = "1.54"
+        versionCode = 56
+        versionName = "1.55"
 
         buildConfigField("String", "GITHUB_OWNER", "\"$ghOwner\"")
         buildConfigField("String", "GITHUB_REPO", "\"$ghRepo\"")
@@ -129,6 +129,8 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Ekstrak arsip .tar.bz2 model VoxLock (fase 2 kurangi derau)
+    implementation("org.apache.commons:commons-compress:1.27.1")
 
     // Terjemahan on-device (gratis, offline setelah model diunduh)
     implementation("com.google.mlkit:translate:17.0.3")

@@ -331,11 +331,11 @@ class CaptureService : Service() {
         memoryNote?.let { SessionBus.setNote(it) }
         // Pengurang derau eksperimental (model GTCRN diunduh terpisah).
         if (prefs.denoise) {
-            val handle = DenoiseModel.open(this)
+            val handle = DenoiseModel.open(this, prefs.denoiseModel)
             if (handle == null) {
                 SessionBus.setNote(UiText.denoiseModelMissing)
             } else {
-                val enh = runCatching { SpeechEnhancer(handle.path) }.getOrNull()
+                val enh = runCatching { SpeechEnhancer(prefs.denoiseModel, handle.paths) }.getOrNull()
                 if (enh?.available == true) {
                     enhancer = enh
                     denoiseHandle = handle
@@ -432,9 +432,11 @@ class CaptureService : Service() {
                 if (running) SessionBus.status(UiText.transcribing(seconds))
                 try {
                     // Bersihkan derau sebelum pengenal pembicara & transkripsi.
+                    if (enhancer != null && running) SessionBus.status(UiText.reducingNoise)
                     val audio = enhancer?.let { e ->
                         runCatching { e.process(merged) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: merged
                     } ?: merged
+                    if (enhancer != null && running) SessionBus.status(UiText.transcribing(seconds))
                     val guess = speaker?.let {
                         runCatching { it.identify(toFloat(audio)) }.getOrNull()
                     }
