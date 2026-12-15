@@ -74,7 +74,7 @@ object FileJob {
                 if (prefs.soundDetection) {
                     withContext(Dispatchers.Default) {
                         runCatching {
-                            SoundDetector(context, prefs.soundThreshold).use { det ->
+                            SoundDetector(context, prefs.soundThreshold, UiText.soundLabelLanguage(prefs)).use { det ->
                                 var i = 0
                                 while (i < pcm.size) {
                                     val end = minOf(i + 1600, pcm.size)

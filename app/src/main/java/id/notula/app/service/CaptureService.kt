@@ -437,7 +437,7 @@ class CaptureService : Service() {
         if (needsMic) {
             jobs += scope.launch {
                 val detector = if (prefs.soundDetection && MemoryGuard.info(this@CaptureService).availMb > 250)
-                    runCatching { SoundDetector(this@CaptureService, prefs.soundThreshold) }.getOrNull()
+                    runCatching { SoundDetector(this@CaptureService, prefs.soundThreshold, UiText.soundLabelLanguage(prefs)) }.getOrNull()
                 else null
                 try {
                     val rec = openMic() ?: throw IllegalStateException(UiText.micOpenFailed)
@@ -460,7 +460,7 @@ class CaptureService : Service() {
         if (needsDevice) {
             jobs += scope.launch {
                 val detector = if (prefs.soundDetection && MemoryGuard.info(this@CaptureService).availMb > 250)
-                    runCatching { SoundDetector(this@CaptureService, prefs.soundThreshold) }.getOrNull()
+                    runCatching { SoundDetector(this@CaptureService, prefs.soundThreshold, UiText.soundLabelLanguage(prefs)) }.getOrNull()
                 else null
                 try {
                     val opened = openDevice() ?: throw IllegalStateException(

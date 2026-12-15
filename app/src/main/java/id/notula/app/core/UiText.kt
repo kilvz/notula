@@ -804,4 +804,18 @@ object UiText {
         "Bahasa untuk menu dan label aplikasi."
     )
     val uiLangSystem: String get() = t("System", "Ikuti sistem")
+
+    /**
+     * Bahasa label deteksi bunyi mengikuti Output language transkrip:
+     * "id" -> Indonesia; "en"/lainnya -> Inggris; "same" -> ikut bahasa audio
+     * (bila "auto", ikut bahasa perangkat).
+     */
+    fun soundLabelLanguage(prefs: Prefs): String {
+        val code = if (prefs.outputLanguage == "same") prefs.language else prefs.outputLanguage
+        return when (code) {
+            "id" -> "id"
+            "auto" -> if (java.util.Locale.getDefault().language == "id") "id" else "en"
+            else -> "en"
+        }
+    }
 }
