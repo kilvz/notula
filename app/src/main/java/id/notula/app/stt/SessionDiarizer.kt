@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import id.notula.app.core.UiText
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -183,9 +184,9 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
     }
 
     private fun nextLabel(gender: String?): String = when (gender?.uppercase()) {
-        "M" -> "Pria ${++maleCount}"
-        "W" -> "Wanita ${++femaleCount}"
-        else -> "Orang ${++otherCount}"
+        "M" -> UiText.diarizerLabel("M", ++maleCount)
+        "W" -> UiText.diarizerLabel("W", ++femaleCount)
+        else -> UiText.diarizerLabel(null, ++otherCount)
     }
 
     companion object {

@@ -70,7 +70,7 @@ object MemoryGuard {
                 if (ok(id)) {
                     val name = LocalModels.byId(id)?.title ?: id
                     val old = LocalModels.byId(preferred)?.title ?: preferred
-                    return LocalChoice(id, "RAM terbatas — memakai $name (bukan $old).")
+                    return LocalChoice(id, UiText.ramLimitedChoice(name, old))
                 }
             }
             return null
@@ -79,7 +79,7 @@ object MemoryGuard {
         // Model pilihan tidak dikenal (mis. terhapus): pakai yang terpasang & muat.
         val any = ORDER.firstOrNull { ok(it) } ?: return null
         val name = LocalModels.byId(any)?.title ?: any
-        return LocalChoice(any, "Model pilihan tidak tersedia — memakai $name.")
+        return LocalChoice(any, UiText.modelUnavailableUsing(name))
     }
 
     /** Dipertahankan untuk kompatibilitas. */
@@ -88,7 +88,7 @@ object MemoryGuard {
 
     fun summary(context: Context): String {
         val i = info(context)
-        return "RAM tersedia ${i.availMb} MB dari ${i.totalMb} MB"
+        return UiText.ramSummary(i.availMb, i.totalMb)
     }
 
     fun formatMb(mb: Long): String = String.format(Locale.US, "%d MB", mb)

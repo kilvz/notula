@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import id.notula.app.core.UiText
 import id.notula.app.core.LangCodes
 import id.notula.app.util.AudioUtil
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +24,7 @@ object WhisperLib {
 class WhisperLocalEngine(
     private val modelPath: String,
     private val language: String,
-    override val label: String = "Whisper lokal",
+    override val label: String = UiText.whisperLocalLabel,
     private val keepAlive: Closeable? = null
 ) : SttEngine {
 
@@ -56,7 +57,7 @@ class WhisperLocalEngine(
                 if (closed) return@withLock ""
                 if (ctx == 0L) {
                     ctx = WhisperLib.nativeInit(modelPath)
-                    if (ctx == 0L) throw IOException("Model Whisper gagal dimuat. Unduh ulang modelnya.")
+                    if (ctx == 0L) throw IOException(UiText.whisperLoadFailed)
                 }
                 val pcm = if (sampleRate == 16000) samples else AudioUtil.resample(samples, sampleRate, 16000)
                 val lang = LangCodes.whisperCode(language) ?: "auto"

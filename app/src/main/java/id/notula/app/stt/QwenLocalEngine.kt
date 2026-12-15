@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import id.notula.app.core.UiText
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineQwen3AsrModelConfig
@@ -18,7 +19,7 @@ import java.io.File
  */
 class QwenLocalEngine(
     private val dir: File,
-    override val label: String = "Qwen3-ASR (eksperimental)",
+    override val label: String = UiText.qwenEngineLabel,
     private val convPath: String? = null,
     private val encoderPath: String? = null,
     private val decoderPath: String? = null,
@@ -66,7 +67,7 @@ class QwenLocalEngine(
         }
 
     private fun build(): OfflineRecognizer {
-        require(convPath != null || dir.isDirectory) { "Model Qwen belum diunduh" }
+        require(convPath != null || dir.isDirectory) { UiText.qwenModelNotDownloaded }
         val config = OfflineRecognizerConfig(
             featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
             modelConfig = OfflineModelConfig(

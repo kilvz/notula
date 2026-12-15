@@ -31,16 +31,16 @@ object Diagnostics {
 
         fun asText(): String = buildString {
             appendLine("Notula diagnostics")
-            appendLine("Waktu: ${stamp(System.currentTimeMillis())}")
-            appendLine("Perangkat: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            appendLine(UiText.diagTime(stamp(System.currentTimeMillis())))
+            appendLine(UiText.diagDevice("${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"))
             appendLine()
             val e = lastExit
             if (e == null) {
-                appendLine("Tidak ada catatan proses berhenti.")
+                appendLine(UiText.diagNoExit)
             } else {
-                appendLine("Proses terakhir berhenti: ${stamp(e.at)}")
-                appendLine("Sebab: ${e.reason}")
-                appendLine("Keterangan: ${e.description}")
+                appendLine(UiText.diagLastExit(stamp(e.at)))
+                appendLine(UiText.diagReasonLine(e.reason))
+                appendLine(UiText.diagDescLine(e.description))
                 if (e.detail.isNotBlank()) {
                     appendLine()
                     appendLine(e.detail.take(6000))
@@ -48,7 +48,7 @@ object Diagnostics {
             }
             if (!crashLog.isNullOrBlank()) {
                 appendLine()
-                appendLine("Exception terakhir:")
+                appendLine(UiText.diagLastException)
                 appendLine(crashLog.take(6000))
             }
         }
@@ -81,42 +81,9 @@ object Diagnostics {
         }.getOrNull()
     }
 
-    private fun reasonText(reason: Int): String = when (reason) {
-        android.app.ApplicationExitInfo.REASON_CRASH -> "Crash (exception Java/Kotlin)"
-        android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "Crash native (SIGSEGV/abort)"
-        android.app.ApplicationExitInfo.REASON_ANR -> "ANR (tidak merespons)"
-        android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "Dibunuh sistem karena memori (LMK)"
-        android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "Dibunuh karena pemakaian resource"
-        android.app.ApplicationExitInfo.REASON_SIGNALED -> "Dihentikan sinyal sistem"
-        android.app.ApplicationExitInfo.REASON_USER_REQUESTED -> "Dihentikan pengguna"
-        android.app.ApplicationExitInfo.REASON_EXIT_SELF -> "Keluar sendiri"
-        android.app.ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "Gagal inisialisasi"
-        android.app.ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "Izin berubah"
-        android.app.ApplicationExitInfo.REASON_USER_STOPPED -> "Dihentikan sistem/pengguna"
-        android.app.ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "Dependensi berhenti"
-        android.app.ApplicationExitInfo.REASON_OTHER -> "Sebab lain"
-        android.app.ApplicationExitInfo.REASON_UNKNOWN -> "Tidak diketahui"
-        14 -> "Dibekukan sistem (freezer)"
-        15 -> "Status paket berubah"
-        16 -> "Aplikasi diperbarui/diinstal ulang"
-        else -> "Alasan kode $reason"
-    }
+    private fun reasonText(reason: Int): String = UiText.diagReason(reason)
 
-    private fun fallbackText(reason: Int, status: Int): String =
-        if (reason == android.app.ApplicationExitInfo.REASON_SIGNALED) {
-            when (status) {
-                6 -> "Sinyal SIGABRT"
-                9 -> "Sinyal SIGKILL"
-                11 -> "Sinyal SIGSEGV"
-                15 -> "Sinyal SIGTERM"
-                else -> "Sinyal $status"
-            }
-        } else {
-            when (status) {
-                0 -> "Tidak diketahui"
-                else -> "Status $status"
-            }
-        }
+    private fun fallbackText(reason: Int, status: Int): String = UiText.diagFallback(reason, status)
 
     fun crashFile(context: Context): File = File(context.filesDir, "last_crash.txt")
 

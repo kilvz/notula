@@ -1,5 +1,7 @@
 package id.notula.app.stt
 
+import id.notula.app.core.UiStrings
+import id.notula.app.core.UiText
 import android.content.Context
 import android.net.Uri
 import id.notula.app.core.Engine
@@ -87,7 +89,7 @@ object FileJob {
                     }
                 }
                 val segments = withContext(Dispatchers.Default) { split(pcm) }
-                if (segments.isEmpty()) error("Tidak ada suara yang terdeteksi di file ini")
+                if (segments.isEmpty()) error(UiText.noSpeechInFile)
 
                 _state.value = _state.value.copy(total = segments.size)
                 val speaker = if (prefs.speakerId) {
@@ -101,14 +103,14 @@ object FileJob {
                 segments.forEachIndexed { index, seg ->
                     if (cancelled) {
                         engine.close()
-                        SessionBus.status("Dibatalkan")
+                        SessionBus.status(UiText.cancelled)
                         runCatching { speaker?.close() }
-                        _state.value = _state.value.copy(active = false, error = "Dibatalkan oleh pengguna")
+                        _state.value = _state.value.copy(active = false, error = UiText.cancelledByUser)
                         return@launch
                     }
-                    SessionBus.status("Mentranskripsi ${index + 1}/${segments.size}…")
+                    SessionBus.status(UiText.transcribingPart(index + 1, segments.size))
                     val text = runCatching { engine.transcribe(seg, 16000) }.getOrElse { e ->
-                        SessionBus.status(e.message ?: "Transkripsi gagal")
+                        SessionBus.status(e.message ?: UiText.transcriptionFailed)
                         ""
                     }
                     if (text.isNotBlank()) {
@@ -122,7 +124,7 @@ object FileJob {
                         }
                         SessionBus.addLine(
                             text = out,
-                            source = SourceApp("file", "Berkas audio"),
+                            source = SourceApp("file", UiText.audioFileSourceLabel),
                             engine = engine.label,
                             audioOffsetMs = elapsedAudioMs,
                             speaker = turn?.name ?: guess?.name,
@@ -145,11 +147,11 @@ object FileJob {
                         Session(lines = lines, id = UUID.randomUUID().toString(), startedAt = started, endedAt = System.currentTimeMillis())
                     )
                 }
-                SessionBus.status("Selesai · ${lines.size} baris")
+                SessionBus.status(UiText.fileDone(lines.size))
                 _state.value = _state.value.copy(active = false, finished = true)
                 SessionBus.stop()
             } catch (t: Throwable) {
-                val msg = t.message ?: "Gagal memproses file"
+                val msg = t.message ?: UiStrings.s085
                 SessionBus.fail(msg)
                 _state.value = _state.value.copy(active = false, error = msg)
             } finally {

@@ -1,5 +1,6 @@
 package id.notula.app.ui
 
+import id.notula.app.core.UiText
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -436,7 +437,7 @@ fun TranscriptRow(
                 }
                 line.source?.let { src ->
                     SourceBadge(
-                        text = src.label.ifBlank { "Mikrofon" },
+                        text = src.label.ifBlank { UiText.microphone },
                         icon = appIcon,
                         color = if (src.pkg.isBlank()) VioletSoft else Mint
                     )

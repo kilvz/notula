@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import id.notula.app.core.UiText
 import android.content.Context
 import id.notula.app.core.LocalModels
 import id.notula.app.core.ModelPaths
@@ -87,14 +88,14 @@ object ModelManager {
             val need = total - have
             val spaceBase = target.parentFile ?: ctx.filesDir
             if (need > 0 && spaceBase.usableSpace < need) {
-                error("Penyimpanan tidak cukup (butuh ${need / 1024 / 1024} MB).")
+                error(UiText.notEnoughStorageMb(need / 1024 / 1024))
             }
-            if (cancelled) error("Dibatalkan")
+            if (cancelled) error(UiText.cancelled)
             val builder = Request.Builder().url(LocalModels.BASE_URL + model.file)
             if (have > 0) builder.header("Range", "bytes=$have-")
             client.newCall(builder.build()).execute().use { res ->
-                if (!res.isSuccessful) error("Unduhan gagal (HTTP ${res.code})")
-                val body = res.body ?: error("Respons kosong")
+                if (!res.isSuccessful) error(UiText.httpDownloadFailed(res.code))
+                val body = res.body ?: error(UiText.emptyResponse)
                 val append = have > 0 && res.code == 206
                 val start = if (append) have else 0L
                 if (!append && part.exists()) part.delete()
@@ -104,7 +105,7 @@ object ModelManager {
                         var read: Int
                         var sum = 0L
                         while (input.read(buf).also { read = it } > 0) {
-                            if (cancelled) error("Dibatalkan")
+                            if (cancelled) error(UiText.cancelled)
                             out.write(buf, 0, read)
                             sum += read
                             _progress.value = _progress.value.copy(
@@ -116,7 +117,7 @@ object ModelManager {
                     }
                 }
             }
-            if (!LocalModels.isComplete(part, id)) error("Berkas model tidak lengkap")
+            if (!LocalModels.isComplete(part, id)) error(UiText.modelFileIncomplete)
             val hash = Hash.sha256(part)
             val corrupt = model.sha256.isNotBlank() && hash?.equals(model.sha256, ignoreCase = true) != true
             if (corrupt) {
@@ -124,7 +125,7 @@ object ModelManager {
                 History.prefs.update {
                     it.copy(corruptModels = it.corruptModels + id, verifiedModels = it.verifiedModels - id)
                 }
-                error("Checksum tidak cocok — berkas rusak, unduh ulang.")
+                error(UiText.checksumMismatch)
             }
             if (target.exists()) target.delete()
             part.renameTo(target)
@@ -134,7 +135,7 @@ object ModelManager {
             _progress.value = Progress(active = false, modelId = id, done = true, manual = manual)
             true
         } catch (t: Throwable) {
-            _progress.value = Progress(active = false, modelId = id, error = t.message ?: "Unduhan gagal")
+            _progress.value = Progress(active = false, modelId = id, error = t.message ?: UiText.downloadFailed)
             false
         }
     }
@@ -173,20 +174,20 @@ object ModelManager {
     /** Periksa semua model Whisper yang terpasang. */
     suspend fun verifyInstalled(ctx: Context): String {
         val installed = LocalModels.ALL.filter { isInstalled(ctx, it.id) }
-        if (installed.isEmpty()) return "Belum ada model terpasang."
+        if (installed.isEmpty()) return UiText.noModelsInstalled
         var ok = 0
         var bad = 0
         for (m in installed) {
             if (verify(ctx, m.id)) ok++ else bad++
         }
-        return if (bad == 0) "$ok model terverifikasi (SHA-256 cocok)."
-        else "$ok model OK, $bad rusak. Unduh ulang model yang rusak."
+        return if (bad == 0) UiText.modelsVerified(ok)
+        else UiText.modelsSomeBad(ok, bad)
     }
 
     fun cancel() {
         cancelled = true
         job?.cancel()
-        _progress.value = _progress.value.copy(active = false, error = "Dibatalkan")
+        _progress.value = _progress.value.copy(active = false, error = UiText.cancelled)
     }
 
     fun delete(ctx: Context, id: String) {

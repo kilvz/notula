@@ -1,5 +1,6 @@
 package id.notula.app.ui
 
+import id.notula.app.core.UiText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -244,7 +245,7 @@ fun LiveScreen(
                         Engine.LOCAL -> "Whisper"
                         Engine.QWEN -> "Qwen"
                         Engine.ANDROID -> "Android"
-                        else -> prefs.engine.title
+                        else -> UiText.engineTitle(prefs.engine)
                     },
                     icon = Icons.Rounded.AutoAwesome,
                     tone = VioletSoft,
@@ -310,7 +311,7 @@ fun LiveScreen(
                         else
                             UiStrings.s033,
                         tone = Amber,
-                        actionLabel = "Buka pengaturan",
+                        actionLabel = UiText.openSettings,
                         onAction = onOpenSettings
                     )
                 } else if (prefs.engine == Engine.LOCAL) {
@@ -324,9 +325,9 @@ fun LiveScreen(
                 } else {
                     InfoBanner(
                         title = UiStrings.s004,
-                        body = "${prefs.engine.title} butuh kunci API. Buka pengaturan mesin untuk menempelkannya.",
+                        body = UiText.engineNeedsKey(UiText.engineTitle(prefs.engine)),
                         tone = Amber,
-                        actionLabel = "Buka pengaturan",
+                        actionLabel = UiText.openSettings,
                         onAction = onOpenSettings
                     )
                 }
@@ -363,7 +364,7 @@ fun LiveScreen(
             if (fileJob.finished && !fileJob.active) {
                 InfoBanner(
                     title = UiStrings.s077,
-                    body = "${lines.size} baris transkrip tersimpan di Riwayat.",
+                    body = UiText.linesSaved(lines.size),
                     tone = Mint
                 )
             }
@@ -379,7 +380,7 @@ fun LiveScreen(
             ) {
                 InfoBanner(
                     title = UiStrings.s079,
-                    body = "Daftar masih kosong, jadi semua aplikasi ikut ditranskrip. Pilih aplikasi tertentu kalau mau dibatasi.",
+                    body = UiText.appListEmptyNote,
                     tone = Amber,
                     actionLabel = UiStrings.s227,
                     onAction = onOpenApps
@@ -503,7 +504,7 @@ fun LiveScreen(
             Text(
                 when {
                     interim.isNotBlank() -> interim
-                    fileBusy -> "Mentranskripsi file… ${fileJob.done}/${fileJob.total} · ketuk lingkaran untuk batal"
+                    fileBusy -> UiText.transcribingFile(fileJob.done, fileJob.total)
                     stopping -> statusText.ifBlank { UiStrings.s367 }
                     running && statusText.isNotBlank() -> statusText
                     running -> UiStrings.s169

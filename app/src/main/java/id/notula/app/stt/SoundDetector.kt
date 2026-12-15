@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import id.notula.app.core.UiStrings
 import android.content.Context
 import org.tensorflow.lite.Interpreter
 import java.io.Closeable
@@ -97,8 +98,12 @@ class SoundDetector(context: Context, private val threshold: Float = 0.35f) : Cl
         val raw = labels.getOrNull(best) ?: return null
         if (ignored(raw)) return null
 
-        val label = labelsId?.getOrNull(best)?.lowercase()?.takeIf { it.isNotBlank() }
-            ?: indonesian(raw)
+        val label = if (UiStrings.isEnglish) {
+            raw.substringBefore(',').trim().lowercase()
+        } else {
+            labelsId?.getOrNull(best)?.lowercase()?.takeIf { it.isNotBlank() }
+                ?: indonesian(raw)
+        }
         val last = cooldown[label] ?: -10_000L
         if (offsetMs - last < 2_500) return null
         cooldown[label] = offsetMs

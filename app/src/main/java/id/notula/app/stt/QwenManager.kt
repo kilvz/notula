@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import id.notula.app.core.UiText
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
@@ -181,13 +182,13 @@ object QwenManager {
             if (free < need) {
                 _progress.value = Progress(
                     active = false,
-                    error = "Penyimpanan tidak cukup: butuh ${need / 1024 / 1024} MB, tersedia ${free / 1024 / 1024} MB."
+                    error = UiText.storageShort(need / 1024 / 1024, free / 1024 / 1024)
                 )
                 return false
             }
             for (f in FILES) {
                 if (cancelled) {
-                    _progress.value = Progress(active = false, downloaded = installedBytes(context), error = "Dibatalkan")
+                    _progress.value = Progress(active = false, downloaded = installedBytes(context), error = UiText.cancelled)
                     return false
                 }
                 val target = File(root, f.path)
@@ -203,8 +204,8 @@ object QwenManager {
                 val builder = Request.Builder().url("$REPO/${f.path}")
                 if (have > 0) builder.header("Range", "bytes=$have-")
                 client.newCall(builder.build()).execute().use { res ->
-                    if (!res.isSuccessful) error("Unduhan ${f.path} gagal (HTTP ${res.code})")
-                    val body = res.body ?: error("Respons kosong untuk ${f.path}")
+                    if (!res.isSuccessful) error(UiText.qwenDownloadFailed(f.path, res.code))
+                    val body = res.body ?: error(UiText.emptyResponseFor(f.path))
                     val append = have > 0 && res.code == 206
                     val start = if (append) have else 0L
                     if (!append && part.exists()) part.delete()
@@ -214,7 +215,7 @@ object QwenManager {
                             var read: Int
                             var sum = 0L
                             while (input.read(buf).also { read = it } > 0) {
-                                if (cancelled) error("Dibatalkan")
+                                if (cancelled) error(UiText.cancelled)
                                 out.write(buf, 0, read)
                                 sum += read
                                 _progress.value = _progress.value.copy(downloaded = already + start + sum)
@@ -222,11 +223,11 @@ object QwenManager {
                         }
                     }
                 }
-                if (part.length() < (f.bytes * 0.98).toLong()) error("Berkas ${f.path} tidak lengkap")
+                if (part.length() < (f.bytes * 0.98).toLong()) error(UiText.fileIncompleteFor(f.path))
                 val hash = Hash.sha256(part)
                 if (hash?.equals(f.sha256, ignoreCase = true) != true) {
                     part.delete()
-                    error("Checksum ${f.path} tidak cocok — unduh ulang.")
+                    error(UiText.checksumMismatchFor(f.path))
                 }
                 if (target.exists()) target.delete()
                 part.renameTo(target)
@@ -242,7 +243,7 @@ object QwenManager {
             _progress.value = Progress(
                 active = false,
                 downloaded = installedBytes(context),
-                error = t.message ?: "Unduhan Qwen gagal"
+                error = t.message ?: UiText.qwenDownloadFailedShort
             )
             false
         }
@@ -251,7 +252,7 @@ object QwenManager {
     fun cancel() {
         cancelled = true
         job?.cancel()
-        _progress.value = _progress.value.copy(active = false, error = "Dibatalkan")
+        _progress.value = _progress.value.copy(active = false, error = UiText.cancelled)
     }
 
     fun delete(context: Context) {

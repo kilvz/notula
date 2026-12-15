@@ -106,7 +106,7 @@ enum class CaptureMode {
     MIC, DEVICE, DUAL;
 
     val label: String
-        get() = if (java.util.Locale.getDefault().language == "id") when (this) {
+        get() = if (!UiStrings.isEnglish) when (this) {
             MIC -> "Mikrofon"
             DEVICE -> "Suara aplikasi"
             DUAL -> "Mic + aplikasi"
@@ -117,7 +117,7 @@ enum class CaptureMode {
         }
 
     val tagline: String
-        get() = if (java.util.Locale.getDefault().language == "id") when (this) {
+        get() = if (!UiStrings.isEnglish) when (this) {
             MIC -> "Suara sekitar & panggilan speaker"
             DEVICE -> "Video, voice note, musik"
             DUAL -> "Keduanya sekaligus"

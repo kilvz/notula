@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import id.notula.app.core.UiText
 import android.content.Context
 import id.notula.app.core.History
 import id.notula.app.core.LocalModels
@@ -56,7 +57,7 @@ object LocalAutoTuner {
     fun start(context: Context) {
         if (_state.value.running) return
         cancelled = false
-        _state.value = State(running = true, message = "Menyiapkan pengujian model…")
+        _state.value = State(running = true, message = UiText.preparingModelTest)
         scope.launch { run(context) }
     }
 
@@ -82,12 +83,12 @@ object LocalAutoTuner {
 
                 if (!ModelManager.isInstalled(context, id)) {
                     _state.value = _state.value.copy(
-                        message = "Mengunduh ${model.title} (${model.sizeMb} MB)…",
+                        message = UiText.downloadingModelNamed(model.title, model.sizeMb),
                         modelId = id
                     )
                     if (!ModelManager.downloadNow(context, id)) {
                         _state.value = _state.value.copy(
-                            error = "Gagal mengunduh ${model.title}. Periksa koneksi."
+                            error = UiText.downloadNamedFailed(model.title)
                         )
                         continue
                     }
@@ -95,18 +96,18 @@ object LocalAutoTuner {
 
                 if (!MemoryGuard.canLoad(context, id)) {
                     _state.value = _state.value.copy(
-                        message = "${model.title} tidak muat di RAM, dilewati."
+                        message = UiText.modelDoesntFit(model.title)
                     )
                     if (id !in preExisting) ModelManager.delete(context, id)
                     continue
                 }
                 _state.value = _state.value.copy(
-                    message = "Menguji kecepatan ${model.title}…",
+                    message = UiText.testingSpeed(model.title),
                     modelId = id
                 )
                 val ms = measure(context, id, sample)
                 if (ms == null) {
-                    _state.value = _state.value.copy(message = "${model.title} gagal diuji, dilewati.")
+                    _state.value = _state.value.copy(message = UiText.modelTestFailedSkipped(model.title))
                     if (id !in preExisting) ModelManager.delete(context, id)
                     continue
                 }
@@ -120,21 +121,21 @@ object LocalAutoTuner {
                 chosenWasAuto = id !in preExisting
 
                 _state.value = _state.value.copy(
-                    message = "${model.title}: ${seconds(ms)} per potongan",
+                    message = UiText.secondsPerChunk(model.title, seconds(ms)),
                     modelId = id,
                     testedMs = ms
                 )
 
                 if (ms <= TARGET_MS) break
                 _state.value = _state.value.copy(
-                    message = "${model.title} terlalu lambat (${seconds(ms)}) — beralih ke model lebih ringan…",
+                    message = UiText.modelTooSlow(model.title, seconds(ms)),
                     modelId = id
                 )
             }
 
             val chosen = chosenId
             if (chosen == null) {
-                _state.value = State(error = "Tidak ada model yang bisa dipakai. Coba unduh manual.")
+                _state.value = State(error = UiText.noUsableModel)
                 return
             }
 
@@ -160,10 +161,10 @@ object LocalAutoTuner {
                 chosenId = chosen,
                 chosenMs = chosenMs,
                 modelId = chosen,
-                message = "Model lokal terpilih: $chosenTitle (${seconds(chosenMs)} per potongan)"
+                message = UiText.localModelChosen(chosenTitle, seconds(chosenMs))
             )
         } catch (t: Throwable) {
-            _state.value = State(error = t.message ?: "Pengujian model gagal")
+            _state.value = State(error = t.message ?: UiText.modelTestFailed)
         }
     }
 

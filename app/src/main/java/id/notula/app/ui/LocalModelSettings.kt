@@ -1,5 +1,6 @@
 package id.notula.app.ui
 
+import id.notula.app.core.UiText
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -130,8 +131,9 @@ fun LocalModelsCard(
         Text(
             when {
                 prefs.engine == Engine.QWEN && QwenManager.isInstalled(ctx) -> UiStrings.s181
-                prefs.engine == Engine.LOCAL -> "Mesin aktif: Whisper " +
-                    (LocalModels.byId(prefs.localModelId)?.title ?: prefs.localModelId)
+                prefs.engine == Engine.LOCAL -> UiText.activeEngineWhisper(
+                    LocalModels.byId(prefs.localModelId)?.title ?: prefs.localModelId
+                )
                 else -> UiStrings.s182
             },
             color = Mint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold
@@ -165,7 +167,7 @@ fun LocalModelsCard(
                 Text(UiStrings.s220, color = TextHigh, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     if (publicStorage) UiStrings.s241
-                    else "Internal aplikasi — hilang jika aplikasi di-uninstall",
+                    else UiText.storageInternal,
                     color = if (publicStorage) Mint else Coral, fontSize = 10.sp
                 )
             }
@@ -199,9 +201,9 @@ fun LocalModelsCard(
         // ---------------- unduh otomatis (tanpa uji kecepatan) ----------------
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Unduh otomatis model sesuai HP", color = TextHigh, fontSize = 13.sp)
+                Text(UiText.autoDownloadTitle, color = TextHigh, fontSize = 13.sp)
                 Text(
-                    "Rekomendasi: ${recommended.title} (${recommended.sizeMb} MB) · ${profile.tierLabel}",
+                    UiText.recommendedModel(recommended.title, recommended.sizeMb, profile.tierLabel),
                     color = TextLow, fontSize = 10.5.sp
                 )
             }
@@ -232,7 +234,7 @@ fun LocalModelsCard(
             Icon(Icons.Rounded.Check, null, tint = Mint, modifier = Modifier.size(13.dp))
             Spacer(Modifier.width(6.dp))
             Text(
-                "Pakai rekomendasi perangkat",
+                UiText.useDeviceRecommendation,
                 color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold
             )
         }
@@ -333,14 +335,14 @@ fun LocalModelsCard(
                             )
                         }
                     }
-                    Text(m.note, color = TextLow, fontSize = 11.sp)
+                    Text(UiText.localModelNote(m.id), color = TextLow, fontSize = 11.sp)
                     if (corrupt) {
                         Text(UiStrings.s062, color = Coral, fontSize = 10.sp)
                     } else if (verified && installed) {
                         Text(UiStrings.s343, color = Mint, fontSize = 9.5.sp)
                     } else if (partial) {
                         Text(
-                            "Terputus: ${ModelManager.partialBytes(ctx, m.id) / 1024 / 1024} MB — bisa dilanjutkan",
+                            UiText.partialDownload(ModelManager.partialBytes(ctx, m.id) / 1024 / 1024),
                             color = Amber, fontSize = 10.sp
                         )
                     }
@@ -472,7 +474,7 @@ fun LocalModelsCard(
                     }
                 }
                 Text(
-                    "941 MB · lebih akurat, butuh arm64 & RAM ≥6 GB",
+                    UiText.qwenModelNote,
                     color = TextLow, fontSize = 11.sp
                 )
                 if (qwenCorrupt) {
@@ -486,8 +488,7 @@ fun LocalModelsCard(
                 if (!qwenInstalled) {
                     val mb = QwenManager.installedBytes(ctx) / 1024 / 1024
                     Text(
-                        "${mb} / ${QwenManager.totalBytes / 1024 / 1024} MB terunduh" +
-                            if (mb > 0) " — belum lengkap, tekan Lanjutkan" else "",
+                        UiText.qwenProgress(mb, QwenManager.totalBytes / 1024 / 1024, mb > 0),
                         color = if (mb > 0) Amber else TextLow, fontSize = 10.sp
                     )
                 }
@@ -577,7 +578,7 @@ fun LocalModelsCard(
             Column {
                 Text(UiStrings.s114, color = TextHigh, fontSize = 12.5.sp)
                 Text(
-                    prefs.customModelPath?.let { "Aktif: ${it.substringAfterLast('/')}" }
+                    prefs.customModelPath?.let { UiText.activeFile(it.substringAfterLast('/')) }
                         ?: UiStrings.s083,
                     color = TextLow, fontSize = 10.5.sp
                 )

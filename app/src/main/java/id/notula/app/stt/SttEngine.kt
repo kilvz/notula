@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import id.notula.app.core.UiText
 import id.notula.app.core.Engine
 import id.notula.app.core.Prefs
 
@@ -14,13 +15,13 @@ interface SttEngine {
 object EngineFactory {
     fun create(prefs: Prefs, modelPath: String?): SttEngine = when (prefs.engine) {
         Engine.LOCAL -> WhisperLocalEngine(
-            modelPath = modelPath ?: throw IllegalStateException("Model lokal belum diunduh"),
+            modelPath = modelPath ?: throw IllegalStateException(UiText.localModelNotDownloaded),
             language = prefs.language,
-            label = "Whisper lokal"
+            label = UiText.whisperLocalLabel
         )
 
         Engine.QWEN -> QwenLocalEngine(
-            dir = java.io.File(modelPath ?: throw IllegalStateException("Model Qwen belum diunduh")),
+            dir = java.io.File(modelPath ?: throw IllegalStateException(UiText.qwenModelNotDownloaded)),
             languageName = id.notula.app.core.LangCodes.qwenName(prefs.language)
         )
 

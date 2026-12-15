@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import id.notula.app.core.UiText
 import id.notula.app.core.Engine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -88,7 +89,7 @@ object ModelCatalog {
                     free = true,
                     recommended = name == "gemini-3-flash-preview" ||
                         (name.contains("flash") && name.contains("3")),
-                    note = "Gratis (kuota harian) · input audio"
+                    note = UiText.geminiFreeNote
                 )
             }
             // yang paling baru & cepat di atas
@@ -115,7 +116,7 @@ object ModelCatalog {
                 out += ApiModel(
                     id = name,
                     recommended = name.startsWith("nova-3"),
-                    note = "Kredit $200 untuk akun baru"
+                    note = UiText.noteCredit200
                 )
             }
             return out.sortedWith(compareByDescending<ApiModel> { it.recommended }.thenBy { it.id })
@@ -123,44 +124,44 @@ object ModelCatalog {
     }
 
     private fun elevenModels(): List<ApiModel> = listOf(
-        ApiModel("scribe_v3", recommended = true, note = "Rilis Nov 2026 · error 27% lebih rendah"),
-        ApiModel("scribe_v3_live", note = "Untuk audio realtime"),
-        ApiModel("scribe_v2", note = "Generasi sebelumnya")
+        ApiModel("scribe_v3", recommended = true, note = UiText.noteScribeV3),
+        ApiModel("scribe_v3_live", note = UiText.noteRealtimeAudio),
+        ApiModel("scribe_v2", note = UiText.notePrevGen)
     )
 
     fun fallback(engine: Engine): List<ApiModel> = when (engine) {
         Engine.OPENAI -> listOf(
-            ApiModel("gpt-transcribe", recommended = true, note = "Terbaru · $0,0045/menit"),
-            ApiModel("gpt-live-transcribe", note = "Untuk aliran realtime"),
-            ApiModel("gpt-4o-transcribe", note = "Generasi 2025"),
-            ApiModel("gpt-4o-mini-transcribe", note = "Lebih murah")
+            ApiModel("gpt-transcribe", recommended = true, note = UiText.noteLatestPrice),
+            ApiModel("gpt-live-transcribe", note = UiText.noteRealtimeStream),
+            ApiModel("gpt-4o-transcribe", note = UiText.noteGen2025),
+            ApiModel("gpt-4o-mini-transcribe", note = UiText.noteCheaper)
         )
         Engine.GROQ -> listOf(
-            ApiModel("whisper-large-v3-turbo", free = true, recommended = true, note = "Gratis · 20 req/menit"),
-            ApiModel("whisper-large-v3", free = true, note = "Gratis · sedikit lebih akurat, lebih lambat")
+            ApiModel("whisper-large-v3-turbo", free = true, recommended = true, note = UiText.noteFree20rpm),
+            ApiModel("whisper-large-v3", free = true, note = UiText.noteFreeMoreAccurate)
         )
         Engine.GEMINI -> listOf(
-            ApiModel("gemini-3-flash-preview", free = true, recommended = true, note = "Gratis terbatas · audio multimodal"),
-            ApiModel("gemini-2.5-flash", free = true, note = "Gratis terbatas · akan dipensiunkan"),
-            ApiModel("gemini-2.5-flash-lite", free = true, note = "Paling murah & cepat")
+            ApiModel("gemini-3-flash-preview", free = true, recommended = true, note = UiText.noteLimitedFreeMultimodal),
+            ApiModel("gemini-2.5-flash", free = true, note = UiText.noteLimitedFreeDeprecated),
+            ApiModel("gemini-2.5-flash-lite", free = true, note = UiText.noteCheapestFastest)
         )
         Engine.ELEVEN -> elevenModels()
         Engine.DEEPGRAM -> listOf(
-            ApiModel("nova-3", recommended = true, note = "Kredit $200 untuk akun baru"),
-            ApiModel("nova-2", note = "Generasi sebelumnya"),
+            ApiModel("nova-3", recommended = true, note = UiText.noteCredit200),
+            ApiModel("nova-2", note = UiText.notePrevGen),
             ApiModel("enhanced")
         )
-        Engine.CUSTOM -> listOf(ApiModel("whisper-1", note = "Sesuaikan dengan servermu"))
+        Engine.CUSTOM -> listOf(ApiModel("whisper-1", note = UiText.noteMatchYourServer))
         else -> emptyList()
     }
 
     private fun String.toApiModel(): ApiModel {
         val lower = lowercase()
         val note = when {
-            lower.contains("turbo") -> "Cepat & hemat"
-            lower.contains("mini") -> "Ekonomis"
-            lower.contains("live") -> "Aliran realtime"
-            lower.contains("diarize") -> "Dengan pemisahan pembicara"
+            lower.contains("turbo") -> UiText.noteFastEfficient
+            lower.contains("mini") -> UiText.noteEconomical
+            lower.contains("live") -> UiText.noteRealtimeStreamLower
+            lower.contains("diarize") -> UiText.noteWithSpeakerSeparation
             else -> ""
         }
         val recommended = lower == "whisper-large-v3-turbo" ||

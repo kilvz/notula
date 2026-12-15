@@ -1,5 +1,6 @@
 package id.notula.app.service
 
+import id.notula.app.core.UiText
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -87,7 +88,7 @@ class DownloadService : Service() {
         kind = intent?.getStringExtra(EXTRA_KIND) ?: KIND_WHISPER
         modelId = intent?.getStringExtra(EXTRA_ID) ?: ""
 
-        startForegroundCompat(buildNotification(0f, "Menyiapkan unduhan…", true))
+        startForegroundCompat(buildNotification(0f, UiText.preparingDownload, true))
 
         if (job?.isActive == true) return START_REDELIVER_INTENT
 
@@ -117,12 +118,12 @@ class DownloadService : Service() {
 
             ticker.cancel()
             if (ok) {
-                updateNotification(1f, "Selesai. Model siap dipakai.", false, done = true)
+                updateNotification(1f, UiText.downloadDone, false, done = true)
                 delay(1800)
             } else {
                 val err = if (kind == KIND_QWEN) QwenManager.progress.value.error
                 else ModelManager.progress.value.error
-                updateNotification(0f, err ?: "Unduhan gagal. Ketuk untuk mencoba lagi.", false, done = true)
+                updateNotification(0f, err ?: UiText.downloadFailedTap, false, done = true)
                 delay(3000)
             }
             ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -162,7 +163,7 @@ class DownloadService : Service() {
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_wave)
-            .setContentTitle(if (done) "Unduhan model" else "Mengunduh model…")
+            .setContentTitle(if (done) UiText.downloadNotifTitle else UiText.downloadingModelTitle)
             .setContentText(text)
             .setOnlyAlertOnce(true)
             .setOngoing(!done)
@@ -170,7 +171,7 @@ class DownloadService : Service() {
             .setContentIntent(open)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         if (!done) {
-            builder.addAction(0, "Batal", cancel)
+            builder.addAction(0, UiText.cancel, cancel)
             if (indeterminate) builder.setProgress(0, 0, true)
             else builder.setProgress(1000, (fraction * 1000).toInt().coerceIn(0, 1000), false)
         } else {
@@ -186,10 +187,10 @@ class DownloadService : Service() {
                 nm.createNotificationChannel(
                     NotificationChannel(
                         CHANNEL_ID,
-                        "Unduhan model",
+                        UiText.downloadNotifTitle,
                         NotificationManager.IMPORTANCE_LOW
                     ).apply {
-                        description = "Progres unduhan model Whisper/Qwen"
+                        description = UiText.downloadChannelDesc
                         setShowBadge(false)
                     }
                 )

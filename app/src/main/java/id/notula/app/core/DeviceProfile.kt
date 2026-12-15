@@ -21,12 +21,7 @@ data class DeviceProfile(
     val score: Int
 ) {
     val tierLabel: String
-        get() = when {
-            score >= 75 -> "Tinggi"
-            score >= 55 -> "Menengah"
-            score >= 40 -> "Cukup"
-            else -> "Rendah"
-        }
+        get() = UiText.tierLabel(score)
 
     val recommendedModelId: String
         get() = when {
@@ -38,14 +33,17 @@ data class DeviceProfile(
 
     fun summary(): String = buildString {
         append("RAM ${"%.1f".format(Locale.US, ramGb)} GB")
-        append(" · ${cores} core")
+        append(if (UiStrings.isEnglish) " · ${cores} cores" else " · ${cores} core")
         if (maxFreqMhz > 0) append(" · ${"%.1f".format(Locale.US, maxFreqMhz / 1000f)} GHz")
         append(" · $soc")
-        if (performanceClass > 0) append(" · kelas $performanceClass")
+        if (performanceClass > 0) {
+            append(if (UiStrings.isEnglish) " · class $performanceClass" else " · kelas $performanceClass")
+        }
     }
 
-    fun reason(): String =
-        "Skor performa $score/100 ($tierLabel) · ${LocalModels.byId(recommendedModelId)?.title ?: recommendedModelId}"
+    fun reason(): String = UiText.deviceSummary(
+        score, tierLabel, LocalModels.byId(recommendedModelId)?.title ?: recommendedModelId
+    )
 }
 
 object DeviceDetect {

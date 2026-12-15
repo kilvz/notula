@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import id.notula.app.core.UiText
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,7 +51,7 @@ class VoiceStore(private val context: Context) {
                 if (emb == null || emb.isEmpty()) continue
                 list += VoiceProfile(
                     id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
-                    name = o.optString("name").ifBlank { "Tanpa nama" },
+                    name = o.optString("name").ifBlank { UiText.unnamed },
                     gender = o.optString("gender", "?").take(1).uppercase().ifBlank { "?" },
                     samples = o.optInt("samples", 1).coerceAtLeast(1),
                     emb = emb
@@ -253,8 +254,8 @@ class VoiceStore(private val context: Context) {
         private const val SAME_LINE_THRESHOLD = 0.48f
 
         fun label(gender: String?): String? = when (gender?.uppercase()) {
-            "W" -> "Suara Wanita"
-            "M" -> "Suara Pria"
+            "W" -> UiText.voiceFemale
+            "M" -> UiText.voiceMale
             else -> null
         }
 

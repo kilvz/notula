@@ -17,7 +17,9 @@ class PrefsStore(context: Context) {
         }
     }
 
-    private val _state = MutableStateFlow(load())
+    private val _state = MutableStateFlow(load()).also {
+        UiStrings.syncLanguage(it.value.language)
+    }
     val state: StateFlow<Prefs> = _state.asStateFlow()
 
     val prefs: Prefs get() = _state.value
@@ -110,6 +112,8 @@ class PrefsStore(context: Context) {
         val next = block(_state.value)
         if (next == _state.value) return
         persist(next)
+        // Bahasa tampilan mengikuti pilihan bahasa audio ("spoken language").
+        UiStrings.syncLanguage(next.language)
         _state.value = next
     }
 

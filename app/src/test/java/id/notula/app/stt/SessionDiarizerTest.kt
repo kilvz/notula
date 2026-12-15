@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import id.notula.app.core.UiText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -33,8 +34,8 @@ class SessionDiarizerTest {
         val m = d.assign(guess(vec(1f, 0f), "M"))
         val w = d.assign(guess(vec(1f, 0f), "W"))
         assertNotEquals(m.profileId, w.profileId)
-        assertTrue(m.name!!.startsWith("Pria"))
-        assertTrue(w.name!!.startsWith("Wanita"))
+        assertEquals(UiText.diarizerLabel("M", 1), m.name)
+        assertEquals(UiText.diarizerLabel("W", 1), w.name)
     }
 
     @Test
@@ -80,7 +81,7 @@ class SessionDiarizerTest {
     fun nullEmbeddingFallsBackToGenderLabel() {
         val d = SessionDiarizer(0.42f)
         val t = d.assign(guess(null, "W"))
-        assertEquals("Suara Wanita", t.name)
+        assertEquals(UiText.voiceFemale, t.name)
         assertEquals(null, t.profileId)
     }
 }
