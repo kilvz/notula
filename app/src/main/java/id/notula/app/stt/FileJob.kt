@@ -45,7 +45,8 @@ object FileJob {
         // kehabisan memori/crash. Tolak impor saat sesi live berjalan.
         val liveStatus = id.notula.app.core.SessionBus.status.value
         if (liveStatus == id.notula.app.core.CaptureStatus.RUNNING ||
-            liveStatus == id.notula.app.core.CaptureStatus.STARTING
+            liveStatus == id.notula.app.core.CaptureStatus.STARTING ||
+            liveStatus == id.notula.app.core.CaptureStatus.STOPPING
         ) {
             _state.value = State(
                 active = false, error = id.notula.app.core.UiStrings.s365

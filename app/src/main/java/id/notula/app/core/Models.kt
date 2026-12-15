@@ -128,7 +128,7 @@ enum class CaptureMode {
         }
 }
 
-enum class CaptureStatus { IDLE, STARTING, RUNNING, ERROR }
+enum class CaptureStatus { IDLE, STARTING, RUNNING, STOPPING, ERROR }
 
 data class Prefs(
     val engine: Engine = Engine.LOCAL,

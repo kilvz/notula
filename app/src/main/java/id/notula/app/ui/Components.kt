@@ -239,20 +239,23 @@ fun Waveform(amplitude: Float, active: Boolean, modifier: Modifier = Modifier, c
 private fun DrawScope.bar() = Unit
 
 @Composable
-fun RecordButton(recording: Boolean, onClick: () -> Unit) {
+fun RecordButton(recording: Boolean, busy: Boolean = false, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scale by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (pressed) 0.94f else 1f,
         label = "press"
     )
-    val transition = rememberInfiniteTransition(label = "glow")
-    val glow by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.75f,
-        animationSpec = infiniteRepeatable(tween(1400), RepeatMode.Reverse),
-        label = "glow"
-    )
+    // Denyut hanya saat merekam/berhenti; saat idle tidak perlu 60 fps terus.
+    val glow = if (recording || busy) {
+        val transition = rememberInfiniteTransition(label = "glow")
+        transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.75f,
+            animationSpec = infiniteRepeatable(tween(1400), RepeatMode.Reverse),
+            label = "glow"
+        ).value
+    } else 0.35f
     val ring = if (recording) Coral else Violet
     Box(
         Modifier
@@ -279,12 +282,20 @@ fun RecordButton(recording: Boolean, onClick: () -> Unit) {
                 .border(1.dp, ring.copy(alpha = 0.5f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = if (recording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                contentDescription = if (recording) UiStrings.s038 else UiStrings.s203,
-                tint = if (recording) Coral else TextHigh,
-                modifier = Modifier.size(36.dp)
-            )
+            if (busy) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    modifier = Modifier.size(28.dp),
+                    color = Coral,
+                    strokeWidth = 2.5.dp
+                )
+            } else {
+                Icon(
+                    imageVector = if (recording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                    contentDescription = if (recording) UiStrings.s038 else UiStrings.s203,
+                    tint = if (recording) Coral else TextHigh,
+                    modifier = Modifier.size(36.dp)
+                )
+            }
         }
     }
 }

@@ -27,8 +27,12 @@ class WhisperLocalEngine(
     private val keepAlive: Closeable? = null
 ) : SttEngine {
 
-    private var ctx: Long = 0L
+    @Volatile private var ctx: Long = 0L
     private val mutex = Mutex()
+
+    /** Dihentikan: transcribe yang sedang jalan membebaskan native sendiri. */
+    @Volatile private var closed = false
+    private var freed = false
     private val threads: Int = run {
         val cores = Runtime.getRuntime().availableProcessors()
         val totalMb = runCatching {
@@ -49,6 +53,7 @@ class WhisperLocalEngine(
             }
             try {
             mutex.withLock {
+                if (closed) return@withLock ""
                 if (ctx == 0L) {
                     ctx = WhisperLib.nativeInit(modelPath)
                     if (ctx == 0L) throw IOException("Model Whisper gagal dimuat. Unduh ulang modelnya.")
@@ -60,6 +65,10 @@ class WhisperLocalEngine(
             }
             } finally {
                 runCatching { android.os.Process.setThreadPriority(oldPriority) }
+                // Sesi dihentikan saat transkripsi berjalan: model dibebaskan
+                // di sini supaya close() tidak membebaskan native di tengah
+                // pemakaian (dulu penyebab aplikasi hang saat menekan Stop).
+                if (closed) mutex.withLock { freeLocked() }
             }
         }
 
@@ -75,6 +84,23 @@ class WhisperLocalEngine(
     }
 
     override fun close() {
+        if (closed) return
+        closed = true
+        // Tidak memblokir penghentian sesi: bila transkripsi masih berjalan,
+        // pembebasan diserahkan ke transcribe (lihat finally di atas).
+        if (mutex.tryLock()) {
+            try {
+                freeLocked()
+            } finally {
+                mutex.unlock()
+            }
+        }
+    }
+
+    /** Harus dipanggil sambil memegang [mutex]; aman dipanggil berulang. */
+    private fun freeLocked() {
+        if (freed) return
+        freed = true
         if (ctx != 0L) {
             runCatching { WhisperLib.nativeFree(ctx) }
             ctx = 0L

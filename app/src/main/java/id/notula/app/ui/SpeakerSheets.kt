@@ -179,7 +179,8 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
     val sessionStatus by SessionBus.status.collectAsStateWithLifecycle()
     val fileBusy by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
     val captureBusy = sessionStatus == CaptureStatus.RUNNING ||
-        sessionStatus == CaptureStatus.STARTING || fileBusy.active
+        sessionStatus == CaptureStatus.STARTING ||
+        sessionStatus == CaptureStatus.STOPPING || fileBusy.active
     var installed by remember { mutableStateOf(SpeakerModel.installed(ctx)) }
     var recording by remember { mutableStateOf(false) }
     var pendingEmb by remember { mutableStateOf<FloatArray?>(null) }
@@ -198,6 +199,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
     fun startRecording() {
         val session = SessionBus.status.value
         if (session == CaptureStatus.RUNNING || session == CaptureStatus.STARTING ||
+            session == CaptureStatus.STOPPING ||
             id.notula.app.stt.FileJob.state.value.active
         ) {
             Toast.makeText(

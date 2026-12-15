@@ -68,6 +68,15 @@ object SessionBus {
         _statusText.value = message
     }
 
+    /** Sesi sedang dibongkar: UI langsung tahu dan tidak bisa memulai sesi baru. */
+    fun stopping(text: String = UiStrings.s367) {
+        if (_status.value == CaptureStatus.ERROR) return
+        _status.value = CaptureStatus.STOPPING
+        _statusText.value = text
+        _amplitude.value = 0f
+        _interim.value = ""
+    }
+
     fun stop(keepError: Boolean = false) {
         if (!keepError) {
             _status.value = CaptureStatus.IDLE

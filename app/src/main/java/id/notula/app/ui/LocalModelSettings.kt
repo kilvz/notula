@@ -103,7 +103,8 @@ fun LocalModelsCard(
     val captureStatus by id.notula.app.core.SessionBus.status.collectAsStateWithLifecycle()
     val fileJob by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
     val sessionBusy = captureStatus == id.notula.app.core.CaptureStatus.RUNNING ||
-        captureStatus == id.notula.app.core.CaptureStatus.STARTING || fileJob.active
+        captureStatus == id.notula.app.core.CaptureStatus.STARTING ||
+        captureStatus == id.notula.app.core.CaptureStatus.STOPPING || fileJob.active
     // Operasi yang mengubah berkas model saat sesi berjalan bisa membuat
     // engine native crash (berkas dipakai/diganti). Minta berhenti dulu.
     fun guarded(action: () -> Unit) {

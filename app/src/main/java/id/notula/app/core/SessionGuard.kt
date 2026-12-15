@@ -6,7 +6,8 @@ import id.notula.app.stt.FileJob
 object SessionGuard {
     /** Versi murni untuk unit test. */
     fun isBusy(status: CaptureStatus, fileJobActive: Boolean): Boolean =
-        status == CaptureStatus.RUNNING || status == CaptureStatus.STARTING || fileJobActive
+        status == CaptureStatus.RUNNING || status == CaptureStatus.STARTING ||
+            status == CaptureStatus.STOPPING || fileJobActive
 
     fun isBusy(): Boolean = isBusy(SessionBus.status.value, FileJob.state.value.active)
 }

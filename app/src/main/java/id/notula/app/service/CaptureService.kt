@@ -112,6 +112,9 @@ class CaptureService : Service() {
     private val records = mutableListOf<AudioRecord>()
 
     @Volatile private var running = false
+
+    /** Pembongkaran sesi masih berjalan: jangan buka sesi baru di instance ini. */
+    @Volatile private var tearingDown = false
     private var startedAt = 0L
     private var saved = false
 
@@ -138,7 +141,9 @@ class CaptureService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun startSession(intent: Intent?) {
-        if (running) return
+        // Instance yang sama bisa menerima START sebelum pembongkaran selesai
+        // (mis. tombol overlay ditekan cepat). Tolak agar tidak ada dua sesi.
+        if (running || tearingDown) return
         prefs = PrefsStore(this).prefs
         val resolved = EngineResolver.resolve(this, prefs)
         val fallbackNote = resolved.message
@@ -382,9 +387,10 @@ class CaptureService : Service() {
                     break
                 }
 
+                if (!running) break
                 val merged = concat(batch.map { it.pcm }, samples)
                 val seconds = "%.1f".format(Locale.US, merged.size / 16000f)
-                SessionBus.status("Mentranskripsi ${seconds}s…")
+                if (running) SessionBus.status("Mentranskripsi ${seconds}s…")
                 try {
                     val guess = speaker?.let {
                         runCatching { it.identify(toFloat(merged)) }.getOrNull()
@@ -393,6 +399,8 @@ class CaptureService : Service() {
                         diarizer?.let { d -> runCatching { d.assign(g) }.getOrNull() }
                     }
                     val text = local.transcribe(merged, 16000)
+                    // Sesi bisa saja sudah dihentikan selagi transkripsi jalan.
+                    if (!running) break
                     if (text.isNotBlank()) {
                         val out = Translator.process(text, prefs)
                         SessionBus.addLine(
@@ -427,7 +435,7 @@ class CaptureService : Service() {
                     }
                     delay(1000)
                 }
-                if (queue.isEmpty) SessionBus.status("Mendengarkan…")
+                if (running && queue.isEmpty) SessionBus.status("Mendengarkan…")
             }
         }
 
@@ -494,9 +502,11 @@ class CaptureService : Service() {
             }
         }
 
-        jobs.forEach { it.join() }
+        // Batas waktu: jangan biarkan satu pembaca audio / transkripsi yang
+        // macet menahan service selamanya setelah sesi dihentikan.
+        kotlinx.coroutines.withTimeoutOrNull(3_000) { jobs.forEach { it.join() } }
         queue.close()
-        worker.join()
+        kotlinx.coroutines.withTimeoutOrNull(20_000) { worker.join() }
         if (running) shutdown("Selesai")
     }
 
@@ -728,6 +738,7 @@ class CaptureService : Service() {
             }
 
             override fun onResults(results: android.os.Bundle?) {
+                if (!running) return
                 val text = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty()
@@ -739,6 +750,7 @@ class CaptureService : Service() {
             }
 
             override fun onPartialResults(partialResults: android.os.Bundle?) {
+                if (!running) return
                 val text = partialResults
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty()
@@ -792,28 +804,56 @@ class CaptureService : Service() {
 
     private suspend fun shutdown(reason: String) {
         if (!claimStop()) return
-        SessionBus.status(reason)
-        runCatching { speech?.stopListening() }
-        runCatching { speech?.destroy() }
-        speech = null
-        mainHandler = null
-        runCatching { projection?.stop() }
-        projection = null
-        synchronized(records) {
-            records.forEach { r -> runCatching { r.stop() }; runCatching { r.release() } }
-            records.clear()
+        android.util.Log.i("CaptureService", "berhenti: $reason")
+        tearingDown = true
+        // UI langsung tahu sesi sedang berhenti, jadi tombol Stop tidak lagi
+        // terlihat macet ketika pembongkaran audio/native butuh waktu.
+        SessionBus.stopping()
+
+        // Semua langkah pembongkaran dibungkus: satu kegagalan (mis. AudioRecord
+        // yang sudah dilepas) tidak boleh membuat UI tertahan di "Menghentikan…".
+        runCatching {
+            // SpeechRecognizer hanya boleh dipakai dari thread pembuatnya (main).
+            // Dulu stopListening()/destroy() dipanggil dari thread Default saat
+            // menekan Stop — penyebab utama aplikasi menggantung.
+            val speechRef = speech
+            speech = null
+            mainHandler = null
+            if (speechRef != null) {
+                Handler(Looper.getMainLooper()).post {
+                    runCatching { speechRef.stopListening() }
+                    runCatching { speechRef.destroy() }
+                }
+            }
+
+            val proj = projection
+            projection = null
+            if (proj != null) {
+                Handler(Looper.getMainLooper()).post { runCatching { proj.stop() } }
+            }
+
+            // Cukup stop(): read() yang sedang menunggu langsung kembali dan
+            // recordLoop yang melepas AudioRecord-nya. Dulu dua thread menutup
+            // record yang sama (stop+release di sini DAN di recordLoop) sehingga
+            // bisa macet di AudioFlinger.
+            val open = synchronized(records) { records.toList() }
+            open.forEach { r -> runCatching { r.stop() } }
+
+            timerJob?.cancel()
+            memoryJob?.cancel()
+            runCatching { speakerRef?.close() }
+            speakerRef = null
+            // close() engine tidak lagi menunggu transkripsi: sumber daya native
+            // dibebaskan oleh transcribe yang sedang jalan (cegah hang/crash).
+            runCatching { engine?.close() }
+            engine = null
+            wakeLock?.let { runCatching { if (it.isHeld) it.release() } }
+            wakeLock = null
         }
-        timerJob?.cancel()
-        memoryJob?.cancel()
-        runCatching { speakerRef?.close() }
-        speakerRef = null
-        engine?.close()
-        engine = null
-        wakeLock?.let { runCatching { if (it.isHeld) it.release() } }
-        wakeLock = null
-        persistSession()
+        runCatching { persistSession() }
         SessionBus.stop(keepError = SessionBus.status.value == CaptureStatus.ERROR)
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        tearingDown = false
         stopSelf()
     }
 
@@ -836,10 +876,10 @@ class CaptureService : Service() {
     override fun onDestroy() {
         running = false
         runCatching { speech?.destroy() }
-        synchronized(records) {
-            records.forEach { r -> runCatching { r.stop() }; runCatching { r.release() } }
-            records.clear()
-        }
+        // Hanya stop(): pelepasan AudioRecord tetap di recordLoop (finally) agar
+        // tidak ada dua thread yang menutup objek yang sama.
+        val open = synchronized(records) { records.toList() }
+        open.forEach { r -> runCatching { r.stop() } }
         runCatching { projection?.stop() }
         wakeLock?.let { runCatching { if (it.isHeld) it.release() } }
         scope.cancel()

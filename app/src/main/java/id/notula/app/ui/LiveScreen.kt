@@ -121,6 +121,8 @@ fun LiveScreen(
     val scope = rememberCoroutineScope()
 
     val running = status == CaptureStatus.RUNNING || status == CaptureStatus.STARTING
+    // Sesi sedang dibongkar: UI tetap responsif, tapi belum boleh mulai lagi.
+    val stopping = status == CaptureStatus.STOPPING
     val fileBusy = fileJob.active
     val recording = running && !fileBusy
     // Pemeriksaan model menyentuh penyimpanan (di varian Play: query SAF +
@@ -203,6 +205,7 @@ fun LiveScreen(
                     fileBusy -> UiStrings.s168
                     status == CaptureStatus.RUNNING -> UiStrings.s177
                     status == CaptureStatus.STARTING -> UiStrings.s173
+                    status == CaptureStatus.STOPPING -> UiStrings.s367
                     status == CaptureStatus.ERROR -> UiStrings.s084
                     else -> UiStrings.s278
                 },
@@ -496,8 +499,9 @@ fun LiveScreen(
                             )
                         }
                     } else {
-                        RecordButton(recording = running) {
-                            if (running) onStop() else onStart()
+                        RecordButton(recording = running, busy = stopping) {
+                            // Saat berhenti, tombol menunggu (bukan memulai sesi baru).
+                            if (running) onStop() else if (!stopping) onStart()
                         }
                     }
                 }
@@ -508,6 +512,7 @@ fun LiveScreen(
                 when {
                     interim.isNotBlank() -> interim
                     fileBusy -> "Mentranskripsi file… ${fileJob.done}/${fileJob.total} · ketuk lingkaran untuk batal"
+                    stopping -> statusText.ifBlank { UiStrings.s367 }
                     running && statusText.isNotBlank() -> statusText
                     running -> UiStrings.s169
                     else -> prefs.mode.tagline

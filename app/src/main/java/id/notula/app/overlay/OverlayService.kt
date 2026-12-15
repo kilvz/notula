@@ -667,6 +667,7 @@ class OverlayService : Service() {
             caption.text = when (SessionBus.status.value) {
                 CaptureStatus.RUNNING -> "Mendengarkan…"
                 CaptureStatus.STARTING -> "Menyiapkan…"
+                CaptureStatus.STOPPING -> id.notula.app.core.UiStrings.s367
                 CaptureStatus.ERROR -> "Gagal — buka Notula"
                 else -> "Ketuk REC untuk mulai."
             }
@@ -711,7 +712,10 @@ class OverlayService : Service() {
     }
 
     private fun updateRecButton(status: CaptureStatus) {
-        val running = status == CaptureStatus.RUNNING || status == CaptureStatus.STARTING
+        // STOPPING tetap tampil seperti "sedang merekam" (tombol STOP) supaya
+        // ketukan cepat tidak membuka sesi baru saat sesi lama belum selesai.
+        val running = status == CaptureStatus.RUNNING || status == CaptureStatus.STARTING ||
+            status == CaptureStatus.STOPPING
         recButton?.text = if (running) "STOP" else "REC"
         recButton?.setTextColor(
             Color.parseColor(if (running) "#FF7A9A" else "#6EE7C8")
@@ -726,6 +730,7 @@ class OverlayService : Service() {
     private fun toggleRecording() {
         val running = SessionBus.status.value == CaptureStatus.RUNNING ||
             SessionBus.status.value == CaptureStatus.STARTING
+        if (SessionBus.status.value == CaptureStatus.STOPPING) return
         if (running) {
             CaptureService.stop(this)
             return
