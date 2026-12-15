@@ -25,6 +25,13 @@ object SessionBus {
     private val _amplitude = MutableStateFlow(0f)
     val amplitude: StateFlow<Float> = _amplitude.asStateFlow()
 
+    // Riwayat level audio mentah (per potongan ±20 ms) untuk visualisasi waveform.
+    private val waveLock = Any()
+    private val waveRing = FloatArray(96)
+    private var waveCount = 0L
+    @Volatile private var waveLastNs = 0L
+    private val waveIntervalNs = 20_000_000L
+
     private val _elapsedMs = MutableStateFlow(0L)
     val elapsedMs: StateFlow<Long> = _elapsedMs.asStateFlow()
 
@@ -88,6 +95,7 @@ object SessionBus {
         _startedAt.value = null
         _engineLabel.value = ""
         _fallbackNote.value = null
+        clearWave()
     }
 
     fun setNote(text: String?) {
@@ -116,6 +124,56 @@ object SessionBus {
     }
 
     fun setAmplitude(v: Float) { _amplitude.value = v.coerceIn(0f, 1f) }
+
+    /** Simpan satu level audio mentah (0..1) untuk waveform. Dipanggil ~50x/detik. */
+    fun pushWave(v: Float) {
+        synchronized(waveLock) {
+            waveRing[(waveCount % waveRing.size).toInt()] = v.coerceIn(0f, 1f)
+            waveCount++
+            waveLastNs = System.nanoTime()
+        }
+    }
+
+    fun clearWave() {
+        synchronized(waveLock) {
+            waveRing.fill(0f)
+            waveCount = 0
+        }
+    }
+
+    /**
+     * Salin [out.size] level terakhir (lama → baru) dengan interpolasi antar
+     * sampel supaya bar bergerak halus di 60 fps, bukan melompat tiap potongan.
+     */
+    fun copyWave(out: FloatArray, nowNs: Long = System.nanoTime()) {
+        val n = out.size
+        if (n == 0) return
+        synchronized(waveLock) {
+            if (waveCount == 0L) {
+                out.fill(0f)
+                return
+            }
+            val frac = ((nowNs - waveLastNs).coerceAtLeast(0L) / waveIntervalNs.toFloat())
+                .coerceIn(0f, 1f)
+            val end = waveCount - 1 + frac
+            val step = 1.6f
+            for (i in 0 until n) {
+                val pos = end - (n - 1 - i) * step
+                val i0 = kotlin.math.floor(pos.toDouble()).toLong()
+                val f = (pos - i0).coerceIn(0f, 1f)
+                val a = waveSample(i0)
+                val b = waveSample(i0 + 1)
+                out[i] = (a + (b - a) * f).coerceIn(0f, 1f)
+            }
+        }
+    }
+
+    private fun waveSample(index: Long): Float {
+        if (index < 0) return 0f
+        val oldest = waveCount - waveRing.size
+        if (index < oldest) return 0f
+        return waveRing[(index % waveRing.size).toInt()]
+    }
     fun setElapsed(ms: Long) { _elapsedMs.value = ms }
     fun setSource(app: SourceApp?) { _sourceApp.value = app }
     fun setInterim(text: String) { _interim.value = text }

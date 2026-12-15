@@ -6,6 +6,11 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.52", listOf(
+                "Waveform now follows the actual audio in real time (fast response, smooth movement) and keeps animating gently while recording even when there is no sound"
+            )
+        ),
+        Entry(
             "1.51", listOf(
                 "Sound detection labels now follow the Output language setting instead of the app language"
             )

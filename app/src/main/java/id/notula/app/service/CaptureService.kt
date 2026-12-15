@@ -611,7 +611,7 @@ class CaptureService : Service() {
                 val allowed = !fromDevice || deviceAllowed()
                 if (!allowed) {
                     vad.reset()
-                    Unit
+                    SessionBus.pushWave(0f)
                     continue
                 }
                 sound?.let { det ->
@@ -622,8 +622,9 @@ class CaptureService : Service() {
                         }
                     }
                 }
-                SessionBus.offerAmplitude(vad.level)
                 val segment = vad.push(pcm16)
+                SessionBus.offerAmplitude(vad.level)
+                SessionBus.pushWave(vad.instantLevel)
                 if (segment != null && segment.size >= 1600) {
                     SessionBus.status(UiText.processingSegment)
                     emit(segment)
@@ -685,7 +686,9 @@ class CaptureService : Service() {
             }
 
             override fun onRmsChanged(rmsdB: Float) {
-                SessionBus.setAmplitude(((rmsdB + 2f) / 14f).coerceIn(0f, 1f))
+                val v = ((rmsdB + 2f) / 14f).coerceIn(0f, 1f)
+                SessionBus.setAmplitude(v)
+                SessionBus.pushWave(v)
             }
 
             override fun onBeginningOfSpeech() {}
