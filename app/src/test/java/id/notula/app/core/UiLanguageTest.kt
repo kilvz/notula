@@ -28,6 +28,16 @@ class UiLanguageTest {
     }
 
     @Test
+    fun soundLabelsFollowOutputLanguage() {
+        assertEquals("id", UiText.soundLabelLanguage(Prefs(outputLanguage = "id")))
+        assertEquals("en", UiText.soundLabelLanguage(Prefs(outputLanguage = "en")))
+        assertEquals("en", UiText.soundLabelLanguage(Prefs(outputLanguage = "ms")))
+        // "same" -> ikut bahasa audio
+        assertEquals("id", UiText.soundLabelLanguage(Prefs(outputLanguage = "same", language = "id")))
+        assertEquals("en", UiText.soundLabelLanguage(Prefs(outputLanguage = "same", language = "en")))
+    }
+
+    @Test
     fun autoFallsBackToDeviceLocale() {
         val prev = java.util.Locale.getDefault()
         try {

@@ -6,6 +6,11 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.51", listOf(
+                "Sound detection labels now follow the Output language setting instead of the app language"
+            )
+        ),
+        Entry(
             "1.50", listOf(
                 "Much lighter live screen: waveform and timer no longer recompose the whole transcript, amplitude updates are throttled, and animations stop while idle",
                 "Model/storage checks are cached instead of being re-queried on every redraw",

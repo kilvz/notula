@@ -1,6 +1,5 @@
 package id.notula.app.stt
 
-import id.notula.app.core.UiStrings
 import android.content.Context
 import org.tensorflow.lite.Interpreter
 import java.io.Closeable
@@ -11,7 +10,12 @@ import java.nio.ByteOrder
  * Deteksi bunyi non-ucapan memakai YAMNet (AudioSet, 521 kelas) via LiteRT.
  * Berjalan on-device; keluaran dipetakan ke istilah Indonesia.
  */
-class SoundDetector(context: Context, private val threshold: Float = 0.35f) : Closeable {
+class SoundDetector(
+    context: Context,
+    private val threshold: Float = 0.35f,
+    /** Bahasa label: "id" = Indonesia, selain itu label AudioSet Inggris. */
+    private val labelLang: String = "en"
+) : Closeable {
 
     private val labels: List<String> = context.assets.open("yamnet_labels.txt")
         .bufferedReader().use { it.readLines() }.map { it.trim() }
@@ -98,7 +102,7 @@ class SoundDetector(context: Context, private val threshold: Float = 0.35f) : Cl
         val raw = labels.getOrNull(best) ?: return null
         if (ignored(raw)) return null
 
-        val label = if (UiStrings.isEnglish) {
+        val label = if (labelLang != "id") {
             raw.substringBefore(',').trim().lowercase()
         } else {
             labelsId?.getOrNull(best)?.lowercase()?.takeIf { it.isNotBlank() }
