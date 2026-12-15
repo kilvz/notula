@@ -66,12 +66,13 @@ class SpeakerIdentifier(context: Context) : Closeable {
         val emb = if (extractor != null && !closed && pcm.size >= 16000) embedding(pcm) else null
         val profile = emb?.let { History.voices.match(it, genderHint = gender) }
         val profileGender = profile?.gender?.uppercase()?.takeIf { it == "M" || it == "W" }
-        android.util.Log.d(
-            "SpeakerId",
+        // bestScore() memindai semua profil; dulu selalu dihitung hanya untuk
+        // satu baris log, bahkan di build rilis.
+        debugLog("SpeakerId") {
             "identify: ${pcm.size / 16000.0}s gender=$gender emb=${emb?.size} " +
                 "best=${emb?.let { "%.2f".format(History.voices.bestScore(it)) } ?: "-"} " +
                 "profile=${if (profile != null) "yes" else "no"}"
-        )
+        }
         return SpeakerGuess(profile = profile, gender = profileGender ?: gender, emb = emb)
     }
 

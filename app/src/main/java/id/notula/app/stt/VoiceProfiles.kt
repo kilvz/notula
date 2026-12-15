@@ -274,6 +274,14 @@ class VoiceStore(private val context: Context) {
             return dot / (sqrt(na) * sqrt(nb))
         }
 
+        /** Dot product untuk dua vektor yang SUDAH dinormalisasi (= cosine cepat). */
+        fun dotUnit(a: FloatArray, b: FloatArray): Float {
+            if (a.isEmpty() || a.size != b.size) return 0f
+            var d = 0f
+            for (i in a.indices) d += a[i] * b[i]
+            return d
+        }
+
         fun normalize(v: FloatArray): FloatArray {
             var sum = 0f
             for (x in v) sum += x * x
