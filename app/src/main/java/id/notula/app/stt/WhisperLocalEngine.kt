@@ -93,16 +93,7 @@ class WhisperLocalEngine(
             }
         }
 
-    private fun clean(raw: String): String {
-        val banned = listOf(
-            "[BLANK_AUDIO]", "(silence)", "[silence]", "[MUSIC]", "(music)",
-            "[Music]", "[musik]", "Terima kasih.", "Thank you.", "Thanks for watching!"
-        )
-        var t = raw.trim()
-        banned.forEach { if (t.equals(it, ignoreCase = true)) t = "" }
-        t = t.replace(Regex("\\[(BLANK_AUDIO|silence|MUSIC|musik|inaudible)]", RegexOption.IGNORE_CASE), "")
-        return t.trim()
-    }
+    private fun clean(raw: String): String = TranscriptCleaner.clean(raw)
 
     override fun close() {
         if (closed) return

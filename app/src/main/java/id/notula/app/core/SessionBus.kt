@@ -1,5 +1,6 @@
 package id.notula.app.core
 
+import id.notula.app.stt.TranscriptCleaner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -188,7 +189,8 @@ object SessionBus {
         speakerEmb: String? = null,
         speakerProfileId: String? = null
     ) {
-        val clean = text.trim()
+        // Saring halusinasi umum model (mis. "system" saat audio hanya derau).
+        val clean = TranscriptCleaner.clean(text)
         if (clean.isBlank()) return
         val start = _startedAt.value ?: System.currentTimeMillis()
         val line = TranscriptLine(
