@@ -18,6 +18,10 @@ class VadSegmenter(
     var level: Float = 0f
         private set
 
+    /** Level mentah potongan terakhir (0..1) tanpa penghalusan, untuk waveform. */
+    var instantLevel: Float = 0f
+        private set
+
     val isSpeaking: Boolean get() = speechMs > 0
 
     fun reset() {
@@ -31,7 +35,9 @@ class VadSegmenter(
         if (chunk.isEmpty()) return null
         val ms = chunk.size * 1000 / sampleRate
         val rms = id.notula.app.util.AudioUtil.rms(chunk)
-        level = (level * 0.72f + (rms * 3.4f).coerceAtMost(1f) * 0.28f).coerceIn(0f, 1f)
+        val norm = (rms * 3.4f).coerceIn(0f, 1f)
+        instantLevel = norm
+        level = (level * 0.72f + norm * 0.28f).coerceIn(0f, 1f)
 
         if (speechMs == 0) {
             noiseFloor = (noiseFloor * 0.96f + rms * 0.04f).coerceIn(0.0015f, 0.06f)

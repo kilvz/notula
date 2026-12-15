@@ -661,9 +661,7 @@ fun languageLabel(code: String): String = when (code) {
 
 @androidx.compose.runtime.Composable
 private fun LiveWaveform(active: Boolean, error: Boolean) {
-    val amplitude by SessionBus.amplitude.collectAsStateWithLifecycle()
     Waveform(
-        amplitude = amplitude,
         active = active,
         modifier = Modifier
             .fillMaxWidth()

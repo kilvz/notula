@@ -43,6 +43,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -195,42 +197,81 @@ fun SectionCard(
 }
 
 @Composable
-fun Waveform(amplitude: Float, active: Boolean, modifier: Modifier = Modifier, color: Color = Mint) {
-    val phase = if (active) {
-        val transition = rememberInfiniteTransition(label = "wave")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 6.283f,
-            animationSpec = infiniteRepeatable(tween(3200, easing = LinearEasing)),
-            label = "phase"
-        ).value
-    } else 0f
-    // Haluskan level supaya bar tidak "getar" mengikuti noise per frame.
-    val smooth by animateFloatAsState(
-        targetValue = if (active) amplitude.coerceIn(0f, 1f) else 0f,
-        animationSpec = tween(180, easing = LinearEasing),
-        label = "amplitude"
-    )
-    val level = kotlin.math.sqrt((smooth * 2.6f).coerceIn(0f, 1f))
+fun Waveform(active: Boolean, modifier: Modifier = Modifier, color: Color = Mint) {
+    val bars = 46
+    val levels = remember { FloatArray(bars) }
+    val shown = remember { FloatArray(bars) }
+    val frame = remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    var clock = 0f
+
+    // Selama merekam, gambar ulang tiap frame (~60 fps) dari level audio terbaru
+    // (ring buffer SessionBus): bar bergerak mengikuti suara tanpa delay, dan
+    // tetap beranimasi lembut saat sunyi.
+    LaunchedEffect(active) {
+        if (!active) {
+            for (i in shown.indices) shown[i] = 0f
+            frame.longValue++
+            return@LaunchedEffect
+        }
+        var last = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now ->
+                val dt = ((now - last) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                last = now
+                clock += dt
+                id.notula.app.core.SessionBus.copyWave(levels, now)
+                // Serang cepat, lepas agak lambat: responsif tapi tidak kaku.
+                val attack = 1f - kotlin.math.exp(-dt * 32f)
+                val release = 1f - kotlin.math.exp(-dt * 7.5f)
+                for (i in shown.indices) {
+                    val target = levels[i]
+                    val cur = shown[i]
+                    shown[i] = if (target > cur) cur + (target - cur) * attack
+                    else cur + (target - cur) * release
+                }
+                frame.longValue++
+            }
+        }
+    }
+
     androidx.compose.foundation.Canvas(modifier) {
-        val bars = 46
+        // Baca state frame agar Canvas digambar ulang setiap frame tanpa recompose.
+        val f = frame.longValue
+        val t = clock
         val ratio = 1.35f
         val gap = size.width / (bars * ratio + (bars - 1))
         val barWidth = gap * ratio
         val midY = size.height / 2f
         val maxH = size.height * 0.9f
         for (i in 0 until bars) {
-            val wave = sin(i * 0.45f + phase) * 0.65f + sin(i * 0.21f - phase * 0.8f) * 0.35f
-            val seed = (wave * 0.5f + 0.5f).coerceIn(0f, 1f)
-            val idle = 0.18f + 0.22f * seed
-            val target = if (active) (0.18f + level * 0.95f) * (0.45f + 0.55f * seed) else idle
-            val h = (target.coerceIn(0.08f, 1f) * maxH).coerceAtLeast(6f)
-            drawRoundRect(
-                color = color.copy(alpha = if (active) 0.35f + 0.65f * seed else 0.30f + 0.2f * seed),
-                topLeft = Offset(i * (barWidth + gap), midY - h / 2),
-                size = androidx.compose.ui.geometry.Size(barWidth, h),
-                cornerRadius = CornerRadius(barWidth / 2, barWidth / 2)
-            )
+            if (active) {
+                val seedRaw = sin(i * 0.45f + t * 2.6f) * 0.65f + sin(i * 0.21f - t * 2.1f) * 0.35f
+                val seed = (seedRaw * 0.5f + 0.5f).coerceIn(0f, 1f)
+                // Saat sunyi: gelombang idle yang bergerak pelan.
+                val idle = 0.13f + 0.20f * seed
+                // Saat ada suara: tinggi bar mengikuti level potongan audio itu.
+                val lvl = ((shown[i] - 0.025f) / 0.975f).coerceIn(0f, 1f)
+                val sound = (0.22f + 1.05f * kotlin.math.sqrt(lvl)) * (0.45f + 0.55f * seed)
+                val target = maxOf(idle, sound).coerceAtMost(1.18f)
+                val h = (target * maxH).coerceAtLeast(5f)
+                drawRoundRect(
+                    color = color.copy(alpha = (0.34f + 0.55f * lvl + 0.20f * seed).coerceIn(0f, 1f)),
+                    topLeft = Offset(i * (barWidth + gap), midY - h / 2),
+                    size = androidx.compose.ui.geometry.Size(barWidth, h),
+                    cornerRadius = CornerRadius(barWidth / 2, barWidth / 2)
+                )
+            } else {
+                val wave = sin(i * 0.45f) * 0.65f + sin(i * 0.21f) * 0.35f
+                val seed = (wave * 0.5f + 0.5f).coerceIn(0f, 1f)
+                val target = 0.18f + 0.22f * seed
+                val h = (target.coerceIn(0.08f, 1f) * maxH).coerceAtLeast(6f)
+                drawRoundRect(
+                    color = color.copy(alpha = 0.30f + 0.2f * seed),
+                    topLeft = Offset(i * (barWidth + gap), midY - h / 2),
+                    size = androidx.compose.ui.geometry.Size(barWidth, h),
+                    cornerRadius = CornerRadius(barWidth / 2, barWidth / 2)
+                )
+            }
         }
     }
 }
