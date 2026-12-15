@@ -5,8 +5,8 @@ package id.notula.app.core
  * Generated from the i18n dictionary - do not edit manually.
  */
 object UiStrings {
-    // Bahasa tampilan: mengikuti bahasa audio ("spoken language") yang dipilih
-    // pengguna — "id" -> Indonesia, "auto" -> bahasa perangkat, lainnya -> English.
+    // Bahasa tampilan dari pengaturan "App language" (prefs.uiLanguage):
+    // "id" -> Indonesia, "auto" -> bahasa perangkat, lainnya -> English.
     @Volatile private var audioLanguage: String? = null
 
     // Locale dibaca sekali (bukan tiap akses string): sebelumnya ratusan
@@ -54,7 +54,7 @@ object UiStrings {
     val s017: String get() = if (isEn) "Part \$fileDone of \$fileTotal" else "Bagian \$fileDone dari \$fileTotal"
     val s018: String get() = if (isEn) "Share" else "Bagikan"
     val s019: String get() = if (isEn) "Share transcript" else "Bagikan transkrip"
-    val s020: String get() = if (isEn) "App language (output)" else "Bahasa aplikasi (output)"
+    val s020: String get() = if (isEn) "Output language" else "Bahasa output"
     val s021: String get() = if (isEn) "Audio language" else "Bahasa audio"
     val s022: String get() = if (isEn) "Audio language is still Automatic — the model can misdetect short words " else "Bahasa audio masih Otomatis — model bisa salah deteksi pada kata pendek "
     val s023: String get() = if (isEn) "Output language" else "Bahasa output"

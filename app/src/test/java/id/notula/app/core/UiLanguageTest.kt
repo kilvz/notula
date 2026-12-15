@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Bahasa tampilan mengikuti pilihan bahasa audio ("spoken language"). */
+/** Bahasa tampilan mengikuti pengaturan "App language" (prefs.uiLanguage). */
 class UiLanguageTest {
 
     @Test

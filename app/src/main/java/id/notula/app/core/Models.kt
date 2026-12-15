@@ -134,6 +134,8 @@ data class Prefs(
     val engine: Engine = Engine.LOCAL,
     val language: String = "auto",
     val outputLanguage: String = "id",
+    /** Bahasa tampilan aplikasi: auto (ikut perangkat) | en | id. */
+    val uiLanguage: String = "auto",
     val translateAlways: Boolean = true,
     val translationEngine: String = "auto", // auto | google | mlkit
     val mode: CaptureMode = CaptureMode.MIC,
