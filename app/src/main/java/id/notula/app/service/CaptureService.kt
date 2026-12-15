@@ -258,6 +258,7 @@ class CaptureService : Service() {
                         )
                     }
                     if (prefs.denoise) SessionBus.setNote(UiText.denoiseNotForAndroid)
+                    if (prefs.micGain != 1f) SessionBus.setNote(UiText.micGainNotForAndroid)
                     SessionBus.running(fallbackNote ?: UiText.listeningMic)
                     runAndroidSpeech()
                 } else {
@@ -498,7 +499,7 @@ class CaptureService : Service() {
                     synchronized(records) { records += rec }
                     recordLoop(
                         rec, inputRate = 16000, stereo = false, fromDevice = false,
-                        vad = VadSegmenter(16000), sound = detector
+                        vad = VadSegmenter(16000), sound = detector, micGain = prefs.micGain
                     ) { pcm -> queue.send(Segment(pcm, SourceApp("", UiText.microphone), false)) }
                 } catch (t: Throwable) {
                     if (running) {
@@ -613,6 +614,7 @@ class CaptureService : Service() {
         fromDevice: Boolean,
         vad: VadSegmenter,
         sound: SoundDetector? = null,
+        micGain: Float = 1f,
         emit: suspend (ShortArray) -> Unit
     ) = withContext(Dispatchers.Default) {
         val channels = if (stereo) 2 else 1
@@ -631,11 +633,14 @@ class CaptureService : Service() {
                     continue
                 }
                 val snap = buffer.copyOf(n)
-                val pcm16 = when {
+                val pcmRaw = when {
                     stereo -> AudioUtil.stereoToMono16k(snap, n, inputRate)
                     inputRate != 16000 -> AudioUtil.monoTo16k(snap, inputRate)
                     else -> snap
                 }
+                val pcm16 = if (!fromDevice && micGain != 1f) {
+                    AudioUtil.applyGain(pcmRaw, micGain)
+                } else pcmRaw
                 if (pcm16.isEmpty()) continue
 
                 val allowed = !fromDevice || deviceAllowed()

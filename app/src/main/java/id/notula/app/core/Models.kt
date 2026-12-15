@@ -176,6 +176,8 @@ data class Prefs(
     val soundDetection: Boolean = false,
     val denoise: Boolean = false,
     val denoiseModel: String = "gtcrn",
+    /** Sensitivitas mikrofon: pengali input 0.5x..3x (default 1x). */
+    val micGain: Float = 1f,
     val speakerId: Boolean = true,
     val diarize: Boolean = true,
     val diarizeThreshold: Float = 0.42f,

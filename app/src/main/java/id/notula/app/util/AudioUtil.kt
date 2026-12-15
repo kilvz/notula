@@ -27,6 +27,22 @@ object AudioUtil {
         return m / 32768f
     }
 
+    /** Perkuat/lemahkan PCM 16-bit dengan batas aman (clamp) agar tidak pecah. */
+    fun applyGain(samples: ShortArray, gain: Float): ShortArray {
+        if (gain == 1f || samples.isEmpty()) return samples
+        val g = gain.coerceIn(0.1f, 4f)
+        val out = ShortArray(samples.size)
+        for (i in samples.indices) {
+            val v = samples[i] * g
+            out[i] = when {
+                v > 32767f -> 32767
+                v < -32768f -> -32768
+                else -> v.toInt().toShort()
+            }
+        }
+        return out
+    }
+
     fun toFloat(samples: ShortArray): FloatArray {
         val out = FloatArray(samples.size)
         for (i in samples.indices) out[i] = samples[i] / 32768f

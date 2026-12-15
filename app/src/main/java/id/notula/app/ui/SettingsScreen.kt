@@ -712,6 +712,24 @@ fun SettingsScreen(
             }
         }
 
+        // ------------------------------------------------------ microphone sensitivity
+        item {
+            SectionCard(
+                title = UiText.micSensitivityTitle,
+                subtitle = UiText.micSensitivitySubtitle,
+                accent = Mint
+            ) {
+                SliderRow(
+                    label = UiText.micSensitivityTitle,
+                    value = prefs.micGain,
+                    range = 0.5f..3f,
+                    valueText = "${(prefs.micGain * 100).toInt()}%"
+                ) { v ->
+                    History.prefs.update { it.copy(micGain = v.coerceIn(0.5f, 3f)) }
+                }
+            }
+        }
+
         // ------------------------------------------------------ sound events
         item {
             SectionCard(
@@ -758,12 +776,14 @@ fun SettingsScreen(
         item {
             val denoiseModel = prefs.denoiseModel
             val denoiseSpec = DenoiseModel.spec(denoiseModel)
-            val denoiseInstalled = DenoiseModel.installed(ctx, denoiseModel)
             SectionCard(
                 title = UiText.denoiseTitle,
                 subtitle = UiText.denoiseSubtitle,
                 accent = Mint
             ) {
+                // Dibaca di dalam lambda agar recomposition saat unduhan selesai
+                // (denoiseProgress berubah) ikut menghitung ulang status terpasang.
+                val denoiseInstalled = DenoiseModel.installed(ctx, denoiseModel)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -850,6 +870,7 @@ fun SettingsScreen(
                     Column(Modifier.weight(1f)) {
                         Text(
                             when {
+                                denoiseProgress.active && denoiseProgress.extracting -> UiText.extractingModel
                                 denoiseProgress.active -> UiText.downloadingModel((denoiseProgress.fraction * 100).toInt())
                                 denoiseProgress.error != null -> denoiseProgress.error ?: UiText.downloadFailed
                                 denoiseInstalled -> UiText.denoiseModelReady(denoiseSpec.label)
@@ -880,7 +901,7 @@ fun SettingsScreen(
                     if (!denoiseInstalled) {
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            if (denoiseProgress.active) UiText.cancel else UiStrings.s038,
+                            if (denoiseProgress.active) UiText.cancel else UiText.downloadAction,
                             color = Mint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold
                         )
                     }
