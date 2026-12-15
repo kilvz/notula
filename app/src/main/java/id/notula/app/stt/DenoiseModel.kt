@@ -54,25 +54,19 @@ object DenoiseModel {
     fun file(ctx: Context): File? =
         ModelPaths.find(ctx, REL)?.takeIf { it.length() == EXPECTED_SIZE }
 
-    fun installed(ctx: Context): Boolean =
-        if (ModelPaths.isSafMode()) {
-            ModelPaths.safLength(ctx, REL) == EXPECTED_SIZE
-        } else {
-            file(ctx) != null
-        }
+    fun installed(ctx: Context): Boolean = file(ctx) != null
 
     /** Model yang siap dibaca mesin native; tutup setelah selesai. */
-    class Opened(val path: String, private val handle: ModelPaths.NativeHandle?) : java.io.Closeable {
+    class Opened(val path: String, private val handle: java.io.Closeable? = null) : java.io.Closeable {
         override fun close() {
             runCatching { handle?.close() }
         }
     }
 
-    /** Buka berkas model untuk mesin native (internal maupun SAF). Pemanggil wajib menutupnya. */
+    /** Buka berkas model untuk mesin native. Pemanggil wajib menutupnya. */
     fun open(ctx: Context): Opened? {
-        if (!installed(ctx)) return null
-        val h = runCatching { ModelPaths.openNative(ctx, REL) }.getOrNull() ?: return null
-        return Opened(h.path, h)
+        val f = file(ctx) ?: return null
+        return Opened(f.absolutePath)
     }
 
     fun download(ctx: Context) {
@@ -131,12 +125,6 @@ object DenoiseModel {
             }
             if (target.exists()) target.delete()
             if (!part.renameTo(target)) error(UiText.saveModelFailed)
-            if (ModelPaths.isSafMode()) {
-                if (!ModelPaths.copyToSaf(ctx, REL, target)) {
-                    error(UiText.copyToFolderFailed)
-                }
-                target.delete()
-            }
             _progress.value = Progress(
                 active = false, downloaded = EXPECTED_SIZE, total = EXPECTED_SIZE, done = true
             )
