@@ -502,9 +502,9 @@ class CaptureService : Service() {
             }
         }
 
-        // Batas waktu: jangan biarkan satu pembaca audio / transkripsi yang
-        // macet menahan service selamanya setelah sesi dihentikan.
-        kotlinx.coroutines.withTimeoutOrNull(3_000) { jobs.forEach { it.join() } }
+        // Tunggu pembaca audio selesai (selama sesi berjalan). JANGAN diberi
+        // timeout di sini: timeout membuat sesi berhenti sendiri setelah 3 dtk.
+        jobs.forEach { it.join() }
         queue.close()
         kotlinx.coroutines.withTimeoutOrNull(20_000) { worker.join() }
         if (running) shutdown("Selesai")
