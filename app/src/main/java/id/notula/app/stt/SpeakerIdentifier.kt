@@ -44,13 +44,27 @@ class SpeakerIdentifier(context: Context) : Closeable {
     val hasModel: Boolean get() = extractor != null && !closed
 
     @Volatile private var closed = false
+    private var freed = false
+    private val lock = java.util.concurrent.locks.ReentrantLock()
 
     /**
      * Analisis segmen 16 kHz mono. Selalu mencoba gender; identitas hanya
      * bila model tersedia dan audio cukup panjang.
      */
-    @Synchronized
     fun identify(pcm: FloatArray): SpeakerGuess {
+        lock.lock()
+        try {
+            if (closed) return SpeakerGuess(profile = null, gender = null, emb = null)
+            return identifyLocked(pcm)
+        } finally {
+            // Bila sesi dihentikan saat analisis berjalan, bebaskan model di
+            // sini (close() tidak boleh menunggu/membebaskan di tengah pakai).
+            if (closed) freeLocked()
+            lock.unlock()
+        }
+    }
+
+    private fun identifyLocked(pcm: FloatArray): SpeakerGuess {
         val gender = genderOf(pcm)
         val emb = if (extractor != null && !closed && pcm.size >= 16000) embedding(pcm) else null
         val profile = emb?.let { History.voices.match(it, genderHint = gender) }
@@ -78,10 +92,24 @@ class SpeakerIdentifier(context: Context) : Closeable {
         }
     }.getOrNull()
 
-    @Synchronized
     override fun close() {
         if (closed) return
         closed = true
+        // Tidak memblokir penghentian sesi: kalau masih ada segmen yang sedang
+        // dianalisis, pembebasan dilakukan oleh identify() yang sedang jalan.
+        if (lock.tryLock()) {
+            try {
+                freeLocked()
+            } finally {
+                lock.unlock()
+            }
+        }
+    }
+
+    /** Harus dipanggil sambil memegang [lock]; aman dipanggil berulang. */
+    private fun freeLocked() {
+        if (freed) return
+        freed = true
         runCatching { extractor?.release() }
     }
 

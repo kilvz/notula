@@ -95,7 +95,10 @@ fun LocalModelsCard(
     val captureStatus by id.notula.app.core.SessionBus.status.collectAsStateWithLifecycle()
     val fileJobState by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
     val sessionBusy = captureStatus == id.notula.app.core.CaptureStatus.RUNNING ||
-        captureStatus == id.notula.app.core.CaptureStatus.STARTING || fileJobState.active
+        captureStatus == id.notula.app.core.CaptureStatus.STARTING ||
+        captureStatus == id.notula.app.core.CaptureStatus.STOPPING || fileJobState.active
+    // Operasi yang mengubah berkas model saat sesi berjalan bisa membuat
+    // engine native crash (berkas dipakai/diganti). Minta berhenti dulu.
     fun guarded(action: () -> Unit) {
         if (sessionBusy) {
             android.widget.Toast.makeText(ctx, UiStrings.s108, android.widget.Toast.LENGTH_SHORT).show()

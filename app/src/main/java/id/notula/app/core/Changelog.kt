@@ -10,7 +10,8 @@ object Changelog {
                 "Much lighter live screen: waveform and timer no longer recompose the whole transcript, amplitude updates are throttled, and animations stop while idle",
                 "Model/storage checks are cached instead of being re-queried on every redraw",
                 "Interface text no longer re-reads the device locale hundreds of times per frame",
-                "Speaker separation is faster to compare and no longer creates endless new speaker labels in long sessions"
+                "Speaker separation is faster to compare and no longer creates endless new speaker labels in long sessions",
+                "Fixed: stopping a session no longer gets stuck — the speech engine is closed on the right thread, a model in use is released only after the running transcription finishes, and the Stop button shows progress immediately"
             )
         ),
         Entry(

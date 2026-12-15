@@ -499,6 +499,7 @@ fun SettingsScreen(
                     onSelect = { m ->
                         val busy = captureStatus == id.notula.app.core.CaptureStatus.RUNNING ||
                             captureStatus == id.notula.app.core.CaptureStatus.STARTING ||
+                            captureStatus == id.notula.app.core.CaptureStatus.STOPPING ||
                             fileJobState.active
                         if (busy) {
                             Toast.makeText(

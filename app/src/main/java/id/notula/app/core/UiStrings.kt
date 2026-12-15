@@ -378,4 +378,5 @@ object UiStrings {
     val s364: String get() = if (isEn) "Delete model %1\$s?" else "Hapus model %1\$s?"
     val s365: String get() = if (isEn) "Stop transcription first to import a file." else "Hentikan transkripsi dulu untuk mengimpor file."
     val s366: String get() = if (isEn) "Stop transcription first to download a model." else "Hentikan transkripsi dulu untuk mengunduh model."
+    val s367: String get() = if (isEn) "Stopping…" else "Menghentikan…"
 }

@@ -30,9 +30,14 @@ class QwenLocalEngine(
     private var recognizer: OfflineRecognizer? = null
     private val mutex = Mutex()
 
+    @Volatile private var closed = false
+    private var freed = false
+
     override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
         withContext(Dispatchers.Default) {
+            try {
             mutex.withLock {
+                if (closed) return@withLock ""
                 val rec = recognizer ?: build()
                 val floats = FloatArray(samples.size) { samples[it] / 32768f }
                 val stream = rec.createStream()
@@ -54,6 +59,9 @@ class QwenLocalEngine(
                 } finally {
                     stream.release()
                 }
+            }
+            } finally {
+                if (closed) mutex.withLock { freeLocked() }
             }
         }
 
@@ -91,6 +99,21 @@ class QwenLocalEngine(
     }
 
     override fun close() {
+        if (closed) return
+        closed = true
+        if (mutex.tryLock()) {
+            try {
+                freeLocked()
+            } finally {
+                mutex.unlock()
+            }
+        }
+    }
+
+    /** Harus dipanggil sambil memegang [mutex]; aman dipanggil berulang. */
+    private fun freeLocked() {
+        if (freed) return
+        freed = true
         runCatching { recognizer?.release() }
         recognizer = null
         runCatching { keepAlive?.close() }
