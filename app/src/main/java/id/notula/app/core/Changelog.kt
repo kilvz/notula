@@ -9,7 +9,8 @@ object Changelog {
             "1.48", listOf(
                 "Much lighter live screen: waveform and timer no longer recompose the whole transcript, amplitude updates are throttled, and animations stop while idle",
                 "Model/storage checks are cached instead of being re-queried on every redraw",
-                "Interface text no longer re-reads the device locale hundreds of times per frame"
+                "Interface text no longer re-reads the device locale hundreds of times per frame",
+                "Speaker separation is faster to compare and no longer creates endless new speaker labels in long sessions"
             )
         ),
         Entry(
