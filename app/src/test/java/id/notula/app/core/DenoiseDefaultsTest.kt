@@ -15,10 +15,19 @@ class DenoiseDefaultsTest {
     }
 
     @Test
-    fun denoiseModelMetadata() {
-        assertEquals("enhance/gtcrn_simple.onnx", DenoiseModel.REL)
-        assertEquals(535_638L, DenoiseModel.EXPECTED_SIZE)
-        assertEquals(64, DenoiseModel.EXPECTED_SHA256.length)
-        assertTrue(DenoiseModel.URL.startsWith("https://github.com/k2-fsa/sherpa-onnx/"))
+    fun denoiseModelsMetadata() {
+        assertEquals(listOf("gtcrn", "dpdfnet", "voxlock"), DenoiseModel.ALL.map { it.id })
+        assertEquals("gtcrn", DenoiseModel.spec(null).id)
+        assertEquals("gtcrn", DenoiseModel.spec("unknown").id)
+        assertEquals("dpdfnet", DenoiseModel.spec("dpdfnet").id)
+        assertEquals("enhance/gtcrn_simple.onnx", DenoiseModel.GTCRN.files.single().rel)
+        assertEquals(535_638L, DenoiseModel.GTCRN.totalBytes)
+        assertEquals(10_249_356L, DenoiseModel.DPDFNET.totalBytes)
+        assertTrue(DenoiseModel.ALL.all { sp -> sp.files.all { it.sha256.length == 64 && it.url.startsWith("https://") } })
+        // VoxLock diunduh sebagai satu arsip tar.bz2 berisi dua model.
+        val vx = DenoiseModel.VOXLOCK
+        assertEquals(2, vx.archive!!.entries.size)
+        assertEquals(64, vx.archive!!.sha256.length)
+        assertEquals(2, DenoiseModel.rels(vx).size)
     }
 }

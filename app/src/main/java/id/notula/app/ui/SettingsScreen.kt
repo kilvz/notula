@@ -778,7 +778,9 @@ fun SettingsScreen(
 
         // ------------------------------------------------------ noise reduction (experimental)
         item {
-            val denoiseInstalled = DenoiseModel.installed(ctx)
+            val denoiseModel = prefs.denoiseModel
+            val denoiseSpec = DenoiseModel.spec(denoiseModel)
+            val denoiseInstalled = DenoiseModel.installed(ctx, denoiseModel)
             SectionCard(
                 title = UiText.denoiseTitle,
                 subtitle = UiText.denoiseSubtitle,
@@ -816,6 +818,41 @@ fun SettingsScreen(
                         )
                     )
                 }
+                Spacer(Modifier.height(10.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    DenoiseModel.ALL.forEach { spec ->
+                        val active = denoiseModel == spec.id
+                        Row(
+                            Modifier
+                                .padding(vertical = 2.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) Mint.copy(alpha = 0.16f) else Surface2)
+                                .border(
+                                    1.dp,
+                                    if (active) Mint.copy(alpha = 0.5f) else Line.copy(alpha = 0.6f),
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable {
+                                    if (prefs.denoiseModel != spec.id) {
+                                        History.prefs.update { it.copy(denoiseModel = spec.id) }
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                UiText.denoiseModelChip(spec.id),
+                                color = if (active) Mint else TextMid,
+                                fontSize = 11.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    UiText.denoiseModelDesc(denoiseModel),
+                    color = TextLow, fontSize = 10.sp, lineHeight = 14.sp
+                )
                 Spacer(Modifier.height(8.dp))
                 Row(
                     Modifier
@@ -825,7 +862,7 @@ fun SettingsScreen(
                         .clickable {
                             if (denoiseInstalled) return@clickable
                             if (denoiseProgress.active) DenoiseModel.cancel()
-                            else DenoiseModel.download(ctx)
+                            else DenoiseModel.download(ctx, denoiseModel)
                         }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -837,8 +874,8 @@ fun SettingsScreen(
                             when {
                                 denoiseProgress.active -> UiText.downloadingModel((denoiseProgress.fraction * 100).toInt())
                                 denoiseProgress.error != null -> denoiseProgress.error ?: UiText.downloadFailed
-                                denoiseInstalled -> UiText.denoiseModelReady
-                                else -> UiText.denoiseModelDownload
+                                denoiseInstalled -> UiText.denoiseModelReady(denoiseSpec.label)
+                                else -> UiText.denoiseDownloadLabel(denoiseSpec.label)
                             },
                             color = if (denoiseProgress.error != null) Coral else TextHigh,
                             fontSize = 11.5.sp,

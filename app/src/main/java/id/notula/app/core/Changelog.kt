@@ -6,6 +6,11 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.55", listOf(
+                "Noise reduction phase 2 (experimental, optional models): pick between GTCRN (0.5 MB), DPDFNet (10 MB, higher quality) and VoxLock voice isolation (74 MB, keeps the main speaker and removes other voices; heavy on CPU/battery)"
+            )
+        ),
+        Entry(
             "1.54", listOf(
                 "New (experimental): Noise reduction — on-device GTCRN model (0.5 MB, downloaded separately) cleans speech before speaker recognition and transcription, for noisy places; toggle in Settings"
             )

@@ -832,8 +832,27 @@ object UiText {
         "Runs on your phone, offline. It filters mic and app audio before transcription; the built-in Android engine cannot use it.",
         "Berjalan di HP, offline. Menyaring mic dan audio aplikasi sebelum transkripsi; engine Android bawaan tidak bisa memakainya."
     )
-    val denoiseModelDownload: String get() = t("Download model (0.5 MB)", "Unduh model (0,5 MB)")
-    val denoiseModelReady: String get() = t("GTCRN · 0.5 MB · model ready", "GTCRN · 0,5 MB · model siap")
+    fun denoiseModelChip(id: String): String = when (id) {
+        "dpdfnet" -> "DPDFNet · 10 MB"
+        "voxlock" -> "VoxLock · 74 MB"
+        else -> t("GTCRN · 0.5 MB", "GTCRN · 0,5 MB")
+    }
+    fun denoiseModelDesc(id: String): String = when (id) {
+        "dpdfnet" -> t(
+            "Higher quality noise reduction; a bit heavier on the CPU.",
+            "Pengurang derau kualitas lebih tinggi; sedikit lebih berat di CPU."
+        )
+        "voxlock" -> t(
+            "Voice isolation: keeps the main speaker and removes other voices in the room. Very heavy on CPU and battery.",
+            "Isolasi suara: menyimpan suara pembicara utama dan membuang suara orang lain di ruangan. Sangat berat di CPU dan baterai."
+        )
+        else -> t(
+            "Fast noise reduction for fans, traffic and background noise.",
+            "Pengurang derau cepat untuk kipas, lalu lintas, dan kebisingan latar."
+        )
+    }
+    fun denoiseDownloadLabel(label: String): String = t("Download $label model", "Unduh model $label")
+    fun denoiseModelReady(label: String): String = t("$label · model ready", "$label · model siap")
     val denoiseModelMissing: String get() = t(
         "Noise reduction model not downloaded — using raw audio.",
         "Model pengurang derau belum diunduh — memakai audio asli."
@@ -849,4 +868,9 @@ object UiText {
     val reducingNoise: String get() = t("Reducing noise…", "Mengurangi derau…")
 
     val denoiseSwitch: String get() = t("Enable noise reduction", "Aktifkan pengurang derau")
+
+    val denoiseArchiveIncomplete: String get() = t(
+        "The model archive is incomplete — try downloading again.",
+        "Arsip model tidak lengkap — coba unduh lagi."
+    )
 }

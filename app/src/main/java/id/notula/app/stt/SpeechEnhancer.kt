@@ -2,33 +2,55 @@ package id.notula.app.stt
 
 import com.k2fsa.sherpa.onnx.OfflineSpeechDenoiser
 import com.k2fsa.sherpa.onnx.OfflineSpeechDenoiserConfig
+import com.k2fsa.sherpa.onnx.OfflineSpeechDenoiserDpdfNetModelConfig
 import com.k2fsa.sherpa.onnx.OfflineSpeechDenoiserGtcrnModelConfig
 import com.k2fsa.sherpa.onnx.OfflineSpeechDenoiserModelConfig
+import com.k2fsa.sherpa.onnx.OfflineSpeechDenoiserVoxLockModelConfig
 import java.io.Closeable
 import java.util.concurrent.locks.ReentrantLock
 
 /**
- * Pengurang derau ucapan (GTCRN, 16 kHz) di atas sherpa-onnx.
- * Dipakai untuk membersihkan audio sebelum pengenalan pembicara dan transkripsi.
- * Eksperimental: semua pemanggilan native dibungkus agar kegagalan tidak
- * pernah menghentikan sesi (kembali memakai audio asli).
+ * Pengurang derau / voice isolation (eksperimental) di atas sherpa-onnx.
+ * Mendukung GTCRN, DPDFNet, dan VoxLock. Semua pemanggilan native dibungkus
+ * agar kegagalan tidak pernah menghentikan sesi (kembali memakai audio asli).
  */
-class SpeechEnhancer(modelPath: String) : Closeable {
+class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
 
     private val lock = ReentrantLock()
     @Volatile private var closed = false
     private var freed = false
     private var denoiser: OfflineSpeechDenoiser? = runCatching {
-        OfflineSpeechDenoiser(
-            config = OfflineSpeechDenoiserConfig(
-                model = OfflineSpeechDenoiserModelConfig(
-                    gtcrn = OfflineSpeechDenoiserGtcrnModelConfig(model = modelPath),
+        val common = { m: OfflineSpeechDenoiserModelConfig -> m }
+        val modelConfig = when (modelId) {
+            "dpdfnet" -> common(
+                OfflineSpeechDenoiserModelConfig(
+                    dpdfnet = OfflineSpeechDenoiserDpdfNetModelConfig(model = paths.firstOrNull().orEmpty()),
                     numThreads = 1,
                     debug = false,
                     provider = "cpu"
                 )
             )
-        )
+            "voxlock" -> common(
+                OfflineSpeechDenoiserModelConfig(
+                    voxlock = OfflineSpeechDenoiserVoxLockModelConfig(
+                        enrollModel = paths.getOrNull(0).orEmpty(),
+                        chunkModel = paths.getOrNull(1).orEmpty()
+                    ),
+                    numThreads = 1,
+                    debug = false,
+                    provider = "cpu"
+                )
+            )
+            else -> common(
+                OfflineSpeechDenoiserModelConfig(
+                    gtcrn = OfflineSpeechDenoiserGtcrnModelConfig(model = paths.firstOrNull().orEmpty()),
+                    numThreads = 1,
+                    debug = false,
+                    provider = "cpu"
+                )
+            )
+        }
+        OfflineSpeechDenoiser(config = OfflineSpeechDenoiserConfig(model = modelConfig))
     }.getOrNull()
 
     val available: Boolean get() = denoiser != null && !closed
