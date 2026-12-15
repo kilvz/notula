@@ -111,8 +111,6 @@ fun LiveScreen(
     val lines by SessionBus.lines.collectAsStateWithLifecycle()
     val status by SessionBus.status.collectAsStateWithLifecycle()
     val statusText by SessionBus.statusText.collectAsStateWithLifecycle()
-    val amplitude by SessionBus.amplitude.collectAsStateWithLifecycle()
-    val elapsed by SessionBus.elapsedMs.collectAsStateWithLifecycle()
     val interim by SessionBus.interim.collectAsStateWithLifecycle()
     val currentApp by Tracker.foreground.collectAsStateWithLifecycle()
     val fallbackNote by SessionBus.fallbackNote.collectAsStateWithLifecycle()
@@ -125,18 +123,28 @@ fun LiveScreen(
     val running = status == CaptureStatus.RUNNING || status == CaptureStatus.STARTING
     val fileBusy = fileJob.active
     val recording = running && !fileBusy
-    val modelReady = prefs.engine != Engine.LOCAL || History.prefs.modelPath(Engine.LOCAL) != null
+    // Pemeriksaan model menyentuh penyimpanan (di varian Play: query SAF +
+    // listFiles). Dulu ini dievaluasi pada SETIAP recomposition sehingga
+    // layar tersendat saat merekam. Cache sampai pilihan model/penyimpanan berubah.
+    val modelReady = remember(
+        prefs.engine, prefs.localModelId, prefs.storageChoice, prefs.storageTreeUri
+    ) {
+        prefs.engine != Engine.LOCAL || History.prefs.modelPath(Engine.LOCAL) != null
+    }
     val micGranted = remember(permTick) {
         androidx.core.content.ContextCompat.checkSelfPermission(
             ctx, android.Manifest.permission.RECORD_AUDIO
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
     }
-    val engineReady = when {
-        prefs.engine == Engine.LOCAL -> modelReady
-        prefs.engine == Engine.QWEN -> id.notula.app.stt.QwenManager.isInstalled(ctx)
-        prefs.engine == Engine.ANDROID -> true
-        prefs.engine == Engine.CUSTOM -> prefs.customBaseUrl.isNotBlank() && prefs.keyOf(Engine.CUSTOM).isNotBlank()
-        else -> prefs.keyOf(prefs.engine).isNotBlank()
+    val engineReady = remember(prefs.engine, modelReady, prefs.customBaseUrl, prefs.keys) {
+        when {
+            prefs.engine == Engine.LOCAL -> modelReady
+            prefs.engine == Engine.QWEN -> id.notula.app.stt.QwenManager.isInstalled(ctx)
+            prefs.engine == Engine.ANDROID -> true
+            prefs.engine == Engine.CUSTOM ->
+                prefs.customBaseUrl.isNotBlank() && prefs.keyOf(Engine.CUSTOM).isNotBlank()
+            else -> prefs.keyOf(prefs.engine).isNotBlank()
+        }
     }
 
     LaunchedEffect(lines.size) {
@@ -451,24 +459,10 @@ fun LiveScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.weight(1f)) {
-                    Waveform(
-                        amplitude = amplitude,
-                        active = running,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(40.dp),
-                        color = if (status == CaptureStatus.ERROR) Coral else Mint
-                    )
+                    LiveWaveform(active = running, error = status == CaptureStatus.ERROR)
                 }
                 Spacer(Modifier.width(12.dp))
-                Text(
-                    Fmt.duration(elapsed),
-                    color = if (running) TextHigh else TextLow,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.width(48.dp),
-                    textAlign = TextAlign.End
-                )
+                LiveElapsed(running = running)
             }
 
             Row(
@@ -665,4 +659,33 @@ fun languageLabel(code: String): String = when (code) {
     "jv" -> UiStrings.s129
     "su" -> UiStrings.s288
     else -> code.uppercase()
+}
+
+/** Waveform membaca amplitude di scope-nya sendiri agar recomposition tidak
+ *  menjalar ke seluruh layar transkrip. */
+@androidx.compose.runtime.Composable
+private fun LiveWaveform(active: Boolean, error: Boolean) {
+    val amplitude by SessionBus.amplitude.collectAsStateWithLifecycle()
+    Waveform(
+        amplitude = amplitude,
+        active = active,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp),
+        color = if (error) Coral else Mint
+    )
+}
+
+/** Timer juga di-scope sendiri: dulu setiap detik seluruh LiveScreen recompose. */
+@androidx.compose.runtime.Composable
+private fun LiveElapsed(running: Boolean) {
+    val elapsed by SessionBus.elapsedMs.collectAsStateWithLifecycle()
+    Text(
+        Fmt.duration(elapsed),
+        color = if (running) TextHigh else TextLow,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.width(48.dp),
+        textAlign = TextAlign.End
+    )
 }

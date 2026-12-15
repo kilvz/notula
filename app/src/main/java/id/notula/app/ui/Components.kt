@@ -195,13 +195,17 @@ fun SectionCard(
 
 @Composable
 fun Waveform(amplitude: Float, active: Boolean, modifier: Modifier = Modifier, color: Color = Mint) {
-    val transition = rememberInfiniteTransition(label = "wave")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 6.283f,
-        animationSpec = infiniteRepeatable(tween(3200, easing = LinearEasing)),
-        label = "phase"
-    )
+    // Animasi hanya berjalan saat aktif: saat idle, frame tidak perlu
+    // dirender ulang 60x/detik (dulu tetap berputar dan memakan CPU/baterai).
+    val phase = if (active) {
+        val transition = rememberInfiniteTransition(label = "wave")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 6.283f,
+            animationSpec = infiniteRepeatable(tween(3200, easing = LinearEasing)),
+            label = "phase"
+        ).value
+    } else 0f
     // Haluskan level supaya bar tidak "getar" mengikuti noise per frame.
     val smooth by animateFloatAsState(
         targetValue = if (active) amplitude.coerceIn(0f, 1f) else 0f,

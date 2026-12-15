@@ -6,6 +6,13 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.48", listOf(
+                "Much lighter live screen: waveform and timer no longer recompose the whole transcript, amplitude updates are throttled, and animations stop while idle",
+                "Model/storage checks are cached instead of being re-queried on every redraw",
+                "Interface text no longer re-reads the device locale hundreds of times per frame"
+            )
+        ),
+        Entry(
             "1.47", listOf(
                 "Android on-device engine now uses the offline recognizer when available, with the right language format",
                 "Permission loss or an unsupported language now ends the session cleanly instead of retrying forever"
