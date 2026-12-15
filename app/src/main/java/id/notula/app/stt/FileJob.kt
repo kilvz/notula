@@ -92,7 +92,24 @@ object FileJob {
                         }
                     }
                 }
-                val segments = withContext(Dispatchers.Default) { split(pcm) }
+                var workPcm = pcm
+                if (prefs.denoise) {
+                    val handle = DenoiseModel.openHandle(context)
+                    if (handle != null) {
+                        SessionBus.status(UiText.reducingNoise)
+                        val enh = runCatching { SpeechEnhancer(handle.path) }.getOrNull()
+                        if (enh?.available == true) {
+                            runCatching { enh.process(pcm) }.getOrNull()
+                                ?.takeIf { it.isNotEmpty() }
+                                ?.let { workPcm = it }
+                        }
+                        runCatching { enh?.close() }
+                        runCatching { handle.close() }
+                    } else {
+                        SessionBus.status(UiText.denoiseModelMissing)
+                    }
+                }
+                val segments = withContext(Dispatchers.Default) { split(workPcm) }
                 if (segments.isEmpty()) error(UiText.noSpeechInFile)
 
                 _state.value = _state.value.copy(total = segments.size)

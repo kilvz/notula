@@ -1,5 +1,7 @@
 package id.notula.app.service
 
+import id.notula.app.stt.SpeechEnhancer
+import id.notula.app.stt.DenoiseModel
 import kotlinx.coroutines.async
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -104,6 +106,8 @@ class CaptureService : Service() {
     private var prefs: Prefs = Prefs()
     private var engine: SttEngine? = null
     private var speakerRef: SpeakerIdentifier? = null
+    private var enhancer: SpeechEnhancer? = null
+    private var denoiseHandle: id.notula.app.core.ModelPaths.NativeHandle? = null
     private var projection: MediaProjection? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var speech: SpeechRecognizer? = null
@@ -253,6 +257,7 @@ class CaptureService : Service() {
                             UiText.androidEngineMicOnly
                         )
                     }
+                    if (prefs.denoise) SessionBus.setNote(UiText.denoiseNotForAndroid)
                     SessionBus.running(fallbackNote ?: UiText.listeningMic)
                     runAndroidSpeech()
                 } else {
@@ -324,6 +329,23 @@ class CaptureService : Service() {
         val local = EngineFactory.create(prefs, modelPath)
         engine = local
         memoryNote?.let { SessionBus.setNote(it) }
+        // Pengurang derau eksperimental (model GTCRN diunduh terpisah).
+        if (prefs.denoise) {
+            val handle = DenoiseModel.openHandle(this)
+            if (handle == null) {
+                SessionBus.setNote(UiText.denoiseModelMissing)
+            } else {
+                val enh = runCatching { SpeechEnhancer(handle.path) }.getOrNull()
+                if (enh?.available == true) {
+                    enhancer = enh
+                    denoiseHandle = handle
+                } else {
+                    runCatching { enh?.close() }
+                    runCatching { handle.close() }
+                    SessionBus.setNote(UiText.denoiseUnavailable)
+                }
+            }
+        }
         val readyStatus = note ?: memoryNote
             ?: if (prefs.mode == CaptureMode.MIC) UiText.listeningMic else UiStrings.s172
         val loadingText = UiText.loadingLocalModel
@@ -409,13 +431,17 @@ class CaptureService : Service() {
                 val seconds = "%.1f".format(Locale.US, merged.size / 16000f)
                 if (running) SessionBus.status(UiText.transcribing(seconds))
                 try {
+                    // Bersihkan derau sebelum pengenal pembicara & transkripsi.
+                    val audio = enhancer?.let { e ->
+                        runCatching { e.process(merged) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: merged
+                    } ?: merged
                     val guess = speaker?.let {
-                        runCatching { it.identify(toFloat(merged)) }.getOrNull()
+                        runCatching { it.identify(toFloat(audio)) }.getOrNull()
                     }
                     val turn = guess?.let { g ->
                         diarizer?.let { d -> runCatching { d.assign(g) }.getOrNull() }
                     }
-                    val text = local.transcribe(merged, 16000)
+                    val text = local.transcribe(audio, 16000)
                     // Sesi bisa saja sudah dihentikan selagi transkripsi jalan.
                     if (!running) break
                     if (text.isNotBlank()) {
@@ -843,6 +869,10 @@ class CaptureService : Service() {
             memoryJob?.cancel()
             runCatching { speakerRef?.close() }
             speakerRef = null
+            runCatching { enhancer?.close() }
+            enhancer = null
+            runCatching { denoiseHandle?.close() }
+            denoiseHandle = null
             // close() engine tidak lagi menunggu transkripsi: sumber daya native
             // dibebaskan oleh transcribe yang sedang jalan (cegah hang/crash).
             runCatching { engine?.close() }

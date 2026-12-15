@@ -821,4 +821,32 @@ object UiText {
 
     val loadingLocalModel: String get() = t("Loading local model…", "Memuat model lokal…")
     val preparingEngine: String get() = t("Preparing transcription engine…", "Menyiapkan mesin transkripsi…")
+
+    // ------------------------------------------------------------ noise reduction (experimental)
+    val denoiseTitle: String get() = t("Noise reduction", "Kurangi derau")
+    val denoiseSubtitle: String get() = t(
+        "Clean speech before transcription (experimental). Best for noisy places; may drop very quiet words.",
+        "Bersihkan suara sebelum transkripsi (eksperimental). Cocok untuk tempat bising; bisa menghilangkan kata yang sangat pelan."
+    )
+    val denoiseInfo: String get() = t(
+        "Runs on your phone, offline. It filters mic and app audio before transcription; the built-in Android engine cannot use it.",
+        "Berjalan di HP, offline. Menyaring mic dan audio aplikasi sebelum transkripsi; engine Android bawaan tidak bisa memakainya."
+    )
+    val denoiseModelDownload: String get() = t("Download model (0.5 MB)", "Unduh model (0,5 MB)")
+    val denoiseModelReady: String get() = t("GTCRN · 0.5 MB · model ready", "GTCRN · 0,5 MB · model siap")
+    val denoiseModelMissing: String get() = t(
+        "Noise reduction model not downloaded — using raw audio.",
+        "Model pengurang derau belum diunduh — memakai audio asli."
+    )
+    val denoiseUnavailable: String get() = t(
+        "Noise reduction is unavailable — using raw audio.",
+        "Pengurang derau tidak tersedia — memakai audio asli."
+    )
+    val denoiseNotForAndroid: String get() = t(
+        "Noise reduction isn't applied with the built-in Android engine.",
+        "Pengurang derau tidak dipakai dengan engine Android bawaan."
+    )
+    val reducingNoise: String get() = t("Reducing noise…", "Mengurangi derau…")
+
+    val denoiseSwitch: String get() = t("Enable noise reduction", "Aktifkan pengurang derau")
 }

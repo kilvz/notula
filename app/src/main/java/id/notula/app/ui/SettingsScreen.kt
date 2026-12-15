@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
@@ -96,6 +97,7 @@ import id.notula.app.stt.LocalAutoTuner
 import id.notula.app.stt.LocalBench
 import id.notula.app.stt.ModelManager
 import id.notula.app.stt.QwenManager
+import id.notula.app.stt.DenoiseModel
 import id.notula.app.stt.SpeakerModel
 import id.notula.app.ui.theme.Amber
 import id.notula.app.ui.theme.Coral
@@ -103,6 +105,7 @@ import id.notula.app.ui.theme.Line
 import id.notula.app.ui.theme.Mint
 import id.notula.app.ui.theme.Surface1
 import id.notula.app.ui.theme.Surface2
+import id.notula.app.ui.theme.Surface3
 import id.notula.app.ui.theme.TextHigh
 import id.notula.app.ui.theme.TextLow
 import id.notula.app.ui.theme.TextMid
@@ -142,6 +145,7 @@ fun SettingsScreen(
     val diagReport = remember(diagRev) { Diagnostics.collect(ctx) }
     val clipboard = LocalClipboardManager.current
     val speakerProgress by SpeakerModel.progress.collectAsStateWithLifecycle()
+    val denoiseProgress by DenoiseModel.progress.collectAsStateWithLifecycle()
     val captureStatus by SessionBus.status.collectAsStateWithLifecycle()
     val fileJobState by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
     val voiceCount by History.voices.profiles.collectAsStateWithLifecycle()
@@ -746,6 +750,103 @@ fun SettingsScreen(
                         UiStrings.s269,
                         color = TextLow, fontSize = 10.sp
                     )
+                }
+            }
+        }
+
+        // ------------------------------------------------------ noise reduction (experimental)
+        item {
+            val denoiseInstalled = DenoiseModel.installed(ctx)
+            SectionCard(
+                title = UiText.denoiseTitle,
+                subtitle = UiText.denoiseSubtitle,
+                accent = Mint
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(UiText.denoiseSwitch, color = TextHigh, fontSize = 13.sp)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                UiStrings.s075,
+                                color = Amber,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Amber.copy(alpha = 0.13f))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                        Text(
+                            UiText.denoiseInfo,
+                            color = TextLow, fontSize = 10.5.sp, lineHeight = 15.sp
+                        )
+                    }
+                    Switch(
+                        checked = prefs.denoise,
+                        onCheckedChange = { v -> History.prefs.update { it.copy(denoise = v) } },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color(0xFF0B0B12),
+                            checkedTrackColor = Mint,
+                            uncheckedTrackColor = Surface2,
+                            uncheckedBorderColor = Line
+                        )
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Surface2.copy(alpha = 0.6f))
+                        .clickable {
+                            if (denoiseInstalled) return@clickable
+                            if (denoiseProgress.active) DenoiseModel.cancel()
+                            else DenoiseModel.download(ctx)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.GraphicEq, null, tint = Mint, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(9.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            when {
+                                denoiseProgress.active -> UiText.downloadingModel((denoiseProgress.fraction * 100).toInt())
+                                denoiseProgress.error != null -> denoiseProgress.error ?: UiText.downloadFailed
+                                denoiseInstalled -> UiText.denoiseModelReady
+                                else -> UiText.denoiseModelDownload
+                            },
+                            color = if (denoiseProgress.error != null) Coral else TextHigh,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (denoiseProgress.active) {
+                            Spacer(Modifier.height(4.dp))
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Surface3)
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(denoiseProgress.fraction.coerceIn(0f, 1f))
+                                        .height(4.dp)
+                                        .background(Mint)
+                                )
+                            }
+                        }
+                    }
+                    if (!denoiseInstalled) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (denoiseProgress.active) UiText.cancel else UiStrings.s038,
+                            color = Mint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }

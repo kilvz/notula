@@ -174,6 +174,8 @@ data class Prefs(
     val overlayWidth: Int = 0,
     val overlayHeight: Int = 0,
     val soundDetection: Boolean = false,
+    val denoise: Boolean = false,
+    val denoiseModel: String = "gtcrn",
     val speakerId: Boolean = true,
     val diarize: Boolean = true,
     val diarizeThreshold: Float = 0.42f,
