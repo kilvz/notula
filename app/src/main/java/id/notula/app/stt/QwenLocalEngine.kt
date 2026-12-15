@@ -104,7 +104,9 @@ class QwenLocalEngine(
         // Model Qwen kadang mengawali hasil dengan "language <Bahasa><asr_text>"
         t = t.replace(Regex("(?i)^language\\s+[a-z ]+?<asr_text>\\s*"), "")
         if (t.startsWith("<asr_text>")) t = t.removePrefix("<asr_text>").trim()
-        return t.trim()
+        // Qwen3-ASR kadang mengeluarkan token template ("system") pada audio
+        // yang hanya berisi derau/hening; saring lewat cleaner bersama.
+        return TranscriptCleaner.clean(t)
     }
 
     override fun close() {

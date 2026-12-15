@@ -6,6 +6,11 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.57", listOf(
+                "Filtered common speech-recognition hallucinations such as \"system\" appearing as a transcript line on noisy or silent audio"
+            )
+        ),
+        Entry(
             "1.56", listOf(
                 "New setting: Microphone sensitivity (50–300%) — boosts or cuts the mic input before sound detection and transcription; useful for quiet voices or clipping audio",
                 "Noise reduction model downloads can be cancelled and resumed properly, show an extracting status for VoxLock, and refresh to 'model ready' immediately when done"
