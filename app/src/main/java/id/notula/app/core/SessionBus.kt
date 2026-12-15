@@ -86,15 +86,19 @@ object SessionBus {
     }
 
     private var lastAmpAt = 0L
+    private var lastAmpEmitAt = 0L
 
-    /** Gabungkan level dari beberapa sumber (mic + audio aplikasi) tanpa saling menimpa. */
     fun offerAmplitude(v: Float) {
         val now = android.os.SystemClock.elapsedRealtime()
         val dt = (now - lastAmpAt).coerceIn(1L, 200L)
         lastAmpAt = now
         val decay = (1f - dt / 700f).coerceIn(0.80f, 0.995f)
         val decayed = _amplitude.value * decay
-        _amplitude.value = maxOf(v.coerceIn(0f, 1f), decayed)
+        val next = maxOf(v.coerceIn(0f, 1f), decayed)
+        val sinceEmit = now - lastAmpEmitAt
+        if (sinceEmit < 50L && kotlin.math.abs(next - _amplitude.value) < 0.02f) return
+        lastAmpEmitAt = now
+        _amplitude.value = next
     }
 
     fun setAmplitude(v: Float) { _amplitude.value = v.coerceIn(0f, 1f) }

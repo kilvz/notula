@@ -5,7 +5,11 @@ package id.notula.app.core
  * Generated from the i18n dictionary - do not edit manually.
  */
 object UiStrings {
-    private val isEn: Boolean get() = java.util.Locale.getDefault().language != "id"
+    @Volatile private var cachedEn: Boolean? = null
+    private val isEn: Boolean
+        get() = cachedEn ?: (java.util.Locale.getDefault().language != "id").also { cachedEn = it }
+
+    fun refreshLocale() { cachedEn = null }
 
     val s001: String get() = if (isEn) " of 941 MB. Open Settings > Local > Qwen > Resume." else " dari 941 MB. Buka Pengaturan > Lokal > Qwen > Lanjutkan."
     val s002: String get() = if (isEn) "(e.g. “tolong” read as another script and translated wrongly). " else "(mis. “tolong” terbaca sebagai aksara lain lalu diterjemahkan keliru). "
