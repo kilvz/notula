@@ -65,16 +65,23 @@ class SpeakerIdentifier(context: Context) : Closeable {
     }
 
     private fun identifyLocked(pcm: FloatArray): SpeakerGuess {
+        val t0 = System.nanoTime()
         val gender = genderOf(pcm)
+        val t1 = System.nanoTime()
         val emb = if (extractor != null && !closed && pcm.size >= 16000) embedding(pcm) else null
+        val t2 = System.nanoTime()
         val profile = emb?.let { History.voices.match(it, genderHint = gender) }
+        val t3 = System.nanoTime()
         val profileGender = profile?.gender?.uppercase()?.takeIf { it == "M" || it == "W" }
         // bestScore() memindai semua profil; dulu selalu dihitung hanya untuk
         // satu baris log, bahkan di build rilis.
         debugLog("SpeakerId") {
             "identify: ${pcm.size / 16000.0}s gender=$gender emb=${emb?.size} " +
                 "best=${emb?.let { "%.2f".format(History.voices.bestScore(it)) } ?: "-"} " +
-                "profile=${profile?.name}"
+                "profile=${profile?.name} " +
+                "ms(gender=${(t1 - t0) / 1_000_000}, emb=${(t2 - t1) / 1_000_000}, " +
+                "match=${(t3 - t2) / 1_000_000})"
+
         }
         return SpeakerGuess(profile = profile, gender = profileGender ?: gender, emb = emb)
     }
