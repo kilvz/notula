@@ -818,4 +818,7 @@ object UiText {
             else -> "en"
         }
     }
+
+    val loadingLocalModel: String get() = t("Loading local model…", "Memuat model lokal…")
+    val preparingEngine: String get() = t("Preparing transcription engine…", "Menyiapkan mesin transkripsi…")
 }

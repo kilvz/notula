@@ -1,5 +1,6 @@
 package id.notula.app.service
 
+import kotlinx.coroutines.async
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
@@ -332,14 +333,39 @@ class CaptureService : Service() {
         val local = EngineFactory.create(prefs, modelPath)
         engine = local
         memoryNote?.let { SessionBus.setNote(it) }
-        SessionBus.running(
-            note ?: memoryNote
+        val readyStatus = note ?: memoryNote
             ?: if (prefs.mode == CaptureMode.MIC) UiText.listeningMic else UiStrings.s172
-        )
+        val loadingText = UiText.loadingLocalModel
+        // Model lokal dimuat di awal sesi (di latar belakang) supaya tidak
+        // diam-diam "tidak merespons" saat pengguna mulai berbicara.
+        val needsWarmup = prefs.engine == Engine.LOCAL || prefs.engine == Engine.QWEN
+        val warmup = if (needsWarmup) scope.async {
+            val res = runCatching { local.warmUp() }
+            if (res.isFailure) {
+                val msg = res.exceptionOrNull()?.message ?: UiText.whisperLoadFailed
+                if (running) {
+                    SessionBus.fail(msg)
+                    shutdown(msg)
+                }
+                false
+            } else true
+        } else null
+        SessionBus.running(if (warmup != null) loadingText else readyStatus)
+        if (warmup != null) {
+            scope.launch {
+                warmup.await()
+                if (running && SessionBus.statusText.value == loadingText) {
+                    SessionBus.status(readyStatus)
+                }
+            }
+        }
 
         val queue = Channel<Segment>(Channel.UNLIMITED)
         val failures = intArrayOf(0)
         val worker = scope.launch {
+            // Tunggu model selesai dimuat sebelum memproses segmen pertama.
+            warmup?.let { runCatching { it.await() } }
+            if (!running) return@launch
             // Pengenal pembicara dimuat di worker agar perekaman bisa mulai duluan.
             val speaker = if (prefs.speakerId) {
                 runCatching { SpeakerIdentifier(this@CaptureService) }.getOrNull()?.also {
