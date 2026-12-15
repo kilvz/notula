@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import kotlinx.coroutines.async
 import id.notula.app.core.UiStrings
 import id.notula.app.core.UiText
 import android.content.Context
@@ -65,6 +66,9 @@ object FileJob {
             try {
                 val engine = EngineFactory.create(prefs, History.prefs.modelPath(prefs.engine))
                 engineRef = engine
+                val warmup = if (prefs.engine == id.notula.app.core.Engine.LOCAL ||
+                    prefs.engine == id.notula.app.core.Engine.QWEN
+                ) scope.async { runCatching { engine.warmUp() } } else null
                 SessionBus.start("${engine.label} · file")
                 SessionBus.running("Mendekode audio…")
 
@@ -99,6 +103,10 @@ object FileJob {
                 val diarizer = if (prefs.diarize) {
                     SessionDiarizer(prefs.diarizeThreshold)
                 } else null
+                if (warmup != null) {
+                    SessionBus.status(UiText.loadingLocalModel)
+                    warmup.await()
+                }
                 var elapsedAudioMs = 0L
                 segments.forEachIndexed { index, seg ->
                     if (cancelled) {

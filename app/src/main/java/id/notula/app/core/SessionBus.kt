@@ -55,7 +55,7 @@ object SessionBus {
         _lines.value = emptyList()
         _interim.value = ""
         _status.value = CaptureStatus.STARTING
-        _statusText.value = "Menyiapkan mesin transkripsi…"
+        _statusText.value = UiText.preparingEngine
         _startedAt.value = System.currentTimeMillis()
         _elapsedMs.value = 0
         _engineLabel.value = engineLabel

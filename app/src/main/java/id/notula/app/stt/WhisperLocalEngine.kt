@@ -45,6 +45,26 @@ class WhisperLocalEngine(
         if (totalMb >= 6000) cores.coerceIn(2, 3) else 2
     }
 
+    /** Muat model di awal sesi supaya ucapan pertama tidak menunggu loading. */
+    override suspend fun warmUp() = withContext(Dispatchers.Default) {
+        val oldPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())
+        runCatching {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        }
+        try {
+            mutex.withLock {
+                if (closed) return@withLock
+                if (ctx == 0L) {
+                    ctx = WhisperLib.nativeInit(modelPath)
+                    if (ctx == 0L) throw IOException(UiText.whisperLoadFailed)
+                }
+            }
+        } finally {
+            runCatching { android.os.Process.setThreadPriority(oldPriority) }
+            if (closed) mutex.withLock { freeLocked() }
+        }
+    }
+
     override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
         withContext(Dispatchers.Default) {
             val oldPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())

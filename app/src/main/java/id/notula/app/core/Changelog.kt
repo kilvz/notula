@@ -6,6 +6,11 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.53", listOf(
+                "Local model now starts loading in the background when recording starts, with a clear 'Loading local model…' notice — the first spoken words no longer look like the app is unresponsive"
+            )
+        ),
+        Entry(
             "1.52", listOf(
                 "Waveform now follows the actual audio in real time (fast response, smooth movement) and keeps animating gently while recording even when there is no sound"
             )

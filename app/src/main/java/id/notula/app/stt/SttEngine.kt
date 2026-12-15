@@ -7,6 +7,8 @@ import id.notula.app.core.Prefs
 interface SttEngine {
     val label: String
     suspend fun transcribe(samples: ShortArray, sampleRate: Int): String
+    /** Muat model lebih awal (opsional) agar ucapan pertama tidak menunggu. */
+    suspend fun warmUp() {}
     fun close() {}
     /** true jika engine memakai jaringan */
     val isCloud: Boolean get() = false

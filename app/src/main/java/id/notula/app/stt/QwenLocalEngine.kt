@@ -34,6 +34,14 @@ class QwenLocalEngine(
     @Volatile private var closed = false
     private var freed = false
 
+    /** Muat model di awal sesi supaya ucapan pertama tidak menunggu loading. */
+    override suspend fun warmUp() = withContext(Dispatchers.Default) {
+        mutex.withLock {
+            if (closed) return@withLock
+            if (recognizer == null) build()
+        }
+    }
+
     override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
         withContext(Dispatchers.Default) {
             try {
