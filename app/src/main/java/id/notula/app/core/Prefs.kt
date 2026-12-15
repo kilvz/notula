@@ -93,6 +93,8 @@ class PrefsStore(context: Context) {
             overlayWidth = sp.getInt("overlay_width", 0),
             overlayHeight = sp.getInt("overlay_height", 0),
             soundDetection = sp.getBoolean("sound_detection", false),
+            denoise = sp.getBoolean("denoise", false),
+            denoiseModel = sp.getString("denoise_model", "gtcrn") ?: "gtcrn",
             speakerId = sp.getBoolean("speaker_id", true),
             diarize = sp.getBoolean("diarize", true),
             diarizeThreshold = sp.getFloat("diarize_threshold", 0.42f),
@@ -165,6 +167,8 @@ class PrefsStore(context: Context) {
             putInt("overlay_width", p.overlayWidth)
             putInt("overlay_height", p.overlayHeight)
             putBoolean("sound_detection", p.soundDetection)
+            putBoolean("denoise", p.denoise)
+            putString("denoise_model", p.denoiseModel)
             putBoolean("speaker_id", p.speakerId)
             putBoolean("diarize", p.diarize)
             putFloat("diarize_threshold", p.diarizeThreshold)
