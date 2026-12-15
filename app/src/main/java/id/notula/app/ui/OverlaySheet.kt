@@ -1,5 +1,6 @@
 package id.notula.app.ui
 
+import id.notula.app.core.UiText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -281,9 +282,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
 
             Spacer(Modifier.height(10.dp))
             Text(
-                "Tarik sudut kanan-bawah panel untuk mengubah ukuran. Tombol A− / A+ / Aa di overlay " +
-                    "mengatur besar huruf dan mengganti font. Gelembung bulat di layar bisa digeser; ketuk untuk sembunyikan/munculkan caption. " +
-                    "Tarik panel caption untuk memindahkannya.",
+                UiText.overlayInstructions,
                 color = TextLow, fontSize = 10.5.sp, lineHeight = 15.sp
             )
             Spacer(Modifier.height(20.dp))

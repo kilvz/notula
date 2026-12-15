@@ -1,5 +1,6 @@
 package id.notula.app.ui
 
+import id.notula.app.core.UiText
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -210,7 +211,7 @@ private fun SessionDetail(
                 ActionPill(UiStrings.s018, Icons.Rounded.Share, Mint) {
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "Transkrip Notula · ${Fmt.fullStamp(session.startedAt)}")
+                        putExtra(Intent.EXTRA_SUBJECT, UiText.transcriptSubject(Fmt.fullStamp(session.startedAt)))
                         putExtra(Intent.EXTRA_TEXT, session.plainText)
                     }
                     ctx.startActivity(Intent.createChooser(send, UiStrings.s019))
@@ -268,7 +269,7 @@ private fun SessionDetail(
                                 Text(Fmt.duration(line.offsetMs), color = TextLow, fontSize = 10.5.sp)
                                 line.source?.let {
                                     Spacer(Modifier.width(8.dp))
-                                    Text(it.label.ifBlank { "Mikrofon" }, color = Mint, fontSize = 10.sp)
+                                    Text(it.label.ifBlank { UiText.microphone }, color = Mint, fontSize = 10.sp)
                                 }
                                 line.speaker?.let { spk ->
                                     Spacer(Modifier.width(8.dp))

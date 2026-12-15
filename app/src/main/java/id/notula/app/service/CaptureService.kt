@@ -43,6 +43,8 @@ import id.notula.app.core.PrefsStore
 import id.notula.app.core.Session
 import id.notula.app.core.SessionBus
 import id.notula.app.core.SourceApp
+import id.notula.app.core.UiStrings
+import id.notula.app.core.UiText
 import id.notula.app.stt.EngineFactory
 import id.notula.app.stt.SttEngine
 import id.notula.app.stt.Translator
@@ -169,7 +171,7 @@ class CaptureService : Service() {
         try {
             ServiceCompat.startForeground(this, NOTIF_ID, buildNotification(), types)
         } catch (t: Throwable) {
-            SessionBus.fail("Tidak bisa memulai layanan latar: ${t.message}")
+            SessionBus.fail(UiText.failStartBackground(t.message))
             running = false
             stopSelf()
             return
@@ -180,7 +182,7 @@ class CaptureService : Service() {
         if (needsMic && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
-            SessionBus.fail("Izin mikrofon dicabut. Buka Notula untuk memberikannya kembali.")
+            SessionBus.fail(UiText.micPermissionRevoked)
             running = false
             stopSelf()
             return
@@ -205,7 +207,7 @@ class CaptureService : Service() {
                 delay(4_000)
                 val mem = MemoryGuard.info(this@CaptureService)
                 if (mem.availMb < 200) {
-                    SessionBus.fail("RAM menipis (${mem.availMb} MB). Sesi dihentikan agar tidak crash.")
+                    SessionBus.fail(UiText.lowRamStop(mem.availMb))
                     shutdown("RAM menipis")
                     break
                 }
@@ -214,8 +216,8 @@ class CaptureService : Service() {
 
         if (needsDevice && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             scope.launch {
-                SessionBus.fail("Tangkapan audio aplikasi butuh Android 10+. Gunakan mode Mikrofon.")
-                shutdown("Audio aplikasi butuh Android 10+")
+                SessionBus.fail(UiText.appAudioNeedsAndroid10)
+                shutdown(UiText.appAudioNeedsAndroid10Short)
             }
             return
         }
@@ -228,18 +230,18 @@ class CaptureService : Service() {
                 @Suppress("DEPRECATION") intent?.getParcelableExtra(EXTRA_DATA)
             }
             if (data == null) {
-                scope.launch { shutdown("Izin audio aplikasi belum diberikan") }
+                scope.launch { shutdown(UiText.appAudioPermissionMissing) }
                 return
             }
             val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = runCatching { mgr.getMediaProjection(code, data) }.getOrNull()
             if (projection == null) {
-                scope.launch { shutdown("Gagal memulai tangkapan audio aplikasi") }
+                scope.launch { shutdown(UiText.appAudioStartFailed) }
                 return
             }
             projection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() {
-                    scope.launch { shutdown("Tangkapan audio dihentikan sistem") }
+                    scope.launch { shutdown(UiText.appAudioStoppedBySystem) }
                 }
             }, Handler(Looper.getMainLooper()))
         }
@@ -249,28 +251,28 @@ class CaptureService : Service() {
                 if (prefs.engine == Engine.ANDROID) {
                     if (needsDevice) {
                         throw IllegalStateException(
-                            "Engine Android hanya untuk mikrofon. Pilih Whisper/API untuk suara aplikasi."
+                            UiText.androidEngineMicOnly
                         )
                     }
-                    SessionBus.running(fallbackNote ?: "Mendengarkan lewat mic…")
+                    SessionBus.running(fallbackNote ?: UiText.listeningMic)
                     runAndroidSpeech()
                 } else {
                     runPcmPipeline(fallbackNote)
                 }
             } catch (t: Throwable) {
                 if (running) {
-                    SessionBus.fail(t.message ?: "Terjadi kesalahan")
-                    shutdown(t.message ?: "Terjadi kesalahan")
+                    SessionBus.fail(t.message ?: UiText.unexpectedError)
+                    shutdown(t.message ?: UiText.unexpectedError)
                 }
             }
         }
     }
 
     private fun engineTitle(p: Prefs): String = when (p.engine) {
-        Engine.LOCAL -> "Whisper lokal · ${p.localModelId}"
-        Engine.ANDROID -> "Android on-device"
-        Engine.QWEN -> "Qwen3-ASR (eksperimental)"
-        else -> "${p.engine.title} · ${p.modelOf(p.engine)}"
+        Engine.LOCAL -> UiText.localWhisperWithModel(p.localModelId)
+        Engine.ANDROID -> UiText.androidEngineTitle
+        Engine.QWEN -> UiText.qwenEngineLabel
+        else -> "${UiText.engineTitle(p.engine)} · ${p.modelOf(p.engine)}"
     }
 
     // ---------------------------------------------------------------- PCM
@@ -287,11 +289,10 @@ class CaptureService : Service() {
             } else {
                 val choice = MemoryGuard.resolveLocalModel(this, prefs)
                     ?: throw IllegalStateException(
-                        "Tidak ada model lokal yang bisa dipakai (${MemoryGuard.summary(this)}). " +
-                            "Tutup aplikasi lain atau pakai model yang lebih kecil (Base Q5/Tiny)."
+                        UiText.noLocalModel(MemoryGuard.summary(this))
                     )
                 if (!LocalModels.isInstalled(this, choice.id)) {
-                    throw IllegalStateException("Berkas model tidak lengkap. Unduh ulang model lokal di Pengaturan.")
+                    throw IllegalStateException(UiText.modelIncomplete)
                 }
                 modelPath = if (id.notula.app.core.ModelPaths.isSafMode()) {
                     "saf://" + choice.id
@@ -310,8 +311,7 @@ class CaptureService : Service() {
                 val localPrefs = prefs.copy(engine = Engine.LOCAL)
                 val fallback = MemoryGuard.resolveLocalModel(this, localPrefs)
                     ?: throw IllegalStateException(
-                        "RAM tidak cukup untuk Qwen (bebas ${mem.availMb} MB) dan tidak ada model Whisper " +
-                            "yang muat. Tutup aplikasi lain."
+                        UiText.qwenLowRam(mem.availMb)
                     )
                 prefs = localPrefs
                 modelPath = if (id.notula.app.core.ModelPaths.isSafMode()) {
@@ -319,8 +319,9 @@ class CaptureService : Service() {
                 } else {
                     LocalModels.fileFor(this, fallback.id)?.absolutePath
                 }
-                memoryNote = "RAM tidak cukup untuk Qwen — memakai Whisper " +
-                    (LocalModels.byId(fallback.id)?.title ?: fallback.id) + "."
+                memoryNote = UiText.qwenFallbackWhisper(
+                    LocalModels.byId(fallback.id)?.title ?: fallback.id
+                )
             } else {
                 modelPath = prefsStore.modelPath(prefs.engine)
             }
@@ -333,7 +334,7 @@ class CaptureService : Service() {
         memoryNote?.let { SessionBus.setNote(it) }
         SessionBus.running(
             note ?: memoryNote
-            ?: if (prefs.mode == CaptureMode.MIC) "Mendengarkan mic…" else "Menunggu suara…"
+            ?: if (prefs.mode == CaptureMode.MIC) UiText.listeningMic else UiStrings.s172
         )
 
         val queue = Channel<Segment>(Channel.UNLIMITED)
@@ -345,8 +346,7 @@ class CaptureService : Service() {
                     speakerRef = it
                     if (!it.hasModel) {
                         SessionBus.setNote(
-                            "Penanda pria/wanita aktif. Unduh model pengenal suara di Pengaturan " +
-                                "agar nama pembicara bisa dikenali."
+                            UiText.speakerModelHint
                         )
                     }
                 }
@@ -382,7 +382,7 @@ class CaptureService : Service() {
                 }
 
                 if (MemoryGuard.info(this@CaptureService).availMb < 120) {
-                    SessionBus.fail("RAM menipis — perekaman dihentikan agar HP tidak hang.")
+                    SessionBus.fail(UiText.lowRamStopped)
                     shutdown("RAM menipis")
                     break
                 }
@@ -390,7 +390,7 @@ class CaptureService : Service() {
                 if (!running) break
                 val merged = concat(batch.map { it.pcm }, samples)
                 val seconds = "%.1f".format(Locale.US, merged.size / 16000f)
-                if (running) SessionBus.status("Mentranskripsi ${seconds}s…")
+                if (running) SessionBus.status(UiText.transcribing(seconds))
                 try {
                     val guess = speaker?.let {
                         runCatching { it.identify(toFloat(merged)) }.getOrNull()
@@ -423,9 +423,9 @@ class CaptureService : Service() {
                                     it.copy(rejectedModels = it.rejectedModels + prefs.localModelId)
                                 }
                             }
-                            "Model terlalu besar untuk RAM. Pilih model lokal yang lebih kecil."
+                            UiText.modelTooBig
                         }
-                        else -> t.message ?: "Transkripsi gagal"
+                        else -> t.message ?: UiText.transcriptionFailed
                     }
                     SessionBus.status(msg)
                     if (failures[0] >= 2) {
@@ -435,7 +435,7 @@ class CaptureService : Service() {
                     }
                     delay(1000)
                 }
-                if (running && queue.isEmpty) SessionBus.status("Mendengarkan…")
+                if (running && queue.isEmpty) SessionBus.status(UiStrings.s169)
             }
         }
 
@@ -449,16 +449,16 @@ class CaptureService : Service() {
                     runCatching { SoundDetector(this@CaptureService, prefs.soundThreshold) }.getOrNull()
                 else null
                 try {
-                    val rec = openMic() ?: throw IllegalStateException("Mic tidak bisa dibuka (dipakai aplikasi lain?)")
+                    val rec = openMic() ?: throw IllegalStateException(UiText.micOpenFailed)
                     synchronized(records) { records += rec }
                     recordLoop(
                         rec, inputRate = 16000, stereo = false, fromDevice = false,
                         vad = VadSegmenter(16000), sound = detector
-                    ) { pcm -> queue.send(Segment(pcm, SourceApp("", "Mikrofon"), false)) }
+                    ) { pcm -> queue.send(Segment(pcm, SourceApp("", UiText.microphone), false)) }
                 } catch (t: Throwable) {
                     if (running) {
-                        SessionBus.fail(t.message ?: "Mic gagal")
-                        shutdown(t.message ?: "Mic gagal")
+                        SessionBus.fail(t.message ?: UiText.micFailed)
+                        shutdown(t.message ?: UiText.micFailed)
                     }
                 } finally {
                     detector?.close()
@@ -473,7 +473,7 @@ class CaptureService : Service() {
                 else null
                 try {
                     val opened = openDevice() ?: throw IllegalStateException(
-                        "Audio aplikasi tidak bisa ditangkap. Pastikan izin diberikan dan aplikasi sumber mengizinkan rekaman."
+                        UiText.appAudioOpenFailed
                     )
                     val rec = opened.first
                     synchronized(records) { records += rec }
@@ -484,7 +484,7 @@ class CaptureService : Service() {
                         if (deviceAllowed()) {
                             val src = if (BuildConfig.PLAY) {
                                 UsageTracker.currentSource(this@CaptureService)
-                                    ?: id.notula.app.core.SourceApp("device", "Suara aplikasi")
+                                    ?: id.notula.app.core.SourceApp("device", UiText.appAudioSourceLabel)
                             } else {
                                 Tracker.current()
                             }
@@ -493,8 +493,8 @@ class CaptureService : Service() {
                     }
                 } catch (t: Throwable) {
                     if (running) {
-                        SessionBus.fail(t.message ?: "Audio aplikasi gagal ditangkap")
-                        shutdown(t.message ?: "Audio aplikasi gagal ditangkap")
+                        SessionBus.fail(t.message ?: UiText.appAudioCaptureFailed)
+                        shutdown(t.message ?: UiText.appAudioCaptureFailed)
                     }
                 } finally {
                     detector?.close()
@@ -507,7 +507,7 @@ class CaptureService : Service() {
         jobs.forEach { it.join() }
         queue.close()
         kotlinx.coroutines.withTimeoutOrNull(20_000) { worker.join() }
-        if (running) shutdown("Selesai")
+        if (running) shutdown(UiText.sessionFinished)
     }
 
     @SuppressLint("MissingPermission")
@@ -591,7 +591,7 @@ class CaptureService : Service() {
         try {
             record.startRecording()
         } catch (t: Throwable) {
-            throw IllegalStateException("Gagal mulai merekam: ${t.message}")
+            throw IllegalStateException(UiText.recordStartFailed(t.message))
         }
         try {
             while (isActive && running) {
@@ -625,7 +625,7 @@ class CaptureService : Service() {
                 SessionBus.offerAmplitude(vad.level)
                 val segment = vad.push(pcm16)
                 if (segment != null && segment.size >= 1600) {
-                    SessionBus.status("Memproses segmen…")
+                    SessionBus.status(UiText.processingSegment)
                     emit(segment)
                 }
             }
@@ -640,7 +640,7 @@ class CaptureService : Service() {
 
     private suspend fun runAndroidSpeech() = withContext(Dispatchers.Main) {
         if (!SpeechRecognizer.isRecognitionAvailable(this@CaptureService)) {
-            throw IllegalStateException("Pengenal suara Android tidak tersedia di perangkat ini")
+            throw IllegalStateException(UiText.androidSttUnavailable)
         }
         val handler = Handler(Looper.getMainLooper())
         mainHandler = handler
@@ -681,7 +681,7 @@ class CaptureService : Service() {
 
         recognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: android.os.Bundle?) {
-                SessionBus.running("Mendengarkan…")
+                SessionBus.running(UiStrings.s169)
             }
 
             override fun onRmsChanged(rmsdB: Float) {
@@ -691,7 +691,7 @@ class CaptureService : Service() {
             override fun onBeginningOfSpeech() {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {
-                SessionBus.status("Memproses…")
+                SessionBus.status(UiText.processing)
             }
 
             override fun onError(error: Int) {
@@ -699,24 +699,24 @@ class CaptureService : Service() {
                 when (error) {
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                         // Jangan ulangi tanpa henti: gagalkan sesi dengan bersih.
-                        val msg = "Izin mikrofon ditolak"
+                        val msg = UiText.micDenied
                         SessionBus.fail(msg)
                         scope.launch { shutdown(msg) }
                         return
                     }
                     SpeechRecognizer.ERROR_CLIENT ->
-                        SessionBus.status("Pengenal suara terputus, menyambung ulang…")
+                        SessionBus.status(UiText.recognizerLost)
                     SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
-                        SessionBus.status("Jaringan bermasalah, mencoba lagi…")
+                        SessionBus.status(UiText.networkProblem)
                         if (onDevice) {
                             handler.postDelayed({ listen() }, 1000)
                             return
                         }
                     }
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                        SessionBus.running("Mendengarkan…")
+                        SessionBus.running(UiStrings.s169)
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
-                        SessionBus.status("Mesin sibuk, menunggu…")
+                        SessionBus.status(UiText.busyWaiting)
                         handler.postDelayed({ listen() }, 1200)
                         return
                     }
@@ -724,15 +724,15 @@ class CaptureService : Service() {
                         if (!retriedWithDefaultLocale) {
                             retriedWithDefaultLocale = true
                             locale = Locale.getDefault()
-                            SessionBus.status("Bahasa tidak didukung perangkat, memakai bahasa perangkat…")
+                            SessionBus.status(UiText.langUnsupportedFallback)
                             handler.postDelayed({ listen() }, 600)
                         } else {
-                            SessionBus.status("Bahasa tidak didukung perangkat")
+                            SessionBus.status(UiText.langUnsupported)
                             handler.postDelayed({ listen() }, 1500)
                         }
                         return
                     }
-                    else -> SessionBus.status("Gagal mengenali (kode $error)")
+                    else -> SessionBus.status(UiText.recognizeFailed(error))
                 }
                 handler.postDelayed({ listen() }, 450)
             }
@@ -743,7 +743,7 @@ class CaptureService : Service() {
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty()
                 if (text.isNotBlank()) {
-                    SessionBus.addLine(text, SourceApp("", "Mikrofon"), "Android STT")
+                    SessionBus.addLine(text, SourceApp("", UiText.microphone), "Android STT")
                 }
                 SessionBus.setInterim("")
                 handler.postDelayed({ listen() }, 250)
@@ -771,7 +771,7 @@ class CaptureService : Service() {
         if (!running) return
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             scope.launch {
-                SessionBus.fail("Sistem membutuhkan RAM. Sesi dihentikan dengan aman.")
+                SessionBus.fail(UiText.ramNeededStop)
                 shutdown("RAM menipis")
             }
         }
@@ -898,7 +898,7 @@ class CaptureService : Service() {
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
                     setShowBadge(false)
-                    description = "Menampilkan status perekaman Notula"
+                    description = UiText.captureChannelDesc
                 }
                 nm.createNotificationChannel(ch)
             }
@@ -918,12 +918,12 @@ class CaptureService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_wave)
-            .setContentTitle("Notula sedang mendengarkan")
-            .setContentText("Ketuk untuk membuka transkrip")
+            .setContentTitle(UiText.notifListeningTitle)
+            .setContentText(UiText.notifListeningText)
             .setContentIntent(open)
             .setOngoing(true)
             .setSilent(true)
-            .addAction(0, "Berhenti", stop)
+            .addAction(0, UiStrings.s038, stop)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }

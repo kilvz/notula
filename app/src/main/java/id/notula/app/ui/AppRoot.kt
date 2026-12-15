@@ -1,5 +1,6 @@
 package id.notula.app.ui
 
+import id.notula.app.core.UiText
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -164,7 +165,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
             }.getOrNull() ?: "1.0"
             UpdateChecker.check(version).onSuccess { info ->
-                if (info != null) toast("Versi ${info.version} tersedia — buka Atur > Tentang")
+                if (info != null) toast(UiText.updateAvailable(info.version))
             }
         }
     }
@@ -237,7 +238,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 return
             }
             runCatching { projectionLauncher.launch(mgr.createScreenCaptureIntent()) }
-                .onFailure { toast("Tidak bisa membuka izin tangkapan audio: ${it.message}") }
+                .onFailure { toast(UiText.cannotOpenCapturePermission(it.message)) }
         } else {
             CaptureService.start(ctx)
         }
@@ -281,7 +282,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 overlayLauncher.launch(
                     Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName))
                 )
-            }.onFailure { toast("Tidak bisa membuka izin overlay: ${it.message}") }
+            }.onFailure { toast(UiText.cannotOpenOverlayPermission(it.message)) }
         }
     }
 
@@ -323,7 +324,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 when (prefs.engine) {
                     Engine.LOCAL -> UiStrings.s323
                     Engine.QWEN -> UiStrings.s322
-                    else -> "Isi API key ${prefs.engine.title} dulu"
+                    else -> UiText.fillApiKeyFirst(UiText.engineTitle(prefs.engine))
                 }
             )
             return

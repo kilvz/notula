@@ -1,5 +1,6 @@
 package id.notula.app.overlay
 
+import id.notula.app.core.UiText
 import android.Manifest
 import android.app.Service
 import android.content.Context
@@ -665,11 +666,11 @@ class OverlayService : Service() {
         if (lines.isEmpty() && interim.isBlank()) {
             caption.setTextColor(Color.parseColor("#A3A2BA"))
             caption.text = when (SessionBus.status.value) {
-                CaptureStatus.RUNNING -> "Mendengarkan…"
-                CaptureStatus.STARTING -> "Menyiapkan…"
+                CaptureStatus.RUNNING -> id.notula.app.core.UiStrings.s169
+                CaptureStatus.STARTING -> id.notula.app.core.UiStrings.s173
                 CaptureStatus.STOPPING -> id.notula.app.core.UiStrings.s367
-                CaptureStatus.ERROR -> "Gagal — buka Notula"
-                else -> "Ketuk REC untuk mulai."
+                CaptureStatus.ERROR -> UiText.overlayFailed
+                else -> UiText.overlayTapRec
             }
             afterCaptionLayout(stickToBottom = false, toTop = true)
             return
@@ -737,14 +738,14 @@ class OverlayService : Service() {
         }
         val p = History.prefs.prefs
         if (p.mode != CaptureMode.MIC) {
-            Toast.makeText(this, "Buka Notula untuk memberi izin audio aplikasi", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, UiText.overlayOpenForAudioPermission, Toast.LENGTH_SHORT).show()
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            Toast.makeText(this, "Izin mikrofon belum diberikan", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, UiText.micPermissionMissing, Toast.LENGTH_SHORT).show()
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         }

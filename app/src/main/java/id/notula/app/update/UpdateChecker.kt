@@ -1,5 +1,6 @@
 package id.notula.app.update
 
+import id.notula.app.core.UiText
 import id.notula.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,7 +43,7 @@ object UpdateChecker {
                 .build()
             client.newCall(req).execute().use { res ->
                 if (res.code == 404) {
-                    UpdateState.message.value = "Belum ada rilis di GitHub."
+                    UpdateState.message.value = UiText.updateNoRelease
                     return@use null
                 }
                 if (!res.isSuccessful) error("GitHub HTTP ${res.code}")
@@ -65,16 +66,16 @@ object UpdateChecker {
                 if (newer) {
                     val info = UpdateInfo(tag, notes, apk, page)
                     UpdateState.available.value = info
-                    UpdateState.message.value = "Versi $tag tersedia."
+                    UpdateState.message.value = UiText.updateAvailableShort(tag)
                     info
                 } else {
                     UpdateState.available.value = null
-                    UpdateState.message.value = "Sudah versi terbaru ($currentVersion)."
+                    UpdateState.message.value = UiText.updateUpToDate(currentVersion)
                     null
                 }
             }
         }.onFailure {
-            UpdateState.message.value = it.message ?: "Gagal memeriksa pembaruan"
+            UpdateState.message.value = it.message ?: UiText.updateCheckFailed
         }.also {
             UpdateState.checking.value = false
         }

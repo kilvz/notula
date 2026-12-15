@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import id.notula.app.core.UiText
 import id.notula.app.core.Engine
 import id.notula.app.core.Prefs
 
@@ -14,32 +15,32 @@ interface SttEngine {
 object EngineFactory {
     fun create(prefs: Prefs, modelPath: String?): SttEngine = when (prefs.engine) {
         Engine.LOCAL -> {
-            val path = modelPath ?: throw IllegalStateException("Model lokal belum diunduh")
+            val path = modelPath ?: throw IllegalStateException(UiText.localModelNotDownloaded)
             if (path.startsWith("saf://")) {
                 val modelId = path.removePrefix("saf://")
                 val handle = id.notula.app.core.ModelPaths.openNativeModel(
                     id.notula.app.core.AppCtx.get(), modelId
-                ) ?: throw IllegalStateException("Model lokal belum diunduh")
+                ) ?: throw IllegalStateException(UiText.localModelNotDownloaded)
                 WhisperLocalEngine(
                     modelPath = handle.path,
                     language = prefs.language,
-                    label = "Whisper lokal",
+                    label = UiText.whisperLocalLabel,
                     keepAlive = handle
                 )
             } else {
                 WhisperLocalEngine(
                     modelPath = path,
                     language = prefs.language,
-                    label = "Whisper lokal"
+                    label = UiText.whisperLocalLabel
                 )
             }
         }
 
         Engine.QWEN -> {
-            val path = modelPath ?: throw IllegalStateException("Model Qwen belum diunduh")
+            val path = modelPath ?: throw IllegalStateException(UiText.qwenModelNotDownloaded)
             if (path == "saf://qwen") {
                 val opened = QwenManager.openNative(id.notula.app.core.AppCtx.get())
-                    ?: throw IllegalStateException("Model Qwen belum diunduh")
+                    ?: throw IllegalStateException(UiText.qwenModelNotDownloaded)
                 QwenLocalEngine(
                     dir = java.io.File(""),
                     convPath = opened.conv,

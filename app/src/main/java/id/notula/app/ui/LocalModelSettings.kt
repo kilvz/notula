@@ -1,5 +1,6 @@
 package id.notula.app.ui
 
+import id.notula.app.core.UiText
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -136,9 +137,9 @@ fun LocalModelsCard(
                 if (found > 0) runCatching { ModelManager.cancel() }
                 modelsRev++
                 safScanMsg = if (found > 0) {
-                    "Ditemukan $found model di folder — tidak perlu unduh ulang."
+                    UiText.modelsFoundSkipDownload(found)
                 } else {
-                    "Folder dipilih. Belum ada model lengkap di dalamnya."
+                    UiText.folderNoModels
                 }
             }
         }
@@ -174,8 +175,9 @@ fun LocalModelsCard(
         Text(
             when {
                 prefs.engine == Engine.QWEN && QwenManager.isInstalled(ctx) -> UiStrings.s181
-                prefs.engine == Engine.LOCAL -> "Mesin aktif: Whisper " +
-                    (LocalModels.byId(prefs.localModelId)?.title ?: prefs.localModelId)
+                prefs.engine == Engine.LOCAL -> UiText.activeEngineWhisper(
+                    LocalModels.byId(prefs.localModelId)?.title ?: prefs.localModelId
+                )
                 else -> UiStrings.s182
             },
             color = Mint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold
@@ -211,10 +213,10 @@ fun LocalModelsCard(
                     when {
                         publicStorage -> UiStrings.s241
                         BuildConfig.PLAY && prefs.storageChoice == "saf" ->
-                            "Folder pilihan: ${safFolderName ?: "—"} — tetap ada saat uninstall"
+                            UiText.storageSafFolder(safFolderName ?: "—")
                         BuildConfig.PLAY && prefs.storageChoice == "external" ->
-                            "Kartu SD: Android/data — tetap saat update, hilang saat uninstall"
-                        else -> "Internal aplikasi — hilang jika aplikasi di-uninstall"
+                            UiText.storageExternal
+                        else -> UiText.storageInternal
                     },
                     color = if (publicStorage ||
                         (BuildConfig.PLAY && prefs.storageChoice != "internal")
@@ -260,15 +262,15 @@ fun LocalModelsCard(
             }
             StorageChoiceRow(
                 title = UiStrings.s134,
-                subtitle = "Di Android/data aplikasi ini — terlihat dari PC, tetap ada saat update (hilang bila di-uninstall).",
+                subtitle = UiText.storageExternalRowSubtitle,
                 selected = prefs.storageChoice == "external"
             ) {
                 History.prefs.update { it.copy(storageChoice = "external") }
             }
             StorageChoiceRow(
-                title = "Folder pilihan di SDcard",
-                subtitle = safFolderName?.let { "Folder terpilih: $it" }
-                    ?: "Pilih folder sendiri (mis. Notula) lewat pemilih sistem.",
+                title = UiText.storageSafRowTitle,
+                subtitle = safFolderName?.let { UiText.folderSelected(it) }
+                    ?: UiText.storageSafRowSubtitle,
                 selected = prefs.storageChoice == "saf"
             ) {
                 safFolderLauncher.launch(null)
@@ -280,8 +282,7 @@ fun LocalModelsCard(
                 Spacer(Modifier.height(6.dp))
                 if (!accessOk) {
                     Text(
-                        "Izin folder hilang (mis. setelah uninstall). Pilih ulang folder di atas — " +
-                            "model yang sudah ada akan langsung terdeteksi, tanpa unduh ulang.",
+                        UiText.safAccessLost,
                         color = Amber, fontSize = 10.sp, lineHeight = 14.sp
                     )
                     Spacer(Modifier.height(6.dp))
@@ -300,8 +301,8 @@ fun LocalModelsCard(
                                     }
                                     if (found > 0) runCatching { ModelManager.cancel() }
                                     modelsRev++
-                                    safScanMsg = if (found > 0) "Ditemukan $found model di folder." else
-                                        "Tidak ada model lengkap di folder ini."
+                                    safScanMsg = if (found > 0) UiText.modelsFound(found) else
+                                        UiText.noModelsInFolder
                                 }
                             }
                             .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -314,9 +315,7 @@ fun LocalModelsCard(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                "Saat mengunduh dan memakai model dari folder pilihan, aplikasi menyiapkan salinan " +
-                    "sementara di internal agar mesin dapat membacanya. Model yang sudah terunduh " +
-                    "tetap terbaca dari lokasi sebelumnya (termasuk di subfolder models/).",
+                UiText.safStagingNote,
                 color = TextLow, fontSize = 10.sp, lineHeight = 14.sp
             )
         }
@@ -326,9 +325,9 @@ fun LocalModelsCard(
         // ---------------- unduh otomatis (tanpa uji kecepatan) ----------------
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Unduh otomatis model sesuai HP", color = TextHigh, fontSize = 13.sp)
+                Text(UiText.autoDownloadTitle, color = TextHigh, fontSize = 13.sp)
                 Text(
-                    "Rekomendasi: ${recommended.title} (${recommended.sizeMb} MB) · ${profile.tierLabel}",
+                    UiText.recommendedModel(recommended.title, recommended.sizeMb, profile.tierLabel),
                     color = TextLow, fontSize = 10.5.sp
                 )
             }
@@ -359,7 +358,7 @@ fun LocalModelsCard(
             Icon(Icons.Rounded.Check, null, tint = Mint, modifier = Modifier.size(13.dp))
             Spacer(Modifier.width(6.dp))
             Text(
-                "Pakai rekomendasi perangkat",
+                UiText.useDeviceRecommendation,
                 color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold
             )
         }
@@ -460,14 +459,14 @@ fun LocalModelsCard(
                             )
                         }
                     }
-                    Text(m.note, color = TextLow, fontSize = 11.sp)
+                    Text(UiText.localModelNote(m.id), color = TextLow, fontSize = 11.sp)
                     if (corrupt) {
                         Text(UiStrings.s062, color = Coral, fontSize = 10.sp)
                     } else if (verified && installed) {
                         Text(UiStrings.s343, color = Mint, fontSize = 9.5.sp)
                     } else if (partial) {
                         Text(
-                            "Terputus: ${ModelManager.partialBytes(ctx, m.id) / 1024 / 1024} MB — bisa dilanjutkan",
+                            UiText.partialDownload(ModelManager.partialBytes(ctx, m.id) / 1024 / 1024),
                             color = Amber, fontSize = 10.sp
                         )
                     }
@@ -599,7 +598,7 @@ fun LocalModelsCard(
                     }
                 }
                 Text(
-                    "941 MB · lebih akurat, butuh arm64 & RAM ≥6 GB",
+                    UiText.qwenModelNote,
                     color = TextLow, fontSize = 11.sp
                 )
                 if (qwenCorrupt) {
@@ -613,8 +612,7 @@ fun LocalModelsCard(
                 if (!qwenInstalled) {
                     val mb = QwenManager.installedBytes(ctx) / 1024 / 1024
                     Text(
-                        "${mb} / ${QwenManager.totalBytes / 1024 / 1024} MB terunduh" +
-                            if (mb > 0) " — belum lengkap, tekan Lanjutkan" else "",
+                        UiText.qwenProgress(mb, QwenManager.totalBytes / 1024 / 1024, mb > 0),
                         color = if (mb > 0) Amber else TextLow, fontSize = 10.sp
                     )
                 }
@@ -704,7 +702,7 @@ fun LocalModelsCard(
             Column {
                 Text(UiStrings.s114, color = TextHigh, fontSize = 12.5.sp)
                 Text(
-                    prefs.customModelPath?.let { "Aktif: ${it.substringAfterLast('/')}" }
+                    prefs.customModelPath?.let { UiText.activeFile(it.substringAfterLast('/')) }
                         ?: UiStrings.s083,
                     color = TextLow, fontSize = 10.5.sp
                 )

@@ -1,5 +1,6 @@
 package id.notula.app.ui
 
+import id.notula.app.core.UiText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -110,7 +111,7 @@ fun ModelPickerSheet(
                 Column(Modifier.weight(1f)) {
                     Text(UiStrings.s231, color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        UiStrings.s360.format(engine.title),
+                        UiStrings.s360.format(UiText.engineTitle(engine)),
                         color = TextLow, fontSize = 11.5.sp
                     )
                 }

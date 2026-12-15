@@ -37,18 +37,18 @@ object EngineResolver {
         fun fallback(from: Engine): Choice = when {
             localReady -> Choice(
                 Engine.LOCAL,
-                "${from.title} tidak tersedia — beralih ke Whisper lokal."
+                UiText.engineNotAvailableLocal(UiText.engineTitle(from))
             )
             micOnly && androidReady -> Choice(
                 Engine.ANDROID,
-                "${from.title} tidak tersedia — memakai pengenalan suara Android."
+                UiText.engineNotAvailableAndroid(UiText.engineTitle(from))
             )
             else -> Choice(
                 from,
                 if (micOnly) {
-                    "Tidak ada mesin yang siap. Sambungkan internet atau unduh model lokal."
+                    UiText.noEngineReady
                 } else {
-                    "Audio aplikasi butuh internet atau model lokal. Unduh model di Pengaturan."
+                    UiText.appAudioNeedsOnlineOrModel
                 }
             )
         }

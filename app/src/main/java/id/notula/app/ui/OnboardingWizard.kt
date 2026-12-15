@@ -1,5 +1,6 @@
 package id.notula.app.ui
 
+import id.notula.app.core.UiText
 import android.Manifest
 import android.app.AppOpsManager
 import android.content.Intent
@@ -84,20 +85,11 @@ private val STEP_TITLES = listOf(
     UiStrings.s251
 )
 
-private val isEnWizard: Boolean get() = java.util.Locale.getDefault().language != "id"
+private val isEnWizard: Boolean get() = id.notula.app.core.UiStrings.isEnglish
 
-private val STEP_SUBTITLES: List<String> get() = if (isEnWizard) listOf(
+private val STEP_SUBTITLES: List<String> get() = listOf(
     UiStrings.s347, UiStrings.s348, UiStrings.s349, UiStrings.s350,
     UiStrings.s351, UiStrings.s352, UiStrings.s353, UiStrings.s354
-) else listOf(
-    "Bahasa yang akan kamu ucapkan. Ini dipaksa ke model (Whisper, Qwen, dan API) supaya kata pendek tidak salah deteksi.",
-    "Bahasa teks transkrip yang kamu baca. Transkrip bisa otomatis diterjemahkan ke sini.",
-    "Lokal berjalan penuh di HP; API memakai internet. Semua bisa diganti kapan saja di tab Atur.",
-    "Unduh model lokal sekarang, atau tempel API key milikmu. Bisa juga dilewati dan diatur nanti.",
-    "Dari mana suara ditangkap: mikrofon, audio aplikasi lain, atau keduanya.",
-    "Mikrofon wajib untuk transkrip. Izin lain bisa diberikan sekarang atau nanti di Pengaturan.",
-    "Deteksi bunyi, pengenalan pembicara, overlay, dan tampilan transkrip.",
-    "Periksa pilihanmu. Semua bisa diubah kapan saja di tab Atur."
 )
 
 /**
@@ -188,7 +180,7 @@ fun OnboardingWizard(
             )
         }
         Spacer(Modifier.height(6.dp))
-        Text(if (isEnWizard) "Step ${step + 1} of $total" else "Langkah ${step + 1} dari $total", color = TextLow, fontSize = 11.sp)
+        Text(UiText.stepOf(step + 1, total), color = TextLow, fontSize = 11.sp)
 
         Column(
             Modifier
@@ -275,7 +267,7 @@ private fun AudioLanguageStep(prefs: Prefs) {
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            "Pemilihan manual lebih akurat untuk kata pendek (mis. “tolong”). “Otomatis” membiarkan model menebak sendiri.",
+            UiText.audioLangNote,
             color = TextLow, fontSize = 11.sp, lineHeight = 16.sp
         )
     }
@@ -326,14 +318,14 @@ private fun OutputLanguageStep(prefs: Prefs) {
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "Otomatis: Google Translate (butuh internet) lalu ML Kit offline bila gagal. Hanya teks yang dikirim, bukan audio.",
+                UiText.translationEngineNote,
                 color = TextLow, fontSize = 10.5.sp, lineHeight = 15.sp
             )
         }
         if (prefs.outputLanguage != "same" && prefs.language == "auto") {
             Spacer(Modifier.height(12.dp))
             Text(
-                "Bahasa audio masih Otomatis — model bisa salah deteksi pada kata pendek. Paksa bahasa audio sesuai bahasa output:",
+                UiText.autoAudioWarning,
                 color = Amber, fontSize = 11.sp, lineHeight = 16.sp
             )
             Spacer(Modifier.height(6.dp))
@@ -376,8 +368,8 @@ private fun EngineStep(prefs: Prefs) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(engine.title, color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text(engine.blurb, color = TextLow, fontSize = 11.sp)
+                    Text(UiText.engineTitle(engine), color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(UiText.engineBlurb(engine), color = TextLow, fontSize = 11.sp)
                 }
                 if (active) {
                     Text(UiStrings.s074, color = Mint, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -386,7 +378,7 @@ private fun EngineStep(prefs: Prefs) {
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "Rekomendasi: mulai dengan Lokal (privasi penuh, sekali unduh). Mesin API butuh kunci API sendiri di langkah berikutnya.",
+            UiText.engineRecommendation,
             color = TextLow, fontSize = 11.sp, lineHeight = 16.sp
         )
     }
@@ -407,16 +399,16 @@ private fun ModelStep(
             onPickModel = onPickModel
         )
     } else if (engine == Engine.ANDROID) {
-        SectionCard(title = "Android on-device", accent = Mint) {
+        SectionCard(title = UiText.androidEngineTitle, accent = Mint) {
             Text(
-                "Mesin bawaan Android: instan dan gratis, tanpa unduhan. Hanya bekerja untuk mode Mikrofon (tidak untuk audio aplikasi).",
+                UiText.androidEngineNote,
                 color = TextMid, fontSize = 12.sp, lineHeight = 17.sp
             )
         }
     } else {
         SectionCard(
-            title = "${engine.title} — API key",
-            subtitle = "Kunci disimpan hanya di HP kamu dan hanya dikirim ke penyedia API. Boleh dikosongkan dulu dan diisi nanti di tab Atur.",
+            title = "${UiText.engineTitle(engine)} — API key",
+            subtitle = UiText.apiKeyStorageNote,
             accent = Mint
         ) {
             if (engine == Engine.CUSTOM) {
@@ -424,7 +416,7 @@ private fun ModelStep(
                     value = prefs.customBaseUrl,
                     onValueChange = { v -> History.prefs.update { it.copy(customBaseUrl = v) } },
                     label = { Text("Base URL", fontSize = 12.sp) },
-                    placeholder = { Text("https://server-kamu/v1", fontSize = 12.sp) },
+                    placeholder = { Text(UiText.customUrlPlaceholder, fontSize = 12.sp) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -445,7 +437,7 @@ private fun ModelStep(
             if (engine.docsUrl.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "Dapatkan API key di ${engine.title}",
+                    UiText.getApiKeyAt(UiText.engineTitle(engine)),
                     color = VioletSoft, fontSize = 12.sp,
                     modifier = Modifier.clickable {
                         runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(engine.docsUrl))) }
@@ -469,15 +461,15 @@ private fun SourceStep(prefs: Prefs, onOpenApps: () -> Unit) {
         Spacer(Modifier.height(14.dp))
         WizardSwitchRow(
             title = UiStrings.s030,
-            subtitle = "Hanya transkripsikan audio dari aplikasi yang dipilih",
+            subtitle = UiText.filterAppsSubtitle,
             checked = prefs.filterApps,
             onChange = { v -> History.prefs.update { it.copy(filterApps = v) } }
         )
         if (prefs.filterApps) {
             Spacer(Modifier.height(8.dp))
             Text(
-                if (prefs.selectedApps.isEmpty()) "Belum ada aplikasi dipilih — semua aplikasi ditranskripsikan."
-                else "${prefs.selectedApps.size} aplikasi dipilih.",
+                if (prefs.selectedApps.isEmpty()) UiText.noAppsSelected
+                else UiText.appsSelected(prefs.selectedApps.size),
                 color = TextLow, fontSize = 11.sp
             )
             Spacer(Modifier.height(6.dp))
@@ -494,9 +486,9 @@ private fun SourceStep(prefs: Prefs, onOpenApps: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         val detectGranted = if (BuildConfig.PLAY) usageAccessGranted(ctx) else Tracker.isServiceEnabled(ctx)
         Text(
-            if (detectGranted) "Deteksi aplikasi aktif."
-            else if (BuildConfig.PLAY) "Deteksi aplikasi butuh Akses Penggunaan (Usage Access) — opsional, bisa diberikan nanti."
-            else "Deteksi aplikasi butuh layanan aksesibilitas Notula — opsional, bisa diberikan nanti.",
+            if (detectGranted) UiText.appDetectOn
+            else if (BuildConfig.PLAY) UiText.appDetectNeedsUsage
+            else UiText.appDetectNeedsA11y,
             color = if (detectGranted) Mint else TextLow,
             fontSize = 11.sp, lineHeight = 16.sp
         )
@@ -532,7 +524,7 @@ private fun PermissionStep(permTick: Int, onRequestPermissions: () -> Unit) {
 
     SectionCard(title = UiStrings.s119, subtitle = UiStrings.s187, accent = Mint) {
         WizardPermRow(
-            title = "Mikrofon",
+            title = UiText.microphone,
             granted = micGranted,
             actionLabel = UiStrings.s042,
             onAction = onRequestPermissions
@@ -562,7 +554,7 @@ private fun PermissionStep(permTick: Int, onRequestPermissions: () -> Unit) {
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            "Overlay hanya perlu bila kamu ingin caption mengambang di atas aplikasi lain. Semua izin bisa diubah kapan saja di tab Atur.",
+            UiText.overlayOptionalNote,
             color = TextLow, fontSize = 11.sp, lineHeight = 16.sp
         )
         if (tick < 0) Text("") // cegah warning parameter tak terpakai
@@ -574,7 +566,7 @@ private fun FeaturesStep(prefs: Prefs) {
     SectionCard(title = UiStrings.s068, accent = Amber) {
         WizardSwitchRow(
             title = UiStrings.s009,
-            subtitle = "Berjalan di perangkat (YAMNet): hujan, benturan, tepuk tangan ditandai sebagai bunyi non-ucapan.",
+            subtitle = UiText.soundDetectNote,
             checked = prefs.soundDetection,
             accent = Amber,
             onChange = { v -> History.prefs.update { it.copy(soundDetection = v) } }
@@ -658,17 +650,17 @@ private fun SummaryStep(prefs: Prefs) {
                 "ms" -> "Melayu"
                 else -> "Indonesia"
             },
-            UiStrings.s179 to prefs.engine.title,
+            UiStrings.s179 to UiText.engineTitle(prefs.engine),
             UiStrings.s196 to if (prefs.engine == Engine.LOCAL || prefs.engine == Engine.QWEN) {
                 if (prefs.engine == Engine.QWEN) "Qwen3-ASR" else prefs.localModelLabel
             } else "—",
             UiStrings.s287 to prefs.mode.label,
-            "Filter aplikasi" to if (prefs.filterApps) {
-                if (prefs.selectedApps.isEmpty()) "Aktif (semua aplikasi)" else "Aktif (${prefs.selectedApps.size} aplikasi)"
-            } else "Nonaktif",
-            UiStrings.s068 to if (prefs.soundDetection) "Aktif" else "Nonaktif",
-            UiStrings.s139 to if (prefs.speakerId) "Aktif" else "Nonaktif",
-            "Overlay" to if (prefs.overlayEnabled) "Aktif" else "Nonaktif"
+            UiText.filterAppsLabel to if (prefs.filterApps) {
+                if (prefs.selectedApps.isEmpty()) UiText.onAllApps else UiText.onApps(prefs.selectedApps.size)
+            } else UiText.off,
+            UiStrings.s068 to if (prefs.soundDetection) UiText.on else UiText.off,
+            UiStrings.s139 to if (prefs.speakerId) UiText.on else UiText.off,
+            "Overlay" to if (prefs.overlayEnabled) UiText.on else UiText.off
         )
         rows.forEach { (label, value) ->
             Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
@@ -684,8 +676,8 @@ private fun SummaryStep(prefs: Prefs) {
                 prefs.engine == Engine.LOCAL && !localReady ->
                     UiStrings.s197
                 prefs.engine.needsKey && prefs.keyOf(prefs.engine).isBlank() ->
-                    "API key ${prefs.engine.title} belum diisi — kamu akan diarahkan ke Pengaturan bila mencoba merekam."
-                else -> "Semuanya siap. Tekan tombol di bawah untuk mulai."
+                    UiText.apiKeyMissing(UiText.engineTitle(prefs.engine))
+                else -> UiStrings.s355
             },
             color = TextMid, fontSize = 11.5.sp, lineHeight = 17.sp
         )

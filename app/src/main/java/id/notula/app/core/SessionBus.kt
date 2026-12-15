@@ -54,7 +54,7 @@ object SessionBus {
         _engineLabel.value = engineLabel
     }
 
-    fun running(status: String = "Mendengarkan…") {
+    fun running(status: String = UiStrings.s169) {
         _status.value = CaptureStatus.RUNNING
         _statusText.value = status
     }
@@ -80,7 +80,7 @@ object SessionBus {
     fun stop(keepError: Boolean = false) {
         if (!keepError) {
             _status.value = CaptureStatus.IDLE
-            _statusText.value = "Siap merekam"
+            _statusText.value = UiText.readyToRecord
         }
         _amplitude.value = 0f
         _interim.value = ""

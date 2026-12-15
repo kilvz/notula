@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import id.notula.app.core.UiText
 import android.content.Context
 import id.notula.app.core.ModelPaths
 import kotlinx.coroutines.CoroutineScope
@@ -92,8 +93,8 @@ object SpeakerModel {
                 .apply { if (have > 0) header("Range", "bytes=$have-") }
                 .build()
             client.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) error("Unduhan gagal (HTTP ${res.code})")
-                val body = res.body ?: error("Respons kosong")
+                if (!res.isSuccessful) error(UiText.httpDownloadFailed(res.code))
+                val body = res.body ?: error(UiText.emptyResponse)
                 val append = have > 0 && res.code == 206
                 val start = if (append) have else 0L
                 if (!append && part.exists()) part.delete()
@@ -115,18 +116,18 @@ object SpeakerModel {
             }
             if (part.length() != EXPECTED_SIZE) {
                 part.delete()
-                error("Unduhan tidak lengkap (${part.length()} dari $EXPECTED_SIZE byte). Coba lagi.")
+                error(UiText.downloadIncomplete(part.length(), EXPECTED_SIZE))
             }
             val hash = id.notula.app.util.Hash.sha256(part)
             if (!hash.equals(EXPECTED_SHA256, ignoreCase = true)) {
                 part.delete()
-                error("Checksum model tidak cocok — unduhan rusak. Coba lagi.")
+                error(UiText.speakerChecksumMismatch)
             }
             if (target.exists()) target.delete()
-            if (!part.renameTo(target)) error("Gagal menyimpan model")
+            if (!part.renameTo(target)) error(UiText.saveModelFailed)
             if (ModelPaths.isSafMode()) {
                 if (!ModelPaths.copyToSaf(ctx, REL, target)) {
-                    error("Gagal menyalin model ke folder pilihan. Periksa kembali izin foldernya.")
+                    error(UiText.copyToFolderFailed)
                 }
                 target.delete()
             }
@@ -134,7 +135,7 @@ object SpeakerModel {
                 active = false, downloaded = target.length(), total = target.length(), done = true
             )
         }.onFailure { t ->
-            _progress.value = Progress(active = false, error = t.message ?: "Gagal mengunduh model")
+            _progress.value = Progress(active = false, error = t.message ?: UiText.speakerDownloadFailed)
         }
     }
 }

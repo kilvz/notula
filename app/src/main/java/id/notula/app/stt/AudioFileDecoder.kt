@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import id.notula.app.core.UiText
 import android.content.Context
 import android.media.AudioFormat
 import android.media.MediaCodec
@@ -42,10 +43,10 @@ object AudioFileDecoder {
                     break
                 }
             }
-            require(trackIndex >= 0 && format != null) { "File ini tidak berisi audio" }
+            require(trackIndex >= 0 && format != null) { UiText.noAudioInFile }
             extractor.selectTrack(trackIndex)
 
-            val mime = format.getString(MediaFormat.KEY_MIME) ?: error("Format audio tidak dikenal")
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: error(UiText.unknownAudioFormat)
             val codec = MediaCodec.createDecoderByType(mime)
             codec.configure(format, null, null, 0)
             codec.start()

@@ -1,0 +1,47 @@
+package id.notula.app.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Bahasa tampilan mengikuti pilihan bahasa audio ("spoken language"). */
+class UiLanguageTest {
+
+    @Test
+    fun uiFollowsSpokenLanguage() {
+        try {
+            UiStrings.syncLanguage("id")
+            assertFalse(UiStrings.isEnglish)
+            assertEquals("Atur", UiStrings.s014)
+
+            UiStrings.syncLanguage("en")
+            assertTrue(UiStrings.isEnglish)
+            assertEquals("Settings", UiStrings.s014)
+
+            // Bahasa audio lain (mis. Arab) -> UI Inggris.
+            UiStrings.syncLanguage("ar")
+            assertTrue(UiStrings.isEnglish)
+        } finally {
+            UiStrings.syncLanguage("auto")
+        }
+    }
+
+    @Test
+    fun autoFallsBackToDeviceLocale() {
+        val prev = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("id-ID"))
+            UiStrings.syncLanguage("auto")
+            UiStrings.refreshLocale()
+            assertFalse(UiStrings.isEnglish)
+
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("en-US"))
+            UiStrings.refreshLocale() // dipanggil MainActivity.onResume saat locale berubah
+            assertTrue(UiStrings.isEnglish)
+        } finally {
+            java.util.Locale.setDefault(prev)
+            UiStrings.syncLanguage("auto")
+        }
+    }
+}

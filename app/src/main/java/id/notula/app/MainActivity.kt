@@ -17,6 +17,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         OverlayState.appVisible.value = true
+        // Bahasa perangkat bisa berubah saat aplikasi di latar belakang.
+        id.notula.app.core.UiStrings.refreshLocale()
     }
 
     override fun onPause() {

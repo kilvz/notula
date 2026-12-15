@@ -1,5 +1,6 @@
 package id.notula.app.ui
 
+import id.notula.app.core.UiText
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
@@ -219,7 +220,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
         if (mem.availMb < 450) {
             Toast.makeText(
                 ctx,
-                "RAM bebas hanya ${mem.availMb} MB. Tutup aplikasi lain dulu agar proses tidak terhenti.",
+                UiText.lowRamForEnroll(mem.availMb),
                 Toast.LENGTH_LONG
             ).show()
             return
@@ -302,7 +303,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                     Spacer(Modifier.width(9.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            if (progress.active) "Mengunduh model… ${(progress.fraction * 100).toInt()}%"
+                            if (progress.active) UiText.downloadingModel((progress.fraction * 100).toInt())
                             else UiStrings.s325,
                             color = TextHigh, fontSize = 12.5.sp, fontWeight = FontWeight.Medium
                         )
@@ -442,7 +443,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
 
             Spacer(Modifier.height(16.dp))
             Text(
-                "Profil tersimpan (${profiles.size})",
+                UiText.savedProfiles(profiles.size),
                 color = TextMid, fontSize = 12.sp
             )
             Spacer(Modifier.height(6.dp))

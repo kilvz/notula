@@ -5,13 +5,34 @@ package id.notula.app.core
  * Generated from the i18n dictionary - do not edit manually.
  */
 object UiStrings {
+    // Bahasa tampilan: mengikuti bahasa audio ("spoken language") yang dipilih
+    // pengguna — "id" -> Indonesia, "auto" -> bahasa perangkat, lainnya -> English.
+    @Volatile private var audioLanguage: String? = null
+
     // Locale dibaca sekali (bukan tiap akses string): sebelumnya ratusan
     // panggilan Locale.getDefault() per recomposition ikut membuat UI tersendat.
     @Volatile private var cachedEn: Boolean? = null
-    private val isEn: Boolean
-        get() = cachedEn ?: (java.util.Locale.getDefault().language != "id").also { cachedEn = it }
 
-    /** Panggil bila locale aplikasi berubah saat proses masih hidup. */
+    private val isEn: Boolean
+        get() = cachedEn ?: computeEn().also { cachedEn = it }
+
+    /** Untuk dipakai modul lain (wizard, label mode, dsb.). */
+    val isEnglish: Boolean get() = isEn
+
+    private fun computeEn(): Boolean = when (audioLanguage) {
+        null, "", "auto" -> java.util.Locale.getDefault().language != "id"
+        "id" -> false
+        else -> true
+    }
+
+    /** Dipanggil PrefsStore saat bahasa audio berubah. */
+    fun syncLanguage(language: String?) {
+        if (audioLanguage == language) return
+        audioLanguage = language
+        cachedEn = null
+    }
+
+    /** Paksa hitung ulang (mis. bahasa perangkat berubah saat aplikasi hidup). */
     fun refreshLocale() { cachedEn = null }
 
     val s001: String get() = if (isEn) " of 941 MB. Open Settings > Local > Qwen > Resume." else " dari 941 MB. Buka Pengaturan > Lokal > Qwen > Lanjutkan."

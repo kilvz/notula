@@ -1,5 +1,6 @@
 package id.notula.app.ui
 
+import id.notula.app.core.UiText
 import android.content.Intent
 import android.os.Build
 import android.Manifest
@@ -246,12 +247,12 @@ fun SettingsScreen(
                 )
             } else if (engine != Engine.ANDROID) {
                 SectionCard(
-                    title = "${engine.title} — konfigurasi",
+                    title = UiText.engineConfigTitle(UiText.engineTitle(engine)),
                     subtitle = when {
                         engine == Engine.GROQ ->
                             UiStrings.s240
                         engine == Engine.QWEN ->
-                            "Mesin eksperimental. Model ±940 MB, butuh RAM besar. Unduh di bagian Qwen di bawah."
+                            UiText.qwenExperimentalNote
                         engine.needsKey ->
                             UiStrings.s055
                         else -> UiStrings.s194
@@ -262,7 +263,7 @@ fun SettingsScreen(
                             value = prefs.customBaseUrl,
                             onValueChange = { v -> History.prefs.update { it.copy(customBaseUrl = v) } },
                             label = { Text("Base URL", fontSize = 12.sp) },
-                            placeholder = { Text("https://server-kamu/v1", fontSize = 12.sp) },
+                            placeholder = { Text(UiText.customUrlPlaceholder, fontSize = 12.sp) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -316,13 +317,13 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Rounded.ArrowOutward, null, tint = VioletSoft, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Dapatkan API key di ${engine.title}", color = VioletSoft, fontSize = 12.sp)
+                            Text(UiText.getApiKeyAt(UiText.engineTitle(engine)), color = VioletSoft, fontSize = 12.sp)
                         }
                     }
                     if (engine == Engine.LOCAL) {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "Model aktif: ${prefs.localModelId}. Atur di bagian model lokal di bawah.",
+                            UiText.activeModelNote(prefs.localModelId),
                             color = TextLow, fontSize = 11.5.sp
                         )
                     }
@@ -483,8 +484,7 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Otomatis: Google Translate (lebih natural, butuh internet) lalu ML Kit offline bila gagal. " +
-                        "Teks saja yang dikirim, bukan audio.",
+                    UiText.translationEngineNoteLong,
                     color = TextLow, fontSize = 10.sp, lineHeight = 14.sp
                 )
             }
@@ -552,7 +552,7 @@ fun SettingsScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             if (prefs.selectedApps.isEmpty()) UiStrings.s271
-                            else "${prefs.selectedApps.size} aplikasi dipilih",
+                            else UiText.appsSelected(prefs.selectedApps.size, period = false),
                             color = TextHigh, fontSize = 12.5.sp, modifier = Modifier.weight(1f)
                         )
                         Icon(Icons.Rounded.ArrowOutward, null, tint = TextLow, modifier = Modifier.size(15.dp))
@@ -610,7 +610,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(12.dp))
                 InfoBanner(
                     title = UiStrings.s140,
-                    body = "Android hanya mengizinkan rekaman audio media (video, musik, voice note) dan aplikasi bisa menolaknya. Panggilan suara & audio ber-DRM umumnya terkunci — untuk panggilan, pakai mode Mikrofon + speaker.",
+                    body = UiText.appAudioLimitNote,
                     tone = Amber
                 )
             }
@@ -633,7 +633,7 @@ fun SettingsScreen(
                 val a11yOk = Tracker.isServiceEnabled(ctx)
 
                 PermissionRow(
-                    title = "Mikrofon",
+                    title = UiText.microphone,
                     granted = micOk,
                     onAction = onRequestPermissions
                 )
@@ -695,7 +695,7 @@ fun SettingsScreen(
         item {
             SectionCard(
                 title = UiStrings.s069,
-                subtitle = "Tampilkan bunyi non-ucapan (hujan, benturan, tepuk tangan) sebagai teks kecil sesuai waktunya.",
+                subtitle = UiText.soundEventsSubtitle,
                 accent = Amber
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -738,7 +738,7 @@ fun SettingsScreen(
             val installed = SpeakerModel.installed(ctx)
             SectionCard(
                 title = UiStrings.s218,
-                subtitle = "Kenali pria/wanita, bedakan pembicara tak dikenal, dan simpan nama suara (kamu, teman, rekan rapat).",
+                subtitle = UiText.speakerSectionSubtitle,
                 accent = Mint
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -791,8 +791,7 @@ fun SettingsScreen(
                         valueText = "${(prefs.diarizeThreshold * 100).toInt()}%"
                     ) { v -> History.prefs.update { it.copy(diarizeThreshold = v) } }
                     Text(
-                        "Turunkan kalau satu orang terpecah jadi beberapa label; naikkan kalau " +
-                            "orang berbeda malah tergabung.",
+                        UiText.diarizeThresholdHint,
                         color = TextLow, fontSize = 10.sp, lineHeight = 14.sp
                     )
                 }
@@ -813,9 +812,9 @@ fun SettingsScreen(
                         Text(
                             when {
                                 speakerProgress.active ->
-                                    "Mengunduh model… ${(speakerProgress.fraction * 100).toInt()}%"
+                                    UiText.downloadingModel((speakerProgress.fraction * 100).toInt())
                                 installed && voiceCount.isNotEmpty() ->
-                                    "${voiceCount.size} profil · model siap"
+                                    UiText.profilesReady(voiceCount.size)
                                 installed -> UiStrings.s200
                                 else -> UiStrings.s324
                             },
@@ -826,8 +825,7 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(7.dp))
                 Text(
-                    "Saat kamu mengganti nama pembicara di transkrip, sampel suara baris itu " +
-                        "disimpan sebagai profil agar dikenali lain kali. Embedding tetap di HP.",
+                    UiText.speakerProfileNote,
                     color = TextLow, fontSize = 10.sp, lineHeight = 14.sp
                 )
             }
@@ -846,7 +844,7 @@ fun SettingsScreen(
                         Text(
                             when {
                                 overlayActive -> UiStrings.s044
-                                !overlayPermitted -> "Butuh izin \"tampil di atas aplikasi lain\"."
+                                !overlayPermitted -> UiText.overlayPermissionNote
                                 else -> UiStrings.s092
                             },
                             color = if (overlayActive) Mint else TextLow,
@@ -978,8 +976,7 @@ fun SettingsScreen(
                 val exit = diagReport.lastExit
                 if (!diagReport.hasContent) {
                     Text(
-                        "Belum ada catatan. Kalau aplikasi tiba-tiba tertutup, buka layar ini lagi " +
-                            "lalu salin laporannya.",
+                        UiText.diagEmptyNote,
                         color = TextLow, fontSize = 11.sp, lineHeight = 16.sp
                     )
                 } else {
@@ -1030,27 +1027,12 @@ fun SettingsScreen(
         item {
             SectionCard(title = UiStrings.s299, accent = Mint) {
                 Text(
-                    if (BuildConfig.PLAY) {
-                        "Notula mengubah suara menjadi teks secara langsung, termasuk caption mengambang di atas " +
-                            "film atau video. Pilih mesin lokal yang berjalan offline di HP, atau API cloud " +
-                            "(Gemini, OpenAI, ElevenLabs, Deepgram, server sendiri) dengan kunci API milikmu " +
-                            "untuk akurasi terbaik di banyak bahasa. Termasuk deteksi bunyi non-ucapan, " +
-                            "pengenalan pembicara, dan wizard pengaturan awal — tanpa akun, tanpa iklan."
-                    } else {
-                        "Notula mengubah suara menjadi teks secara langsung, termasuk caption mengambang di atas " +
-                            "film atau video. Pilih mesin lokal (Whisper/Qwen, offline), Android bawaan, atau API cloud " +
-                            "(Groq, Gemini, OpenAI, ElevenLabs, Deepgram, server sendiri) dengan kunci API milikmu " +
-                            "untuk akurasi terbaik di 99 bahasa. Termasuk deteksi bunyi non-ucapan, " +
-                            "pengenalan pembicara, dan wizard pengaturan awal — tanpa akun, tanpa iklan."
-                    },
+                    if (BuildConfig.PLAY) UiText.aboutTextPlay else UiText.aboutText,
                     color = TextMid, fontSize = 12.sp, lineHeight = 18.sp
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "Batasan sistem Android:\n• Audio aplikasi lain butuh Android 10+ dan izin tangkapan layar.\n" +
-                        "• Aplikasi boleh menolak dibagikan audionya (WhatsApp voice note, audio DRM).\n" +
-                        "• Panggilan suara tidak bisa direkam langsung; gunakan mode Mic + speaker.\n" +
-                        "• Transkripsi lokal tetap di HP. Mode API mengirim potongan audio ke penyedia pilihanmu.",
+                    UiText.androidLimits,
                     color = TextLow, fontSize = 11.sp, lineHeight = 17.sp
                 )
                 Spacer(Modifier.height(12.dp))
@@ -1075,7 +1057,7 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Jika Notula membantu Anda, beri bintang di GitHub: github.com/kilvz/notula",
+                    UiText.starGithubNote,
                     color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier
                         .clickable {
@@ -1089,7 +1071,7 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "Lapor bug / minta fitur: github.com/kilvz/notula/issues",
+                    UiText.reportIssueLink,
                     color = TextLow, fontSize = 11.sp,
                     modifier = Modifier
                         .clickable {
@@ -1204,7 +1186,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("Versi ${info.version} tersedia", color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(UiText.updateAvailableShort(info.version), color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             if (info.notes.isNotBlank()) {
                                 Text(info.notes, color = TextLow, fontSize = 9.5.sp, maxLines = 3, lineHeight = 13.sp)
                             }
@@ -1346,7 +1328,7 @@ private fun EngineRow(engine: Engine, prefs: Prefs, selected: Boolean, onSelect:
         Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(engine.title, color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(UiText.engineTitle(engine), color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 if (engine.experimental) {
                     Spacer(Modifier.width(6.dp))
                     Text(
@@ -1360,10 +1342,10 @@ private fun EngineRow(engine: Engine, prefs: Prefs, selected: Boolean, onSelect:
                             .padding(horizontal = 5.dp, vertical = 2.dp)
                     )
                 }
-                if (engine.freeTier != null) {
+                if (UiText.engineFreeTier(engine) != null) {
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        engine.freeTier,
+                        UiText.engineFreeTier(engine) ?: "",
                         color = Mint,
                         fontSize = 8.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1378,7 +1360,7 @@ private fun EngineRow(engine: Engine, prefs: Prefs, selected: Boolean, onSelect:
                     Box(Modifier.size(5.dp).background(Mint, CircleShape))
                 }
             }
-            Text(engine.blurb, color = TextLow, fontSize = 10.5.sp, maxLines = 2)
+            Text(UiText.engineBlurb(engine), color = TextLow, fontSize = 10.5.sp, maxLines = 2)
         }
         if (engine == Engine.ANDROID) {
             Icon(Icons.Rounded.PhoneInTalk, null, tint = TextLow, modifier = Modifier.size(15.dp))

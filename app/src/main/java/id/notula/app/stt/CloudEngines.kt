@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import id.notula.app.core.UiText
 import id.notula.app.core.SessionBus
 import id.notula.app.util.AudioUtil
 import kotlinx.coroutines.Dispatchers
@@ -27,10 +28,10 @@ internal object Http {
     fun errorBody(code: Int, body: String): String {
         val snippet = body.take(220).replace("\n", " ")
         return when (code) {
-            401, 403 -> "API key ditolak ($code). Periksa pengaturan."
-            402 -> "Kuota/kredit habis ($code)."
-            429 -> "Terlalu banyak permintaan ($code). Coba lagi sebentar."
-            in 500..599 -> "Server sedang bermasalah ($code)."
+            401, 403 -> UiText.apiKeyRejected(code)
+            402 -> UiText.quotaExhausted(code)
+            429 -> UiText.tooManyRequests(code)
+            in 500..599 -> UiText.serverProblem(code)
             else -> "HTTP $code · $snippet"
         }
     }
@@ -93,9 +94,9 @@ class GeminiEngine(
             val b64 = Base64.encodeToString(wav, Base64.NO_WRAP)
 
             val instruction = buildString {
-                append("Transkripsikan ucapan pada audio ini kata per kata. ")
-                append("Kembalikan HANYA teks transkrip, tanpa penjelasan, tanpa tanda kutip, tanpa label pembicara. ")
-                append("Pertahankan bahasa aslinya. Jika tidak ada ucapan yang jelas, kembalikan string kosong.")
+                append("Transcribe the speech in this audio word for word. ")
+                append("Return ONLY the transcript text, without explanation, without quotes, without speaker labels. ")
+                append("Keep the original language. If there is no clear speech, return an empty string.")
                 if (language != "auto") append(" Audio kemungkinan dalam bahasa: ${id.notula.app.core.LangCodes.qwenName(language) ?: language}.")
                 if (translateTo.isNotBlank() && translateTo != "none") {
                     append(" Setelah ditranskrip, terjemahkan hasilnya ke bahasa: $translateTo.")

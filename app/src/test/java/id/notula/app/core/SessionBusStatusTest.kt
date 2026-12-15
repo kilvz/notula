@@ -28,6 +28,6 @@ class SessionBusStatusTest {
         SessionBus.stopping("Menghentikan…")
         SessionBus.stop()
         assertEquals(CaptureStatus.IDLE, SessionBus.status.value)
-        assertEquals("Siap merekam", SessionBus.statusText.value)
+        assertEquals(UiText.readyToRecord, SessionBus.statusText.value)
     }
 }
