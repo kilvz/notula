@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -35,6 +37,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,8 +56,10 @@ import id.notula.app.ui.theme.TextMid
 import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
 import id.notula.app.core.UiStrings
+import kotlin.math.roundToInt
 
-private val swatches = listOf(
+private val swatches: List<Pair<String, Int>>
+    get() = listOf(
     UiStrings.s243 to 0xFFFFFFFF.toInt(),
     "Mint" to 0xFF6EE7C8.toInt(),
     UiStrings.s146 to 0xFFFFD166.toInt(),
@@ -61,7 +69,8 @@ private val swatches = listOf(
     UiStrings.s113 to 0xFF111118.toInt()
 )
 
-private val bgSwatches = listOf(
+private val bgSwatches: List<Pair<String, Int>>
+    get() = listOf(
     UiStrings.s113 to 0xFF08080E.toInt(),
     UiStrings.s205 to 0xFF101A33.toInt(),
     UiStrings.s328 to 0xFF1B1030.toInt(),
@@ -84,7 +93,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
         Column(
             Modifier
                 .padding(horizontal = 16.dp)
-                .height(660.dp)
+                .heightIn(max = 660.dp)
                 .verticalScroll(rememberScrollState())
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -92,12 +101,9 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                     Text(UiStrings.s290, color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     Text(UiStrings.s059, color = TextLow, fontSize = 11.5.sp)
                 }
-                Icon(
-                    Icons.Rounded.Close, UiStrings.s315, tint = TextMid,
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clickable { onDismiss() }
-                )
+                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Close, UiStrings.s315, tint = TextMid, modifier = Modifier.size(20.dp))
+                }
             }
 
             Spacer(Modifier.height(14.dp))
@@ -115,7 +121,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(
-                            Color(prefs.overlayBgColor).copy(alpha = prefs.overlayBgAlpha.coerceIn(0.15f, 1f))
+                            Color(prefs.overlayBgColor).copy(alpha = prefs.overlayBgAlpha.coerceIn(0.2f, 1f))
                         )
                         .border(1.dp, Violet.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                         .padding(14.dp)
@@ -137,7 +143,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                         color = Color(prefs.overlayTextColor),
                         fontSize = prefs.overlayFontSize.sp,
                         fontFamily = Fonts.family(prefs.overlayFontId),
-                        fontWeight = FontWeight(prefs.overlayFontWeight),
+                        fontWeight = FontWeight(prefs.overlayFontWeight.coerceIn(100, 900)),
                         lineHeight = (prefs.overlayFontSize * 1.35f).sp,
                         maxLines = prefs.overlayLines
                     )
@@ -177,31 +183,31 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                 label = UiStrings.s319,
                 value = prefs.overlayFontSize,
                 range = 10f..40f,
-                valueText = "${prefs.overlayFontSize.toInt()} sp"
-            ) { v -> History.prefs.update { it.copy(overlayFontSize = v) } }
+                valueText = "${prefs.overlayFontSize.roundToInt()} sp"
+            ) { v -> History.prefs.update { it.copy(overlayFontSize = v.roundToInt().toFloat()) } }
             SliderRow(
                 label = UiStrings.s143,
                 value = prefs.overlayFontWeight.toFloat(),
                 range = 300f..800f,
                 valueText = "${prefs.overlayFontWeight}"
-            ) { v -> History.prefs.update { it.copy(overlayFontWeight = (v / 50).toInt() * 50) } }
+            ) { v -> History.prefs.update { it.copy(overlayFontWeight = ((v / 50f).roundToInt() * 50).coerceIn(300, 800)) } }
             SliderRow(
                 label = UiStrings.s028,
                 value = prefs.overlayLines.toFloat(),
                 range = 1f..4f,
-                valueText = "${prefs.overlayLines} baris"
-            ) { v -> History.prefs.update { it.copy(overlayLines = v.toInt()) } }
+                valueText = UiText.overlayLines(prefs.overlayLines)
+            ) { v -> History.prefs.update { it.copy(overlayLines = v.roundToInt().coerceIn(1, 4)) } }
             SliderRow(
                 label = UiStrings.s312,
                 value = prefs.overlayBubbleAlpha,
                 range = 0.15f..1f,
-                valueText = "${(prefs.overlayBubbleAlpha * 100).toInt()}%"
+                valueText = "${(prefs.overlayBubbleAlpha * 100).roundToInt()}%"
             ) { v -> History.prefs.update { it.copy(overlayBubbleAlpha = v) } }
             SliderRow(
                 label = UiStrings.s142,
                 value = prefs.overlayBgAlpha,
                 range = 0.2f..1f,
-                valueText = "${(prefs.overlayBgAlpha * 100).toInt()}%"
+                valueText = "${(prefs.overlayBgAlpha * 100).roundToInt()}%"
             ) { v -> History.prefs.update { it.copy(overlayBgAlpha = v) } }
 
             Spacer(Modifier.height(6.dp))
@@ -212,6 +218,10 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                     val active = prefs.overlayTextColor == color
                     Box(
                         Modifier
+                            .semantics {
+                                contentDescription = name
+                                role = Role.RadioButton
+                            }
                             .size(34.dp)
                             .clip(CircleShape)
                             .background(Color(color))
@@ -233,6 +243,10 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                     val active = prefs.overlayBgColor == color
                     Box(
                         Modifier
+                            .semantics {
+                                contentDescription = name
+                                role = Role.RadioButton
+                            }
                             .size(30.dp)
                             .clip(CircleShape)
                             .background(Color(color))
@@ -245,8 +259,15 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                                 History.prefs.update {
                                     it.copy(
                                         overlayBgColor = color,
-                                        overlayTextColor = if (color == 0xFFF2F2F7.toInt())
-                                            0xFF111118.toInt() else it.overlayTextColor
+                                        overlayTextColor = when {
+                                            color == 0xFFF2F2F7.toInt() -> 0xFF111118.toInt()
+                                            // Kembali dari latar putih ke gelap: teks hitam
+                                            // yang dipasang untuk latar putih dipulihkan putih.
+                                            it.overlayBgColor == 0xFFF2F2F7.toInt() &&
+                                                it.overlayTextColor == 0xFF111118.toInt() ->
+                                                0xFFFFFFFF.toInt()
+                                            else -> it.overlayTextColor
+                                        }
                                     )
                                 }
                             }

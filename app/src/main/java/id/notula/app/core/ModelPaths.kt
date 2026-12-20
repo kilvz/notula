@@ -6,9 +6,22 @@ import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
-import java.io.Closeable
 import id.notula.app.BuildConfig
+import id.notula.app.util.Hash
+import java.io.Closeable
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
+import okhttp3.Call
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 /**
  * Lokasi penyimpanan model.
@@ -20,10 +33,37 @@ import java.io.File
  *    yang menolak izin atau pengguna yang tidak memberikannya.
  *
  * Berkas lama di lokasi internal tetap dideteksi lewat [candidates].
+ *
+ * Integritas: model resmi diverifikasi SHA-256 sebelum ditandai terverifikasi
+ * dan sebelum diserahkan ke engine native (termasuk salinan staging dari SAF
+ * dan berkas di folder publik yang bisa diubah aplikasi lain), sejauh hash
+ * resminya dikenal di sini atau diteruskan pemanggil.
  */
 object ModelPaths {
 
     private const val PUBLIC_DIR = "Notula/models"
+
+    // Harus sama dengan SpeakerModel.REL / EXPECTED_SHA256. Diduplikasi di
+    // sini agar openNative() bisa memverifikasi model pembicara tanpa
+    // bergantung pada pemanggil (SpeakerIdentifier) meneruskan hash-nya.
+    private const val SPEAKER_REL = "speaker/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
+    private const val SPEAKER_SHA256 =
+        "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5"
+    private const val SPEAKER_SIZE = 29_596_979L
+
+    /** Kunci per path relatif: salinan SAF/staging untuk berkas yang sama tidak boleh balapan. */
+    private val pathLocks = ConcurrentHashMap<String, Any>()
+    private val adoptLock = Any()
+    private val migrateLock = Any()
+
+    private fun lockFor(relative: String): Any {
+        val key = relative.lowercase(Locale.US)
+        val fresh = Any()
+        return pathLocks.putIfAbsent(key, fresh) ?: fresh
+    }
+
+    /** Hash berkas yang sudah terverifikasi proses ini: "path|ukuran|mtime" -> sha256. */
+    private val verifiedHashes = ConcurrentHashMap<String, String>()
 
     fun publicRoot(): File = File(Environment.getExternalStorageDirectory(), PUBLIC_DIR)
 
@@ -51,6 +91,68 @@ object ModelPaths {
         BuildConfig.PLAY && storageChoice() == "external" &&
             (externalRoot(context)?.canWrite() == true)
 
+    // ---------------------------------------------------------- integritas
+
+    /** SHA-256 resmi untuk path relatif yang dikenal, atau null. */
+    internal fun knownSha256(relative: String): String? {
+        val rel = relative.replace('\\', '/')
+        LocalModels.ALL.firstOrNull { it.file == rel }?.let {
+            return it.sha256.takeIf { s -> s.isNotBlank() }
+        }
+        if (rel == SPEAKER_REL) return SPEAKER_SHA256
+        return null
+    }
+
+    internal fun knownSize(relative: String): Long {
+        val rel = relative.replace('\\', '/')
+        LocalModels.ALL.firstOrNull { it.file == rel }?.let { return it.bytes }
+        if (rel == SPEAKER_REL) return SPEAKER_SIZE
+        return -1L
+    }
+
+    /** true bila isi [file] cocok dengan [sha256]; hasil di-cache per (path, ukuran, mtime). */
+    internal fun fileMatchesSha(file: File, sha256: String): Boolean {
+        if (!file.isFile) return false
+        val key = "${file.absolutePath}|${file.length()}|${file.lastModified()}"
+        verifiedHashes[key]?.let { return it.equals(sha256, ignoreCase = true) }
+        val hash = Hash.sha256(file) ?: return false
+        if (hash.equals(sha256, ignoreCase = true)) verifiedHashes[key] = hash
+        return hash.equals(sha256, ignoreCase = true)
+    }
+
+    internal fun rememberVerified(file: File, sha256: String) {
+        if (file.isFile) {
+            verifiedHashes["${file.absolutePath}|${file.length()}|${file.lastModified()}"] = sha256
+        }
+    }
+
+    /**
+     * SHA-256 dokumen SAF, atau null bila gagal dibaca (stream null / error I/O).
+     * Null berarti "tidak tahu", BUKAN "rusak" — pemanggil tidak boleh menandai
+     * model korup hanya karena ini.
+     */
+    internal fun safSha256(context: Context, doc: DocumentFile): String? = runCatching {
+        val input = context.contentResolver.openInputStream(doc.uri) ?: return null
+        input.use { Hash.sha256(it) }
+    }.getOrNull()
+
+    /** Salin stream sambil menghitung SHA-256; kembalikan (byte tersalin, hash). */
+    private fun copyWithDigest(input: InputStream, out: OutputStream): Pair<Long, String> {
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(256 * 1024)
+        var total = 0L
+        var read: Int
+        while (input.read(buf).also { read = it } != -1) {
+            if (read <= 0) continue
+            out.write(buf, 0, read)
+            md.update(buf, 0, read)
+            total += read
+        }
+        out.flush()
+        val hash = md.digest().joinToString("") { String.format(Locale.US, "%02x", it) }
+        return total to hash
+    }
+
     // ---------------------------------------------------------- SAF (folder pilihan)
 
     fun safTreeUri(): Uri? = runCatching {
@@ -66,9 +168,11 @@ object ModelPaths {
     /** Apakah izin folder SAF masih berlaku (hilang setelah uninstall/reset). */
     fun safAccessValid(context: Context): Boolean {
         val uri = safTreeUri() ?: return false
+        // Unduhan model menulis ke folder ini; izin baca saja tidak cukup —
+        // tanpa cek tulis, status terlihat valid padahal simpan/hapus gagal.
         val granted = runCatching {
             context.contentResolver.persistedUriPermissions.any {
-                it.uri == uri && it.isReadPermission
+                it.uri == uri && it.isReadPermission && it.isWritePermission
             }
         }.getOrDefault(false)
         if (!granted) return false
@@ -114,21 +218,29 @@ object ModelPaths {
         return prefixes.map { it + parts }.distinct()
     }
 
-    fun safDocument(context: Context, relative: String): DocumentFile? {
-        val root = safRoot(context) ?: return null
+    /** Semua dokumen yang cocok dengan [relative] (termasuk duplikat di subfolder). */
+    private fun safDocuments(context: Context, relative: String): List<DocumentFile> {
+        val root = safRoot(context) ?: return emptyList()
         val parts = relative.split('/').filter { it.isNotBlank() }
-        if (parts.isEmpty()) return null
+        if (parts.isEmpty()) return emptyList()
+        val found = LinkedHashMap<String, DocumentFile>()
         for (candidate in safCandidatePaths(relative)) {
-            walkPath(root, candidate)?.let { return it }
+            walkPath(root, candidate)?.let { found[it.uri.toString()] = it }
         }
         // Pindai satu tingkat subfolder berdasarkan nama berkas.
         val name = parts.last()
-        return runCatching {
-            root.listFiles().filter { it.isDirectory }.firstNotNullOfOrNull { dir ->
-                dir.listFiles().firstOrNull { it.isFile && it.name.equals(name, true) }
+        runCatching {
+            root.listFiles().filter { it.isDirectory }.forEach { dir ->
+                runCatching { dir.listFiles() }.getOrDefault(emptyArray())
+                    .filter { it.isFile && it.name.equals(name, true) }
+                    .forEach { found[it.uri.toString()] = it }
             }
-        }.getOrNull()
+        }
+        return found.values.toList()
     }
+
+    fun safDocument(context: Context, relative: String): DocumentFile? =
+        safDocuments(context, relative).firstOrNull()
 
     /** Ukuran dokumen SAF yang andal (provider kadang melaporkan 0). */
     fun documentSize(context: Context, doc: DocumentFile): Long {
@@ -148,22 +260,46 @@ object ModelPaths {
      * Tandai model yang sudah ada di folder pilihan sebagai terpasang, supaya
      * setelah memilih folder (atau setelah reinstall) aplikasi tidak
      * mengunduh ulang berkas yang sudah ada.
+     *
+     * Hanya model yang ukuran persis DAN SHA-256-nya cocok yang ditandai
+     * terverifikasi. Fungsi ini TIDAK menghapus berkas apa pun (salinan
+     * staging, .part, model lain) dan tidak berjalan saat sesi aktif.
+     * Kembalikan jumlah model yang terverifikasi.
      */
     fun adoptExistingSafModels(context: Context): Int {
         if (!isSafMode() || !safAccessValid(context)) return 0
-        val found = LocalModels.ALL.filter { model ->
-            val len = safLength(context, model.file)
-            len > 0 && (model.bytes <= 0 || len >= (model.bytes * 0.98).toLong())
-        }.map { it.id }
-        if (found.isNotEmpty()) {
-            History.prefs.update { it.copy(verifiedModels = it.verifiedModels + found) }
+        if (SessionGuard.isBusy()) return 0
+        synchronized(adoptLock) {
+            if (SessionGuard.isBusy()) return 0
+            val verified = mutableListOf<String>()
+            val corrupt = mutableListOf<String>()
+            for (model in LocalModels.ALL) {
+                val doc = safDocument(context, model.file) ?: continue
+                val len = documentSize(context, doc)
+                if (len <= 0) continue
+                if (model.bytes > 0 && len != model.bytes) {
+                    // Ukuran tidak persis: bukan model resmi yang utuh.
+                    corrupt += model.id
+                    continue
+                }
+                if (model.sha256.isBlank()) continue
+                val hash = safSha256(context, doc)
+                when {
+                    hash == null -> Unit // error I/O sementara: jangan tandai apa pun
+                    hash.equals(model.sha256, ignoreCase = true) -> verified += model.id
+                    else -> corrupt += model.id
+                }
+            }
+            if (verified.isNotEmpty() || corrupt.isNotEmpty()) {
+                History.prefs.update {
+                    it.copy(
+                        verifiedModels = (it.verifiedModels + verified) - corrupt.toSet(),
+                        corruptModels = (it.corruptModels + corrupt) - verified.toSet()
+                    )
+                }
+            }
+            return verified.size
         }
-        // Bersihkan salinan staging lama yang tidak lagi terdeteksi.
-        val keep = found.mapNotNull { LocalModels.byId(it)?.file }.toMutableSet()
-        History.prefs.prefs.localModelId.let { LocalModels.byId(it)?.file }?.let { keep += it }
-        keep += "speaker/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
-        pruneStagedCopies(context, keep)
-        return found.size
     }
 
     /** Ukuran berkas di folder SAF, atau -1 bila tidak ada. */
@@ -172,31 +308,120 @@ object ModelPaths {
         return documentSize(context, doc).takeIf { it > 0 } ?: -1L
     }
 
-    fun deleteSaf(context: Context, relative: String): Boolean = runCatching {
-        val doc = safDocument(context, relative) ?: return true
-        DocumentsContract.deleteDocument(context.contentResolver, doc.uri)
-    }.getOrDefault(false)
+    /** Hapus SEMUA duplikat dokumen untuk [relative]; true bila semuanya hilang. */
+    fun deleteSaf(context: Context, relative: String): Boolean {
+        val docs = safDocuments(context, relative)
+        if (docs.isEmpty()) return true
+        var allGone = true
+        for (doc in docs) {
+            val gone = runCatching {
+                DocumentsContract.deleteDocument(context.contentResolver, doc.uri)
+            }.getOrDefault(false)
+            if (!gone) allGone = false
+        }
+        return allGone
+    }
 
-    /** Salin berkas hasil unduhan (staging internal) ke folder SAF pilihan. */
-    fun copyToSaf(context: Context, relative: String, source: java.io.File): Boolean = runCatching {
+    /**
+     * Salin berkas hasil unduhan (staging internal) ke folder SAF pilihan.
+     *
+     * Aman terhadap kegagalan: salinan baru ditulis ke dokumen sementara,
+     * divalidasi (ukuran + hash baca-ulang bila provider melaporkan ukuran
+     * tidak andal), baru ditukar dengan berkas lama lewat rename. Berkas
+     * lama tidak pernah dihapus sebelum salinan baru terbukti utuh; bila
+     * pertukaran gagal, berkas lama dikembalikan dan false dikembalikan.
+     */
+    fun copyToSaf(context: Context, relative: String, source: File): Boolean {
+        if (!source.isFile) return false
+        synchronized(lockFor(relative)) {
+            return runCatching { copyToSafLocked(context, relative, source) }
+                .getOrDefault(false)
+        }
+    }
+
+    private fun copyToSafLocked(context: Context, relative: String, source: File): Boolean {
         var dir = safRoot(context) ?: return false
         val parts = relative.split('/').filter { it.isNotBlank() }
         if (parts.isEmpty()) return false
         for (part in parts.dropLast(1)) {
-            val existing = dir.listFiles().firstOrNull { it.name == part && it.isDirectory }
-            dir = existing ?: dir.createDirectory(part) ?: return false
+            val existing = runCatching { dir.listFiles() }.getOrDefault(emptyArray())
+                .firstOrNull { it.name.equals(part, ignoreCase = true) && it.isDirectory }
+            dir = existing ?: run {
+                val created = dir.createDirectory(part) ?: return false
+                // Provider bisa mengganti nama (mis. "models (1)") bila ada
+                // bentrok; folder seperti itu tidak akan ditemukan lagi oleh
+                // safDocument(), jadi anggap gagal dan bersihkan.
+                if (!created.name.equals(part, ignoreCase = true)) {
+                    runCatching { DocumentsContract.deleteDocument(context.contentResolver, created.uri) }
+                    return false
+                }
+                created
+            }
         }
         val name = parts.last()
-        dir.listFiles().firstOrNull { it.name == name }?.let {
-            runCatching { DocumentsContract.deleteDocument(context.contentResolver, it.uri) }
+        val stamp = System.nanoTime()
+        val tmpName = "$name.tmp-$stamp"
+        val tmp = dir.createFile("application/octet-stream", tmpName) ?: return false
+        fun deleteTmp() {
+            runCatching { DocumentsContract.deleteDocument(context.contentResolver, tmp.uri) }
         }
-        val doc = dir.createFile("application/octet-stream", name) ?: return false
-        val ok = context.contentResolver.openOutputStream(doc.uri, "wt")?.use { out ->
-            source.inputStream().use { it.copyTo(out) }
-            true
-        } ?: false
-        ok && doc.length() == source.length()
-    }.getOrDefault(false)
+        // Tulis salinan baru ke dokumen sementara dulu.
+        val written = runCatching {
+            val out = context.contentResolver.openOutputStream(tmp.uri, "wt")
+                ?: return@runCatching null
+            out.use { o -> source.inputStream().use { copyWithDigest(it, o) } }
+        }.getOrNull()
+        if (written == null || written.first != source.length()) {
+            deleteTmp()
+            return false
+        }
+        // Validasi: ukuran menurut provider bila andal; bila provider
+        // melaporkan 0/berbeda, baca ulang dan cocokkan hash-nya.
+        if (documentSize(context, tmp) != source.length()) {
+            val readBack = safSha256(context, tmp)
+            if (readBack == null || !readBack.equals(written.second, ignoreCase = true)) {
+                deleteTmp()
+                return false
+            }
+        }
+        // Tukar dengan berkas lama (semua duplikat bernama sama).
+        val existing = runCatching { dir.listFiles() }.getOrDefault(emptyArray())
+            .filter { it.isFile && it.name.equals(name, ignoreCase = true) }
+        if (existing.isEmpty()) {
+            if (!runCatching { tmp.renameTo(name) }.getOrDefault(false) ||
+                !tmp.name.equals(name, ignoreCase = true)
+            ) {
+                deleteTmp()
+                return false
+            }
+            return true
+        }
+        val backups = mutableListOf<Pair<DocumentFile, String>>()
+        var swapOk = true
+        for ((index, old) in existing.withIndex()) {
+            val backupName = "$name.bak-$stamp-$index"
+            if (runCatching { old.renameTo(backupName) }.getOrDefault(false)) {
+                backups += old to backupName
+            } else {
+                swapOk = false
+                break
+            }
+        }
+        if (swapOk) {
+            swapOk = runCatching { tmp.renameTo(name) }.getOrDefault(false) &&
+                tmp.name.equals(name, ignoreCase = true)
+        }
+        if (!swapOk) {
+            // Kembalikan berkas lama; salinan baru dibuang.
+            backups.forEach { (old, _) -> runCatching { old.renameTo(name) } }
+            deleteTmp()
+            return false
+        }
+        backups.forEach { (old, _) ->
+            runCatching { DocumentsContract.deleteDocument(context.contentResolver, old.uri) }
+        }
+        return true
+    }
 
     /** Pegangan model untuk engine native: path nyata, atau `/proc/self/fd/N` dari SAF. */
     class NativeHandle(
@@ -209,23 +434,34 @@ object ModelPaths {
     }
 
     fun openNativeModel(context: Context, modelId: String): NativeHandle? {
-        val file = LocalModels.byId(modelId)?.file ?: return null
-        return openNative(context, file)
+        val model = LocalModels.byId(modelId) ?: return null
+        return openNative(
+            context, model.file,
+            expectedSha256 = model.sha256.takeIf { it.isNotBlank() },
+            expectedSize = model.bytes
+        )
     }
 
     /**
-     * Hapus salinan staging lama di internal yang tidak lagi dipakai,
-     * agar model SAF tidak menggandakan ruang penyimpanan selamanya.
-     * Berkas yang namanya ada di [keepRelatives] (relatif terhadap root
-     * internal, mis. "ggml-base.bin") dipertahankan. Berkas `.tmp` selalu dibersihkan.
+     * Hapus salinan staging lama di internal yang tidak lagi dipakai.
+     * Dibatasi ketat: hanya berkas model resmi yang dikenal (Whisper +
+     * pembicara) di luar [keepRelatives], dan berkas `.tmp` yatim berumur
+     * lebih dari sehari. Model lain (qwen3-asr/, kustom), berkas `.part`
+     * unduhan, dan berkas tak dikenal TIDAK pernah disentuh. Tidak berjalan
+     * saat sesi transkripsi aktif.
      */
     fun pruneStagedCopies(context: Context, keepRelatives: Set<String>) {
+        if (SessionGuard.isBusy()) return
         val root = internalRoot(context)
         if (!root.exists()) return
+        val known = LocalModels.ALL.map { it.file }.toSet() + SPEAKER_REL
+        val keep = keepRelatives.map { it.replace('\\', '/') }.toSet()
+        val tmpCutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
         root.walkTopDown().filter { it.isFile }.forEach { f ->
-            val rel = f.relativeTo(root).path
-            val staleTmp = f.name.endsWith(".tmp")
-            if (staleTmp || rel !in keepRelatives) {
+            val rel = f.relativeTo(root).path.replace('\\', '/')
+            val staleTmp = f.name.contains(".tmp") && f.lastModified() < tmpCutoff
+            val knownStale = rel in known && rel !in keep
+            if (staleTmp || knownStale) {
                 runCatching { f.delete() }
             }
         }
@@ -236,38 +472,104 @@ object ModelPaths {
      * selama ukurannya sama). Engine native (whisper/sherpa) hanya bisa
      * membuka path berkas nyata — membuka ulang `/proc/self/fd/N` milik
      * berkas SAF ditolak scoped storage dan membuat sherpa abort.
+     *
+     * Bila SHA-256 resmi dikenal ([expectedSha256] atau registri internal),
+     * salinan staging lama maupun salinan baru wajib cocok hash-nya sebelum
+     * dikembalikan; berkas SAF yang diubah aplikasi lain ditolak.
      */
-    fun stagedCopy(context: Context, relative: String): File? {
+    fun stagedCopy(
+        context: Context,
+        relative: String,
+        expectedSha256: String? = null,
+        expectedSize: Long = -1L
+    ): File? {
+        synchronized(lockFor(relative)) {
+            return stagedCopyLocked(context, relative, expectedSha256, expectedSize)
+        }
+    }
+
+    private fun stagedCopyLocked(
+        context: Context,
+        relative: String,
+        expectedSha256: String?,
+        expectedSize: Long
+    ): File? {
         val doc = safDocument(context, relative) ?: return null
         val staged = File(internalRoot(context), relative)
-        val expected = doc.length()
-        if (expected > 0 && staged.length() == expected) return staged
-        if (expected <= 0 && staged.exists() && staged.length() > 0) return staged
+        val sha = expectedSha256 ?: knownSha256(relative)
+        val wantSize = if (expectedSize > 0) expectedSize else knownSize(relative)
+        val docSize = documentSize(context, doc)
+        if (wantSize > 0 && docSize > 0 && docSize != wantSize) return null
+        val expected = when {
+            docSize > 0 -> docSize
+            wantSize > 0 -> wantSize
+            else -> -1L
+        }
+        // Salinan staging lama hanya dipakai ulang bila ukuran persis dan
+        // (bila dikenal) hash-nya cocok.
+        if (staged.isFile && staged.length() > 0 &&
+            (expected <= 0 || staged.length() == expected) &&
+            (sha == null || fileMatchesSha(staged, sha))
+        ) {
+            return staged
+        }
         staged.parentFile?.mkdirs()
-        val tmp = File(staged.absolutePath + ".tmp")
-        val ok = runCatching {
-            context.contentResolver.openInputStream(doc.uri)?.use { inp ->
-                tmp.outputStream().use { inp.copyTo(it) }
+        // Ruang di volume tujuan nyata (internal): tmp hidup berdampingan
+        // dengan staging lama sampai pertukaran berhasil.
+        if (expected > 0) {
+            val free = (staged.parentFile ?: internalRoot(context)).usableSpace
+            if (free > 0 && free < expected) return null
+        }
+        val tmp = File(staged.absolutePath + ".tmp-" + System.nanoTime())
+        val copied = runCatching {
+            val input = context.contentResolver.openInputStream(doc.uri)
+                ?: return@runCatching null
+            input.use { inp ->
+                FileOutputStream(tmp).use { out ->
+                    val result = copyWithDigest(inp, out)
+                    out.fd.sync()
+                    result
+                }
             }
-            true
-        }.getOrDefault(false)
-        if (!ok || (expected > 0 && tmp.length() != expected)) {
+        }.getOrNull()
+        val ok = copied != null && copied.first > 0 &&
+            (expected <= 0 || copied.first == expected) &&
+            (sha == null || copied.second.equals(sha, ignoreCase = true))
+        if (!ok) {
             runCatching { tmp.delete() }
             return null
         }
-        if (staged.exists()) staged.delete()
-        if (!tmp.renameTo(staged)) {
-            runCatching { tmp.copyTo(staged, overwrite = true); tmp.delete() }
+        if (!replaceModelFile(tmp, staged)) {
+            runCatching { tmp.delete() }
+            return null
         }
-        return staged.takeIf { it.exists() }
+        if (sha != null) rememberVerified(staged, sha)
+        return staged.takeIf { it.isFile && it.length() > 0 }
     }
 
-    fun openNative(context: Context, relative: String): NativeHandle? {
+    fun openNative(
+        context: Context,
+        relative: String,
+        expectedSha256: String? = null,
+        expectedSize: Long = -1L
+    ): NativeHandle? {
         if (isSafMode()) {
-            val staged = stagedCopy(context, relative) ?: return null
+            val staged = stagedCopy(context, relative, expectedSha256, expectedSize) ?: return null
             return NativeHandle(staged.absolutePath)
         }
-        val f = find(context, relative) ?: return null
+        val sha = expectedSha256 ?: knownSha256(relative)
+        val wantSize = if (expectedSize > 0) expectedSize else knownSize(relative)
+        // Coba semua lokasi kandidat: salinan basi/rusak di satu lokasi
+        // (mis. folder publik /sdcard yang diubah aplikasi lain) tidak
+        // boleh menutupi salinan utuh di lokasi lain. Hash wajib cocok
+        // sebelum berkas diserahkan ke parser native.
+        val f = candidates(context).asSequence()
+            .map { File(it, relative) }
+            .filter { it.isFile }
+            .firstOrNull { candidate ->
+                (wantSize <= 0 || candidate.length() == wantSize) &&
+                    (sha == null || fileMatchesSha(candidate, sha))
+            } ?: return null
         return NativeHandle(f.absolutePath)
     }
 
@@ -316,23 +618,231 @@ object ModelPaths {
     /**
      * Salin model dari penyimpanan internal ke folder publik (satu kali, saat
      * pengguna memberi izin). Berjalan di IO; berkas yang sudah ada dilewati.
+     *
+     * Aman dipanggil berulang/paralel (dikunci), tidak menyalin `.part`/`.tmp`
+     * unduhan yang belum selesai, menulis lewat berkas sementara + rename
+     * atomik, memeriksa ruang volume tujuan, dan menolak menyalin model
+     * resmi yang hash-nya tidak cocok.
      */
     fun migrateToPublic(context: Context) {
         if (!isPublicActive()) return
-        val src = internalRoot(context)
-        if (!src.exists()) return
-        val dst = publicRoot()
-        runCatching {
-            src.walkTopDown().forEach { file ->
-                if (file.isFile) {
-                    val rel = file.relativeTo(src).path
-                    val out = File(dst, rel)
-                    if (!out.exists() || out.length() != file.length()) {
-                        out.parentFile?.mkdirs()
-                        file.copyTo(out, overwrite = true)
-                    }
+        synchronized(migrateLock) {
+            val src = internalRoot(context)
+            if (!src.exists()) return
+            val dst = publicRoot()
+            runCatching { dst.mkdirs() }
+            if (!dst.canWrite()) return
+            val files = runCatching {
+                src.walkTopDown().filter { it.isFile }.toList()
+            }.getOrDefault(emptyList())
+            for (file in files) {
+                val rel = file.relativeTo(src).path.replace('\\', '/')
+                if (rel.endsWith(".part") || file.name.contains(".tmp")) continue
+                val out = File(dst, rel)
+                val sha = knownSha256(rel)
+                if (out.isFile && out.length() == file.length() &&
+                    (sha == null || fileMatchesSha(out, sha))
+                ) {
+                    continue
                 }
+                out.parentFile?.mkdirs()
+                val free = (out.parentFile ?: dst).usableSpace
+                if (free > 0 && free < file.length()) continue
+                val tmp = File(out.absolutePath + ".tmp-" + System.nanoTime())
+                val copied = runCatching {
+                    file.inputStream().use { inp ->
+                        FileOutputStream(tmp).use { o ->
+                            val result = copyWithDigest(inp, o)
+                            o.fd.sync()
+                            result
+                        }
+                    }
+                }.getOrNull()
+                val ok = copied != null && copied.first == file.length() &&
+                    (sha == null || copied.second.equals(sha, ignoreCase = true))
+                if (!ok || !replaceModelFile(tmp, out)) {
+                    runCatching { tmp.delete() }
+                    continue
+                }
+                if (sha != null) rememberVerified(out, sha)
             }
         }
+    }
+}
+
+/**
+ * Pindahkan [src] ke [dst] tanpa pernah menghapus [dst] lama sebelum
+ * penggantinya terbukti bisa dipasang. rename(2) di Android menimpa berkas
+ * tujuan secara atomik di filesystem yang sama; bila rename gagal (beda
+ * mount), salin ke berkas sementara di folder tujuan lalu tukar lewat
+ * berkas cadangan, dengan rollback bila pertukaran gagal.
+ * Kembalikan true hanya bila [dst] kini berisi isi [src].
+ */
+internal fun replaceModelFile(src: File, dst: File): Boolean {
+    if (src.absolutePath == dst.absolutePath) return dst.isFile
+    if (!src.isFile) return false
+    dst.parentFile?.mkdirs()
+    if (runCatching { src.renameTo(dst) }.getOrDefault(false)) return dst.isFile
+    // Beda mount / rename ditolak: salin ke staging di folder tujuan.
+    val staging = File(dst.absolutePath + ".new-" + System.nanoTime())
+    val copied = runCatching {
+        src.inputStream().use { inp ->
+            FileOutputStream(staging).use { out ->
+                inp.copyTo(out, 256 * 1024)
+                out.flush()
+                out.fd.sync()
+            }
+        }
+        staging.length() == src.length()
+    }.getOrDefault(false)
+    if (!copied) {
+        runCatching { staging.delete() }
+        return false
+    }
+    if (runCatching { staging.renameTo(dst) }.getOrDefault(false)) {
+        runCatching { src.delete() }
+        return dst.isFile
+    }
+    // Tujuan lama menghalangi rename: pindahkan dulu ke cadangan.
+    val backup = File(dst.absolutePath + ".bak-" + System.nanoTime())
+    if (dst.exists() && !runCatching { dst.renameTo(backup) }.getOrDefault(false)) {
+        runCatching { staging.delete() }
+        return false
+    }
+    if (runCatching { staging.renameTo(dst) }.getOrDefault(false)) {
+        runCatching { backup.delete() }
+        runCatching { src.delete() }
+        return dst.isFile
+    }
+    // Rollback: berkas lama kembali ke tempatnya.
+    if (backup.exists()) runCatching { backup.renameTo(dst) }
+    runCatching { staging.delete() }
+    return false
+}
+
+/** Kegagalan HTTP saat mengunduh model; [code] adalah status HTTP server. */
+internal class ModelHttpException(val code: Int) : Exception("HTTP $code")
+
+/**
+ * Unduh [url] ke berkas [part] dengan resume yang aman. Dipakai bersama
+ * semua pengunduh model agar perilakunya seragam:
+ *  - `.part` yang sudah persis sebesar [expected] tidak diunduh ulang
+ *    (pemanggil lanjut ke verifikasi SHA-256); yang lebih besar dibuang.
+ *  - HTTP 416 / Content-Range tidak cocok: `.part` dibuang dan permintaan
+ *    diulang sekali tanpa header Range (tidak gagal permanen).
+ *  - Header Content-Range dan Content-Length divalidasi terhadap [expected].
+ *  - [activeCall] diisi Call yang sedang berjalan agar cancel() bisa
+ *    memutus koneksi; pembatalan juga dicek di loop baca.
+ *  - Loop baca berhenti hanya pada -1; menulis melebihi [expected] byte
+ *    dianggap korup dan `.part` dibuang.
+ *  - [onProgress] di-throttle (±150 ms) agar StateFlow tidak dibanjiri.
+ *
+ * Melempar [CancellationException] bila dibatalkan, [ModelHttpException]
+ * untuk status HTTP gagal, dan [IOException] untuk kegagalan jaringan lain.
+ * Ukuran/hash akhir tetap wajib diperiksa pemanggil.
+ */
+internal fun downloadModelPart(
+    client: OkHttpClient,
+    url: String,
+    part: File,
+    expected: Long,
+    isCancelled: () -> Boolean,
+    activeCall: AtomicReference<Call?>,
+    onProgress: (downloadedInFile: Long) -> Unit
+) {
+    var retriedFresh = false
+    while (true) {
+        if (isCancelled()) throw CancellationException("cancelled")
+        part.parentFile?.mkdirs()
+        var have = if (part.isFile) part.length() else 0L
+        if (expected > 0 && have > expected) {
+            runCatching { part.delete() }
+            have = 0L
+        }
+        if (expected > 0 && have == expected) {
+            onProgress(have)
+            return
+        }
+        val builder = Request.Builder().url(url)
+        if (have > 0) builder.header("Range", "bytes=$have-")
+        val call = client.newCall(builder.build())
+        activeCall.set(call)
+        var retryFresh = false
+        try {
+            call.execute().use { res ->
+                if (isCancelled()) throw CancellationException("cancelled")
+                if (res.code == 416 && have > 0 && !retriedFresh) {
+                    // Range tidak bisa dipenuhi: buang .part, ulangi dari awal.
+                    runCatching { part.delete() }
+                    retryFresh = true
+                    return@use
+                }
+                if (!res.isSuccessful) throw ModelHttpException(res.code)
+                val body = res.body ?: throw IOException(UiText.emptyResponse)
+                val contentLength = body.contentLength()
+                val append = have > 0 && res.code == 206
+                if (append) {
+                    // Validasi Content-Range: "bytes <start>-<end>/<total>".
+                    val range = res.header("Content-Range")
+                    val match = range?.let {
+                        Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""").find(it)
+                    }
+                    val rangeStart = match?.groupValues?.get(1)?.toLongOrNull()
+                    val rangeTotal = match?.groupValues?.get(3)?.toLongOrNull()
+                    val rangeBad = rangeStart == null || rangeStart != have ||
+                        (expected > 0 && rangeTotal != null && rangeTotal != expected) ||
+                        (expected > 0 && contentLength > 0 && have + contentLength != expected)
+                    if (rangeBad) {
+                        if (!retriedFresh) {
+                            runCatching { part.delete() }
+                            retryFresh = true
+                            return@use
+                        }
+                        throw IOException(UiText.modelFileIncomplete)
+                    }
+                }
+                val start = if (append) have else 0L
+                var oversize = false
+                FileOutputStream(part, append).use { out ->
+                    body.byteStream().use { input ->
+                        val buf = ByteArray(256 * 1024)
+                        var read: Int
+                        var sum = 0L
+                        var lastEmit = 0L
+                        while (input.read(buf).also { read = it } != -1) {
+                            if (read <= 0) continue
+                            if (isCancelled()) throw CancellationException("cancelled")
+                            if (expected > 0 && start + sum + read > expected) {
+                                oversize = true
+                                break
+                            }
+                            out.write(buf, 0, read)
+                            sum += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmit >= 150) {
+                                lastEmit = now
+                                onProgress(start + sum)
+                            }
+                        }
+                        if (!oversize) {
+                            out.flush()
+                            runCatching { out.fd.sync() }
+                            onProgress(start + sum)
+                        }
+                    }
+                }
+                if (oversize) {
+                    runCatching { part.delete() }
+                    throw IOException(UiText.modelFileIncomplete)
+                }
+            }
+        } catch (e: IOException) {
+            if (isCancelled()) throw CancellationException("cancelled")
+            throw e
+        } finally {
+            activeCall.compareAndSet(call, null)
+        }
+        if (!retryFresh) return
+        retriedFresh = true
     }
 }

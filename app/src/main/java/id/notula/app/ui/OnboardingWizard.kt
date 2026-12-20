@@ -2,12 +2,10 @@ package id.notula.app.ui
 
 import id.notula.app.core.UiText
 import android.Manifest
-import android.app.AppOpsManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.Process
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,10 +52,13 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import id.notula.app.BuildConfig
 import id.notula.app.capture.Tracker
+import id.notula.app.capture.UsageTracker
 import id.notula.app.core.Engine
 import id.notula.app.core.History
 import id.notula.app.core.LocalModels
 import id.notula.app.core.Prefs
+import id.notula.app.stt.QwenManager
+import java.io.File
 import id.notula.app.ui.theme.Amber
 import id.notula.app.ui.theme.Line
 import id.notula.app.ui.theme.Mint
@@ -74,7 +75,9 @@ private val AUDIO_LANGS = listOf(
     "de", "pt", "ru", "hi", "th", "vi", "tr", "nl", "it", "fil", "jv", "su"
 )
 
-private val STEP_TITLES = listOf(
+// Getter, bukan val statis: judul mengikuti bahasa tampilan yang dipilih
+// di langkah pertama, tidak membeku di bahasa saat file pertama dimuat.
+private val STEP_TITLES: List<String> get() = listOf(
     UiStrings.s021,
     UiStrings.s023,
     UiStrings.s184,
@@ -85,7 +88,13 @@ private val STEP_TITLES = listOf(
     UiStrings.s251
 )
 
-private val isEnWizard: Boolean get() = id.notula.app.core.UiStrings.isEnglish
+/** Nama bahasa tujuan terjemahan yang konsisten dengan outputLanguage. */
+private fun translateToFor(outputLanguage: String): String = when (outputLanguage) {
+    "en" -> "English"
+    "ms" -> "Melayu"
+    "id" -> "Indonesia"
+    else -> ""
+}
 
 private val STEP_SUBTITLES: List<String> get() = listOf(
     UiStrings.s347, UiStrings.s348, UiStrings.s349, UiStrings.s350,
@@ -128,12 +137,22 @@ fun OnboardingWizard(
     }
 
     fun finish() {
-        if (prefs.engine == Engine.LOCAL &&
+        // Unduh otomatis hanya bila opsi aktif dan modelnya model katalog
+        // (bukan berkas kustom yang dipilih pengguna).
+        if (prefs.autoDownloadLocal &&
+            prefs.engine == Engine.LOCAL &&
+            prefs.localModelId != "custom" &&
+            prefs.customModelPath == null &&
             !LocalModels.isInstalled(ctx, prefs.localModelId)
         ) {
             onDownloadModel(prefs.localModelId)
         }
-        History.prefs.update { it.copy(onboardingDone = true) }
+        History.prefs.update {
+            it.copy(
+                onboardingDone = true,
+                translateTo = translateToFor(it.outputLanguage)
+            )
+        }
     }
 
     Column(
@@ -198,7 +217,7 @@ fun OnboardingWizard(
                     onDownloadModel = onDownloadModel,
                     onPickModel = onPickModel
                 )
-                4 -> SourceStep(prefs = prefs, onOpenApps = onOpenApps)
+                4 -> SourceStep(prefs = prefs, permTick = permTick, onOpenApps = onOpenApps)
                 5 -> PermissionStep(
                     permTick = permTick,
                     onRequestPermissions = onRequestPermissions
@@ -304,7 +323,11 @@ private fun OutputLanguageStep(prefs: Prefs) {
                 WizardChip(
                     label = label,
                     active = prefs.outputLanguage == code,
-                    onClick = { History.prefs.update { it.copy(outputLanguage = code) } }
+                    onClick = {
+                        History.prefs.update {
+                            it.copy(outputLanguage = code, translateTo = translateToFor(code))
+                        }
+                    }
                 )
             }
         }
@@ -428,14 +451,20 @@ private fun ModelStep(
             accent = Mint
         ) {
             if (engine == Engine.CUSTOM) {
+                val urlError = wizardCustomBaseUrlError(prefs.customBaseUrl)
                 OutlinedTextField(
                     value = prefs.customBaseUrl,
                     onValueChange = { v -> History.prefs.update { it.copy(customBaseUrl = v) } },
                     label = { Text("Base URL", fontSize = 12.sp) },
                     placeholder = { Text(UiText.customUrlPlaceholder, fontSize = 12.sp) },
                     singleLine = true,
+                    isError = urlError != null,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (urlError != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(urlError, color = Amber, fontSize = 10.5.sp)
+                }
                 Spacer(Modifier.height(10.dp))
             }
             if (engine.needsKey) {
@@ -465,8 +494,11 @@ private fun ModelStep(
 }
 
 @Composable
-private fun SourceStep(prefs: Prefs, onOpenApps: () -> Unit) {
+private fun SourceStep(prefs: Prefs, permTick: Int, onOpenApps: () -> Unit) {
     val ctx = LocalContext.current
+    // permTick dibaca agar status izin deteksi segar setiap kembali dari
+    // Pengaturan sistem (sama seperti PermissionStep).
+    val tick = permTick
     SectionCard(title = UiStrings.s287, subtitle = UiStrings.s186, accent = Mint) {
         ModeChips(
             selected = prefs.mode,
@@ -500,7 +532,9 @@ private fun SourceStep(prefs: Prefs, onOpenApps: () -> Unit) {
             )
         }
         Spacer(Modifier.height(12.dp))
-        val detectGranted = if (BuildConfig.PLAY) usageAccessGranted(ctx) else Tracker.isServiceEnabled(ctx)
+        val detectGranted = if (tick < 0) false
+        else if (BuildConfig.PLAY) UsageTracker.hasAccess(ctx)
+        else Tracker.isServiceEnabled(ctx)
         Text(
             if (detectGranted) UiText.appDetectOn
             else if (BuildConfig.PLAY) UiText.appDetectNeedsUsage
@@ -685,12 +719,35 @@ private fun SummaryStep(prefs: Prefs) {
             }
         }
         Spacer(Modifier.height(8.dp))
-        val localReady = prefs.engine != Engine.LOCAL ||
-            LocalModels.isInstalled(ctx, prefs.localModelId)
+        val en = UiStrings.isEnglish
+        val localReady = prefs.customModelPath?.let { File(it).exists() }
+            ?: (prefs.localModelId != "custom" &&
+                LocalModels.isInstalled(ctx, prefs.localModelId))
+        val customUrlError = if (prefs.engine == Engine.CUSTOM) {
+            wizardCustomBaseUrlError(prefs.customBaseUrl)
+        } else null
         Text(
             when {
-                prefs.engine == Engine.LOCAL && !localReady ->
+                prefs.engine == Engine.LOCAL && !localReady && prefs.customModelPath != null ->
+                    if (en) "The custom model file was not found — pick it again in the model step."
+                    else "Berkas model kustom tidak ditemukan — pilih lagi di langkah model."
+                prefs.engine == Engine.LOCAL && !localReady && prefs.autoDownloadLocal ->
                     UiStrings.s197
+                prefs.engine == Engine.LOCAL && !localReady ->
+                    if (en) {
+                        "Local model not downloaded yet, and auto-download is off — " +
+                            "download it from Settings when ready."
+                    } else {
+                        "Model lokal belum terunduh dan unduh otomatis mati — " +
+                            "unduh dari Pengaturan bila sudah siap."
+                    }
+                prefs.engine == Engine.QWEN && !QwenManager.isInstalled(ctx) ->
+                    if (en) "Qwen3-ASR is not downloaded yet — download it in the model step."
+                    else "Qwen3-ASR belum terunduh — unduh di langkah model."
+                prefs.engine == Engine.CUSTOM && prefs.customBaseUrl.isBlank() ->
+                    if (en) "The custom server Base URL is still empty."
+                    else "Base URL server kustom masih kosong."
+                customUrlError != null -> customUrlError
                 prefs.engine.needsKey && prefs.keyOf(prefs.engine).isBlank() ->
                     UiText.apiKeyMissing(UiText.engineTitle(prefs.engine))
                 else -> UiStrings.s355
@@ -790,13 +847,21 @@ private fun WizardPermRow(title: String, granted: Boolean, actionLabel: String, 
     }
 }
 
-/** Cek Usage Access tanpa bergantung pada UsageTracker (agar file ini tetap
- *  kompak); pola yang sama dengan UsageTracker.hasAccess. */
-private fun usageAccessGranted(context: android.content.Context): Boolean = runCatching {
-    val ops = context.getSystemService(android.content.Context.APP_OPS_SERVICE) as AppOpsManager
-    ops.checkOpNoThrow(
-        AppOpsManager.OPSTR_GET_USAGE_STATS,
-        Process.myUid(),
-        context.packageName
-    ) == AppOpsManager.MODE_ALLOWED
-}.getOrDefault(false)
+/** URL kustom wajib https; http hanya untuk loopback lokal. Null = valid/kosong. */
+private fun wizardCustomBaseUrlError(raw: String): String? {
+    val url = raw.trim()
+    if (url.isEmpty()) return null
+    val uri = runCatching { Uri.parse(url) }.getOrNull()
+    val host = uri?.host?.lowercase(Locale.US)
+    val ok = uri != null && !host.isNullOrBlank() && when (uri.scheme?.lowercase(Locale.US)) {
+        "https" -> true
+        "http" -> host == "localhost" || host == "127.0.0.1" || host == "::1"
+        else -> false
+    }
+    if (ok) return null
+    return if (UiStrings.isEnglish) {
+        "Use an https:// URL (http:// only for localhost / 127.0.0.1)."
+    } else {
+        "Gunakan URL https:// (http:// hanya untuk localhost / 127.0.0.1)."
+    }
+}

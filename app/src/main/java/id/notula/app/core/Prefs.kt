@@ -34,13 +34,15 @@ class PrefsStore(context: Context) {
         val legacy = Engine.entries.associate { it.name to (sp.getString("key_${it.name}", "") ?: "") }
             .filterValues { it.isNotBlank() }
         if (legacy.isNotEmpty()) {
-            // migrasi sekali: enkripsi lalu hapus plaintext lama
-            KeystoreCrypto.encryptKeys(legacy)?.let { cipherText ->
-                sp.edit().apply {
-                    putString("keys_enc_v2", cipherText)
-                    Engine.entries.forEach { remove("key_${it.name}") }
-                }.apply()
-            }
+            // migrasi sekali: enkripsi lalu hapus plaintext lama.
+            // Bila enkripsi gagal, JANGAN biarkan kunci tertulis plaintext:
+            // hapus entri lama dan minta pengguna memasukkan ulang.
+            val cipherText = KeystoreCrypto.encryptKeys(legacy)
+            sp.edit().apply {
+                if (cipherText != null) putString("keys_enc_v2", cipherText)
+                Engine.entries.forEach { remove("key_${it.name}") }
+            }.apply()
+            return if (cipherText != null) legacy else emptyMap()
         }
         return legacy
     }
@@ -56,7 +58,7 @@ class PrefsStore(context: Context) {
             outputLanguage = sp.getString("output_language", "id") ?: "id",
             uiLanguage = sp.getString("ui_language", "auto") ?: "auto",
             translateAlways = sp.getBoolean("translate_always", true),
-            translationEngine = sp.getString("translation_engine", "auto") ?: "auto",
+            translationEngine = sp.getString("translation_engine", "mlkit") ?: "mlkit",
             mode = CaptureMode.entries.firstOrNull { it.name == sp.getString("mode", null) } ?: CaptureMode.MIC,
             filterApps = sp.getBoolean("filter_apps", false),
             selectedApps = sp.getStringSet("selected_apps", emptySet())?.toSet() ?: emptySet(),
@@ -187,13 +189,12 @@ class PrefsStore(context: Context) {
                 putString("model_${e.name}", p.models[e.name] ?: "")
             }
             if (encKeys != null) {
+                // Enkripsi berhasil: simpan ciphertext dan buang sisa plaintext.
                 putString("keys_enc_v2", encKeys)
                 Engine.entries.forEach { e -> remove("key_${e.name}") }
-            } else {
-                Engine.entries.forEach { e ->
-                    putString("key_${e.name}", p.keys[e.name] ?: "")
-                }
             }
+            // Bila enkripsi gagal: JANGAN pernah menulis kunci API dalam
+            // plaintext. Ciphertext lama dipertahankan apa adanya.
         }.apply()
     }
 

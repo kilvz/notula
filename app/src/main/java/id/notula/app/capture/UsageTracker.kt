@@ -4,8 +4,10 @@ import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.os.Build
 import android.os.Process
 import id.notula.app.core.SourceApp
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Alternatif patuh Play Store untuk deteksi aplikasi foreground.
@@ -20,8 +22,11 @@ import id.notula.app.core.SourceApp
  */
 object UsageTracker {
 
-    @Volatile private var cachedPkg: String? = null
-    @Volatile private var cachedLabel: String? = null
+    /** Cache atomik satu objek: pasangan pkg+label tidak pernah tercampur. */
+    private val cached = AtomicReference<SourceApp?>(null)
+
+    /** Paket foreground terakhir yang teramati (fallback sesi panjang). */
+    private val lastSeenPkg = AtomicReference<String?>(null)
 
     @Volatile private var lastRegisterAt = 0L
 
@@ -36,48 +41,49 @@ object UsageTracker {
             runCatching {
                 val usm = context.getSystemService(Context.USAGE_STATS_SERVICE)
                     as? UsageStatsManager
-                val stats = usm?.queryUsageStats(
+                // Panggilan ringan saja untuk registrasi; jangan iterasi
+                // seluruh event (mahal, dan hasilnya hanya untuk log).
+                usm?.queryUsageStats(
                     UsageStatsManager.INTERVAL_DAILY,
                     now - 24 * 60 * 60 * 1000L,
                     now
                 )
-                val evCount = runCatching {
-                    var c = 0
-                    val evs = usm?.queryEvents(now - 60 * 60 * 1000L, now)
-                    val e = UsageEvents.Event()
-                    while (evs != null && evs.hasNextEvent()) {
-                        evs.getNextEvent(e); c++
-                    }
-                    c
-                }.getOrElse { -1 }
-                android.util.Log.d(
-                    "UsageTracker",
-                    "register query stats=${stats?.size} events=$evCount"
-                )
-            }.onFailure {
-                android.util.Log.d("UsageTracker", "register query failed: $it")
+                usm?.queryEvents(now - 60_000L, now)
             }
         }
         return runCatching {
             val ops = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-            ops.checkOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                context.packageName
-            ) == AppOpsManager.MODE_ALLOWED
+            // checkOpNoThrow deprecated sejak API 29.
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ops.unsafeCheckOpNoThrow(
+                    AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    Process.myUid(),
+                    context.packageName
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                ops.checkOpNoThrow(
+                    AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    Process.myUid(),
+                    context.packageName
+                )
+            }
+            mode == AppOpsManager.MODE_ALLOWED
         }.getOrDefault(false)
     }
 
     fun currentPackage(context: Context): String? {
-        // Jangan return awal hanya karena !hasAccess: queryEvents di bawah
-        // tetap dipanggil (registrasi ke daftar izin sistem) dan akan kosong
-        // bila izin belum diberikan.
-        hasAccess(context)
+        // hasAccess() sekaligus memicu query registrasi berkala. Bila izin
+        // belum diberikan, queryEvents memang kosong: jangan pura-pura tahu
+        // paket foreground (pemanggil memperlakukan null sebagai "tidak tahu").
+        if (!hasAccess(context)) return null
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE)
             as? UsageStatsManager ?: return null
         val now = System.currentTimeMillis()
-        val events = runCatching { usm.queryEvents(now - 10 * 60 * 1000L, now) }
-            .getOrNull() ?: return null
+        // Jendela 2 jam: sesi rapat/video panjang tanpa pindah activity
+        // tidak lagi kehilangan deteksi setelah 10 menit.
+        val events = runCatching { usm.queryEvents(now - 2 * 60 * 60 * 1000L, now) }
+            .getOrNull() ?: return lastSeenPkg.get()
         val ev = UsageEvents.Event()
         var pkg: String? = null
         while (events.hasNextEvent()) {
@@ -88,20 +94,19 @@ object UsageTracker {
                 pkg = ev.packageName
             }
         }
-        android.util.Log.d("UsageTracker", "currentPackage=$pkg")
-        return pkg
+        if (pkg != null) lastSeenPkg.set(pkg)
+        return pkg ?: lastSeenPkg.get()
     }
 
     fun currentSource(context: Context): SourceApp? {
         val pkg = currentPackage(context) ?: return null
-        val cached = cachedLabel
-        if (pkg == cachedPkg && cached != null) return SourceApp(pkg, cached)
+        cached.get()?.let { if (it.pkg == pkg) return it }
         val label = runCatching {
             val pm = context.packageManager
             pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
         }.getOrDefault(pkg)
-        cachedPkg = pkg
-        cachedLabel = label
-        return SourceApp(pkg, label)
+        val app = SourceApp(pkg, label)
+        cached.set(app)
+        return app
     }
 }

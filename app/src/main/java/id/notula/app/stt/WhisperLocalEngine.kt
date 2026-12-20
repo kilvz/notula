@@ -4,6 +4,7 @@ import id.notula.app.core.UiText
 import id.notula.app.core.LangCodes
 import id.notula.app.util.AudioUtil
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -17,7 +18,10 @@ object WhisperLib {
     }
 
     external fun nativeInit(modelPath: String): Long
-    external fun nativeTranscribe(ctx: Long, samples: FloatArray, threads: Int, language: String): String
+
+    // Byte UTF-8 mentah, bukan String: NewStringUTF di native akan abort
+    // pada byte tidak valid / karakter 4-byte dari output Whisper.
+    external fun nativeTranscribe(ctx: Long, samples: FloatArray, threads: Int, language: String): ByteArray
     external fun nativeFree(ctx: Long)
 }
 
@@ -45,61 +49,83 @@ class WhisperLocalEngine(
         if (totalMb >= 6000) cores.coerceIn(2, 3) else 2
     }
 
-    /** Muat model di awal sesi supaya ucapan pertama tidak menunggu loading. */
-    override suspend fun warmUp() = withContext(Dispatchers.Default) {
-        val oldPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())
-        runCatching {
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-        }
+    /**
+     * Muat model di awal sesi supaya ucapan pertama tidak menunggu loading.
+     * Pemuatan berkas model di Dispatchers.IO; tanpa setThreadPriority di
+     * pool bersama (prioritas akan bocor ke thread pool lain saat suspend).
+     */
+    override suspend fun warmUp() = withContext(Dispatchers.IO) {
         try {
             mutex.withLock {
                 if (closed) return@withLock
-                if (ctx == 0L) {
-                    ctx = WhisperLib.nativeInit(modelPath)
-                    if (ctx == 0L) throw IOException(UiText.whisperLoadFailed)
-                }
+                ensureCtxLocked()
             }
         } finally {
-            runCatching { android.os.Process.setThreadPriority(oldPriority) }
-            if (closed) mutex.withLock { freeLocked() }
+            freeIfClosed()
         }
     }
 
     override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
         withContext(Dispatchers.Default) {
-            val oldPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())
-            // Jangan rebut CPU dengan UI; HP tetap responsif.
-            runCatching {
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            }
             try {
-            mutex.withLock {
-                if (closed) return@withLock ""
-                if (ctx == 0L) {
-                    ctx = WhisperLib.nativeInit(modelPath)
-                    if (ctx == 0L) throw IOException(UiText.whisperLoadFailed)
+                mutex.withLock {
+                    if (closed) return@withLock ""
+                    ensureCtxLocked()
+                    val pcm = if (sampleRate == 16000) samples else AudioUtil.resample(samples, sampleRate, 16000)
+                    val lang = LangCodes.whisperCode(language) ?: "auto"
+                    val bytes = WhisperLib.nativeTranscribe(ctx, AudioUtil.toFloat(pcm), threads, lang)
+                    // Decode UTF-8 aman: byte tidak valid menjadi U+FFFD.
+                    clean(String(bytes, Charsets.UTF_8))
                 }
-                val pcm = if (sampleRate == 16000) samples else AudioUtil.resample(samples, sampleRate, 16000)
-                val lang = LangCodes.whisperCode(language) ?: "auto"
-                val text = WhisperLib.nativeTranscribe(ctx, AudioUtil.toFloat(pcm), threads, lang)
-                clean(text)
-            }
             } finally {
-                runCatching { android.os.Process.setThreadPriority(oldPriority) }
                 // Sesi dihentikan saat transkripsi berjalan: model dibebaskan
                 // di sini supaya close() tidak membebaskan native di tengah
                 // pemakaian (dulu penyebab aplikasi hang saat menekan Stop).
-                if (closed) mutex.withLock { freeLocked() }
+                freeIfClosed()
             }
         }
+
+    /** Harus dipanggil sambil memegang [mutex]. */
+    private fun ensureCtxLocked() {
+        if (ctx != 0L) return
+        // Engine yang gagal muat sudah membebaskan keepAlive; jangan coba lagi
+        // dengan handle SAF yang sudah ditutup.
+        if (freed) throw IOException(UiText.whisperLoadFailed)
+        val loaded = try {
+            WhisperLib.nativeInit(modelPath)
+        } catch (t: Throwable) {
+            freeLocked()
+            throw t
+        }
+        if (loaded == 0L) {
+            // Gagal muat: tutup keepAlive sekarang, jangan bocor sampai close().
+            freeLocked()
+            throw IOException(UiText.whisperLoadFailed)
+        }
+        ctx = loaded
+    }
+
+    /**
+     * Bebaskan native bila close() sudah dipanggil. NonCancellable wajib:
+     * bila coroutine dibatalkan, mutex.withLock biasa di finally langsung
+     * melempar CancellationException dan konteks native bocor ratusan MB.
+     */
+    private suspend fun freeIfClosed() {
+        if (!closed) return
+        withContext(NonCancellable) {
+            mutex.withLock { freeLocked() }
+        }
+    }
 
     private fun clean(raw: String): String = TranscriptCleaner.clean(raw)
 
     override fun close() {
-        if (closed) return
-        closed = true
+        synchronized(this) {
+            if (closed) return
+            closed = true
+        }
         // Tidak memblokir penghentian sesi: bila transkripsi masih berjalan,
-        // pembebasan diserahkan ke transcribe (lihat finally di atas).
+        // pembebasan diserahkan ke transcribe/warmUp (lihat finally di atas).
         if (mutex.tryLock()) {
             try {
                 freeLocked()

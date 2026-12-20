@@ -3,8 +3,12 @@ package id.notula.app.stt
 import android.content.Context
 import org.tensorflow.lite.Interpreter
 import java.io.Closeable
+import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.channels.Channels
+import java.nio.channels.FileChannel
+import java.util.Locale
 
 /**
  * Deteksi bunyi non-ucapan memakai YAMNet (AudioSet, 521 kelas) via LiteRT.
@@ -17,29 +21,32 @@ class SoundDetector(
     private val labelLang: String = "en"
 ) : Closeable {
 
-    private val labels: List<String> = context.assets.open("yamnet_labels.txt")
+    private val appCtx = context.applicationContext
+
+    private val labels: List<String> = appCtx.assets.open("yamnet_labels.txt")
         .bufferedReader().use { it.readLines() }.map { it.trim() }
 
-    private val labelsId: List<String>? = runCatching {
-        val id = context.assets.open("yamnet_labels_id.txt")
+    private val labelsId: List<String>? = try {
+        val id = appCtx.assets.open("yamnet_labels_id.txt")
             .bufferedReader().use { it.readLines() }.map { it.trim() }
         if (id.size == labels.size) {
+            // Hanya koreksi yang benar-benar bisa tampil: label ucapan
+            // ("speech", "babbling", dst) selalu disaring ignored().
             val fixes = mapOf(
-                "speech" to "suara",
-                "child speech, kid speaking" to "suara anak",
-                "speech synthesizer" to "suara sintetis",
-                "babbling" to "mengoceh",
                 "bellow" to "raungan"
             )
             id.mapIndexed { i, v ->
-                fixes[labels[i].lowercase()] ?: v
+                fixes[labels[i].lowercase(Locale.ROOT)] ?: v
             }
         } else null
-    }.getOrNull()
+    } catch (e: Exception) {
+        null
+    }
 
     private val interpreter: Interpreter
     private val inputSize: Int
-    private val scores: FloatArray
+    private val input1d: Boolean
+    private val output1d: Boolean
     private val inputArr: Array<FloatArray>
     private val outputArr: Array<FloatArray>
     private val ring: FloatArray
@@ -50,52 +57,112 @@ class SoundDetector(
     private val hop = 16_000 // ~1 detik (lebih ringan)
     private val cooldown = HashMap<String, Long>()
 
+    /** Menjaga feed() vs close() agar interpreter tidak dipakai setelah ditutup. */
+    private val lock = Any()
+    @Volatile private var closed = false
+
     init {
-        val bytes = context.assets.open("yamnet.tflite").use { it.readBytes() }
-        val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
-        buffer.put(bytes)
-        buffer.rewind()
-        interpreter = Interpreter(buffer)
-        inputSize = interpreter.getInputTensor(0).shape().last()
+        interpreter = Interpreter(loadModelBuffer())
+        val inputShape = interpreter.getInputTensor(0).shape()
         val outputShape = interpreter.getOutputTensor(0).shape()
-        scores = FloatArray(outputShape.last())
+        require(inputShape.isNotEmpty() && inputShape.last() > 0) {
+            "Shape input YAMNet tidak valid: ${inputShape.contentToString()}"
+        }
+        require(outputShape.isNotEmpty() && outputShape.last() > 0) {
+            "Shape output YAMNet tidak valid: ${outputShape.contentToString()}"
+        }
+        inputSize = inputShape.last()
+        // Dukung input 1D [15600] maupun 2D [1, 15600], dan output
+        // [521], [1, 521], maupun multi-frame [N, 521].
+        input1d = inputShape.size == 1
+        output1d = outputShape.size == 1
+        val outputFrames = if (outputShape.size >= 2) outputShape[0].coerceAtLeast(1) else 1
         inputArr = Array(1) { FloatArray(inputSize) }
-        outputArr = Array(1) { FloatArray(scores.size) }
+        outputArr = Array(outputFrames) { FloatArray(outputShape.last()) }
         ring = FloatArray(inputSize)
-        android.util.Log.d(
-            "SoundDetector",
-            "input=" + interpreter.getInputTensor(0).shape().contentToString() +
+        debugLog("SoundDetector") {
+            "input=" + inputShape.contentToString() +
                 " output=" + outputShape.contentToString() + " labels=" + labels.size
-        )
+        }
     }
 
-    /** Beri potongan PCM 16 kHz; kembalikan event (label, offset ms). */
-    fun feed(samples: ShortArray, offsetMs: Long): List<Pair<String, Long>> {
-        val events = ArrayList<Pair<String, Long>>(1)
-        for (s in samples) {
-            ring[pos] = s / 32768f
-            pos = (pos + 1) % inputSize
-            if (filled < inputSize) filled++
-            sinceRun++
-            if (sinceRun >= hop && filled >= inputSize) {
-                sinceRun = 0
-                runModel(offsetMs)?.let { events += it }
+    /**
+     * Muat model tanpa menggandakan RAM: memory-map aset bila tidak
+     * terkompresi; bila terkompresi, salin stream langsung ke direct buffer
+     * (tanpa ByteArray heap perantara).
+     */
+    private fun loadModelBuffer(): ByteBuffer {
+        try {
+            appCtx.assets.openFd("yamnet.tflite").use { fd ->
+                FileInputStream(fd.fileDescriptor).use { input ->
+                    return input.channel.map(
+                        FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength
+                    )
+                }
             }
+        } catch (e: Exception) {
+            // Aset terkompresi tidak bisa di-mmap; jatuh ke salinan stream.
+            debugLog("SoundDetector") { "mmap yamnet gagal, salin stream: ${e.message}" }
         }
-        return events
+        appCtx.assets.open("yamnet.tflite").use { stream ->
+            val size = stream.available()
+            require(size > 0) { "yamnet.tflite kosong" }
+            val buffer = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder())
+            Channels.newChannel(stream).use { channel ->
+                while (buffer.hasRemaining()) {
+                    if (channel.read(buffer) < 0) break
+                }
+            }
+            buffer.rewind()
+            return buffer
+        }
+    }
+
+    /**
+     * Beri potongan PCM 16 kHz; kembalikan event (label, offset ms).
+     * [offsetMs] adalah waktu awal potongan; event di dalam potongan
+     * panjang (>1 detik) mendapat timestamp sesuai posisi sampelnya.
+     */
+    fun feed(samples: ShortArray, offsetMs: Long): List<Pair<String, Long>> {
+        if (closed) return emptyList()
+        synchronized(lock) {
+            if (closed) return emptyList()
+            val events = ArrayList<Pair<String, Long>>(1)
+            for (i in samples.indices) {
+                ring[pos] = samples[i] / 32768f
+                pos = (pos + 1) % inputSize
+                if (filled < inputSize) filled++
+                sinceRun++
+                if (sinceRun >= hop && filled >= inputSize) {
+                    sinceRun = 0
+                    val eventMs = offsetMs + (i + 1) * 1000L / 16_000L
+                    runModel(eventMs)?.let { events += it }
+                }
+            }
+            return events
+        }
     }
 
     private fun runModel(offsetMs: Long): Pair<String, Long>? {
         for (i in 0 until inputSize) inputArr[0][i] = ring[(pos + i) % inputSize]
-        interpreter.run(inputArr, outputArr)
-        val scores = outputArr[0]
+        if (input1d && output1d) {
+            interpreter.run(inputArr[0], outputArr[0])
+        } else if (input1d) {
+            interpreter.run(inputArr[0], outputArr)
+        } else if (output1d) {
+            interpreter.run(inputArr, outputArr[0])
+        } else {
+            interpreter.run(inputArr, outputArr)
+        }
 
         var best = -1
         var bestScore = 0f
-        for (i in scores.indices) {
-            if (scores[i] > bestScore) {
-                bestScore = scores[i]
-                best = i
+        for (frame in outputArr) {
+            for (i in frame.indices) {
+                if (frame[i] > bestScore) {
+                    bestScore = frame[i]
+                    best = i
+                }
             }
         }
         if (best < 0 || bestScore < threshold) return null
@@ -103,9 +170,9 @@ class SoundDetector(
         if (ignored(raw)) return null
 
         val label = if (labelLang != "id") {
-            raw.substringBefore(',').trim().lowercase()
+            raw.substringBefore(',').trim().lowercase(Locale.ROOT)
         } else {
-            labelsId?.getOrNull(best)?.lowercase()?.takeIf { it.isNotBlank() }
+            labelsId?.getOrNull(best)?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }
                 ?: indonesian(raw)
         }
         val last = cooldown[label] ?: -10_000L
@@ -115,7 +182,7 @@ class SoundDetector(
     }
 
     private fun ignored(label: String): Boolean {
-        val l = label.lowercase()
+        val l = label.lowercase(Locale.ROOT)
         return l.startsWith("speech") ||
             l.startsWith("child speech") ||
             l.startsWith("conversation") ||
@@ -123,20 +190,24 @@ class SoundDetector(
             l.startsWith("babbling") ||
             l.startsWith("hubbub") ||
             l.startsWith("silence") ||
-            l.startsWith("inside, small room") ||
-            l == "speech synthesizer"
+            l.startsWith("inside, small room")
     }
 
     private fun indonesian(label: String): String {
-        val l = label.lowercase()
+        val l = label.lowercase(Locale.ROOT)
         MAP[l]?.let { return it }
-        // coba cocokkan kata kunci
-        MAP.entries.firstOrNull { l.contains(it.key) }?.let { return it.value }
+        // Cocokkan kata kunci terpanjang dulu dengan batas kata, agar
+        // "train horn" tidak cocok "rain" dan "infant" tidak cocok "fan".
+        MAP_PATTERNS.firstOrNull { it.first.containsMatchIn(l) }?.let { return it.second }
         return l
     }
 
     override fun close() {
-        runCatching { interpreter.close() }
+        synchronized(lock) {
+            if (closed) return
+            closed = true
+            try { interpreter.close() } catch (e: Exception) { /* abaikan */ }
+        }
     }
 
     companion object {
@@ -284,5 +355,11 @@ class SoundDetector(
             "television" to "televisi",
             "radio" to "radio"
         )
+    
+        /** Pola kata kunci MAP: terpanjang dulu, batas kata di kedua sisi. */
+        private val MAP_PATTERNS: List<Pair<Regex, String>> =
+            MAP.entries
+                .sortedByDescending { it.key.length }
+                .map { Regex("\\b" + Regex.escape(it.key) + "\\b") to it.value }
     }
 }

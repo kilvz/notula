@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +79,7 @@ import id.notula.app.ui.theme.VioletSoft
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import id.notula.app.core.UiStrings
 
 /**
@@ -99,70 +101,120 @@ fun LocalModelsCard(
     var modelsRev by remember { mutableIntStateOf(0) }
     var confirmQwenDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    var publicStorage by remember { mutableStateOf(ModelPaths.isPublicActive()) }
+    var publicStorage by remember { mutableStateOf(false) }
     var safScanMsg by remember { mutableStateOf<String?>(null) }
-    val captureStatus by id.notula.app.core.SessionBus.status.collectAsStateWithLifecycle()
-    val fileJob by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
-    val sessionBusy = captureStatus == id.notula.app.core.CaptureStatus.RUNNING ||
-        captureStatus == id.notula.app.core.CaptureStatus.STARTING ||
-        captureStatus == id.notula.app.core.CaptureStatus.STOPPING || fileJob.active
     // Operasi yang mengubah berkas model saat sesi berjalan bisa membuat
     // engine native crash (berkas dipakai/diganti). Minta berhenti dulu.
     fun guarded(action: () -> Unit) {
-        if (sessionBusy) {
+        if (id.notula.app.core.SessionGuard.isBusy()) {
             Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
         } else {
             action()
         }
     }
+    // Batalkan unduhan hanya bila model yang sedang diunduh memang sudah
+    // ditemukan terpasang di folder SAF (bukan model lain).
+    suspend fun cancelDownloadIfAdopted(found: Int) {
+        if (found <= 0) return
+        val downloadingId = progress.modelId
+        if (!progress.active || downloadingId.isBlank()) return
+        val adopted = withContext(Dispatchers.IO) {
+            runCatching { ModelManager.isInstalled(ctx, downloadingId) }.getOrDefault(false)
+        }
+        if (adopted) runCatching { ModelManager.cancel() }
+    }
     val safFolderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
-            runCatching {
-                ctx.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                )
-            }
-            History.prefs.update {
-                it.copy(storageChoice = "saf", storageTreeUri = uri.toString())
-            }
-            scope.launch {
-                val found = withContext(Dispatchers.IO) {
-                    runCatching { ModelPaths.adoptExistingSafModels(ctx) }.getOrDefault(0)
-                }
-                // Model sudah ada di folder: hentikan unduhan yang mungkin
-                // sudah berjalan ke penyimpanan internal.
-                if (found > 0) runCatching { ModelManager.cancel() }
-                modelsRev++
-                safScanMsg = if (found > 0) {
-                    UiText.modelsFoundSkipDownload(found)
+            if (id.notula.app.core.SessionGuard.isBusy()) {
+                Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+            } else {
+                val persisted = runCatching {
+                    ctx.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                }.isSuccess
+                if (!persisted) {
+                    Toast.makeText(ctx, UiText.safAccessLost, Toast.LENGTH_SHORT).show()
                 } else {
-                    UiText.folderNoModels
+                    History.prefs.update {
+                        it.copy(storageChoice = "saf", storageTreeUri = uri.toString())
+                    }
+                    scope.launch {
+                        val found = withContext(Dispatchers.IO) {
+                            runCatching { ModelPaths.adoptExistingSafModels(ctx) }.getOrDefault(0)
+                        }
+                        cancelDownloadIfAdopted(found)
+                        modelsRev++
+                        safScanMsg = if (found > 0) {
+                            UiText.modelsFoundSkipDownload(found)
+                        } else {
+                            UiText.folderNoModels
+                        }
+                    }
                 }
             }
-        }
-    }
-    val safFolderName = remember(prefs.storageTreeUri) {
-        prefs.storageTreeUri?.let { tree ->
-            runCatching {
-                DocumentFile.fromTreeUri(ctx, Uri.parse(tree))?.name
-            }.getOrNull()
         }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                publicStorage = ModelPaths.isPublicActive()
+                scope.launch {
+                    publicStorage = withContext(Dispatchers.IO) { ModelPaths.isPublicActive() }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
-    var verifying by remember { mutableStateOf(false) }
-    var verifyMsg by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        publicStorage = withContext(Dispatchers.IO) { ModelPaths.isPublicActive() }
+    }
+
+    // Semua cek I/O/IPC (DocumentFile, safAccessValid, isInstalled/hasPartial
+    // 8 model, Qwen, MemoryGuard) di IO; disegarkan saat unduhan selesai/
+    // mulai, model dihapus (modelsRev), atau lokasi penyimpanan berubah.
+    var uiState by remember { mutableStateOf(LocalModelsUiState()) }
+    LaunchedEffect(
+        modelsRev, progress.done, progress.active, progress.modelId,
+        qwen.done, qwen.active,
+        prefs.storageChoice, prefs.storageTreeUri, publicStorage
+    ) {
+        uiState = withContext(Dispatchers.IO) {
+            val folderName = prefs.storageTreeUri?.let { tree ->
+                runCatching { DocumentFile.fromTreeUri(ctx, Uri.parse(tree))?.name }.getOrNull()
+            }
+            val modelStates = LocalModels.ALL.associate { m ->
+                val installed = ModelManager.isInstalled(ctx, m.id)
+                val downloading = progress.active && progress.modelId == m.id
+                val partial = !installed && !downloading && ModelManager.hasPartial(ctx, m.id)
+                m.id to LocalModelUiState(
+                    installed = installed,
+                    partial = partial,
+                    partialBytes = if (partial) ModelManager.partialBytes(ctx, m.id) else 0L,
+                    canLoad = !installed || MemoryGuard.canLoad(ctx, m.id)
+                )
+            }
+            LocalModelsUiState(
+                safFolderName = folderName,
+                safAccessOk = if (prefs.storageChoice == "saf") {
+                    ModelPaths.safAccessValid(ctx)
+                } else true,
+                models = modelStates,
+                qwenInstalled = QwenManager.isInstalled(ctx),
+                qwenPartial = QwenManager.isPartial(ctx),
+                qwenVerified = QwenManager.isVerified(ctx),
+                qwenBytes = QwenManager.installedBytes(ctx),
+                qwenSupported = QwenManager.isSupported(ctx),
+                qwenArm64 = QwenManager.isArm64()
+            )
+        }
+    }
+    val safFolderName = uiState.safFolderName
 
     val recommended = remember(ctx) { LocalModels.recommended(ctx) }
     val profile = remember(ctx) { id.notula.app.core.DeviceDetect.profile(ctx) }
@@ -174,7 +226,7 @@ fun LocalModelsCard(
     ) {
         Text(
             when {
-                prefs.engine == Engine.QWEN && QwenManager.isInstalled(ctx) -> UiStrings.s181
+                prefs.engine == Engine.QWEN && uiState.qwenInstalled -> UiStrings.s181
                 prefs.engine == Engine.LOCAL -> UiText.activeEngineWhisper(
                     LocalModels.byId(prefs.localModelId)?.title ?: prefs.localModelId
                 )
@@ -258,14 +310,14 @@ fun LocalModelsCard(
                 subtitle = UiStrings.s070,
                 selected = prefs.storageChoice == "internal"
             ) {
-                History.prefs.update { it.copy(storageChoice = "internal") }
+                guarded { History.prefs.update { it.copy(storageChoice = "internal") } }
             }
             StorageChoiceRow(
                 title = UiStrings.s134,
                 subtitle = UiText.storageExternalRowSubtitle,
                 selected = prefs.storageChoice == "external"
             ) {
-                History.prefs.update { it.copy(storageChoice = "external") }
+                guarded { History.prefs.update { it.copy(storageChoice = "external") } }
             }
             StorageChoiceRow(
                 title = UiText.storageSafRowTitle,
@@ -273,12 +325,10 @@ fun LocalModelsCard(
                     ?: UiText.storageSafRowSubtitle,
                 selected = prefs.storageChoice == "saf"
             ) {
-                safFolderLauncher.launch(null)
+                guarded { safFolderLauncher.launch(null) }
             }
             if (prefs.storageChoice == "saf") {
-                val accessOk = remember(prefs.storageTreeUri, modelsRev) {
-                    ModelPaths.safAccessValid(ctx)
-                }
+                val accessOk = uiState.safAccessOk
                 Spacer(Modifier.height(6.dp))
                 if (!accessOk) {
                     Text(
@@ -295,14 +345,18 @@ fun LocalModelsCard(
                             .clip(RoundedCornerShape(9.dp))
                             .background(Mint.copy(alpha = 0.12f))
                             .clickable {
-                                scope.launch {
-                                    val found = withContext(Dispatchers.IO) {
-                                        runCatching { ModelPaths.adoptExistingSafModels(ctx) }.getOrDefault(0)
+                                guarded {
+                                    scope.launch {
+                                        val found = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                ModelPaths.adoptExistingSafModels(ctx)
+                                            }.getOrDefault(0)
+                                        }
+                                        cancelDownloadIfAdopted(found)
+                                        modelsRev++
+                                        safScanMsg = if (found > 0) UiText.modelsFound(found) else
+                                            UiText.noModelsInFolder
                                     }
-                                    if (found > 0) runCatching { ModelManager.cancel() }
-                                    modelsRev++
-                                    safScanMsg = if (found > 0) UiText.modelsFound(found) else
-                                        UiText.noModelsInFolder
                                 }
                             }
                             .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -348,8 +402,10 @@ fun LocalModelsCard(
                 .clip(RoundedCornerShape(10.dp))
                 .background(Mint.copy(alpha = 0.10f))
                 .clickable {
-                    History.prefs.update {
-                        it.copy(engine = Engine.LOCAL, localModelId = recommended.id, autoModel = false)
+                    guarded {
+                        History.prefs.update {
+                            it.copy(engine = Engine.LOCAL, localModelId = recommended.id, autoModel = false)
+                        }
                     }
                 }
                 .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -375,7 +431,7 @@ fun LocalModelsCard(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "${progress.downloaded / 1024 / 1024} / ${progress.total / 1024 / 1024} MB · ${progress.modelId}",
+                "${mbText(progress.downloaded)} / ${mbText(progress.total)} MB · ${progress.modelId}",
                 color = TextLow, fontSize = 10.sp
             )
         }
@@ -392,15 +448,14 @@ fun LocalModelsCard(
 
         // ---------------- daftar model Whisper ----------------
         LocalModels.ALL.forEach { m ->
-            val installed = remember(m.id, modelsRev, progress.done) {
-                ModelManager.isInstalled(ctx, m.id)
-            }
+            val modelState = uiState.models[m.id] ?: LocalModelUiState()
+            val installed = modelState.installed
             val downloading = progress.active && progress.modelId == m.id
             val selected = installed && prefs.engine == Engine.LOCAL &&
                 prefs.localModelId == m.id && !prefs.autoModel
             val corrupt = prefs.corruptModels.contains(m.id)
             val verified = prefs.verifiedModels.contains(m.id)
-            val partial = !installed && !downloading && ModelManager.hasPartial(ctx, m.id)
+            val partial = modelState.partial && !downloading
 
             Row(
                 Modifier
@@ -412,10 +467,13 @@ fun LocalModelsCard(
                     RadioButton(
                         selected = selected,
                         onClick = {
-                            History.prefs.update {
-                                it.copy(engine = Engine.LOCAL, localModelId = m.id, autoModel = false)
+                            guarded {
+                                History.prefs.update {
+                                    it.copy(engine = Engine.LOCAL, localModelId = m.id, autoModel = false)
+                                }
                             }
                         },
+                        enabled = installed && !downloading,
                         colors = RadioButtonDefaults.colors(
                             selectedColor = Violet,
                             unselectedColor = TextLow
@@ -433,8 +491,10 @@ fun LocalModelsCard(
                         .combinedClickable(
                             enabled = installed && !downloading,
                             onClick = {
-                                History.prefs.update {
-                                    it.copy(engine = Engine.LOCAL, localModelId = m.id, autoModel = false)
+                                guarded {
+                                    History.prefs.update {
+                                        it.copy(engine = Engine.LOCAL, localModelId = m.id, autoModel = false)
+                                    }
                                 }
                             },
                             onLongClick = { if (installed && !downloading) guarded { deleteRequest = m } }
@@ -466,11 +526,11 @@ fun LocalModelsCard(
                         Text(UiStrings.s343, color = Mint, fontSize = 9.5.sp)
                     } else if (partial) {
                         Text(
-                            UiText.partialDownload(ModelManager.partialBytes(ctx, m.id) / 1024 / 1024),
+                            UiText.partialDownload(mbCeil(modelState.partialBytes)),
                             color = Amber, fontSize = 10.sp
                         )
                     }
-                    if (installed && !MemoryGuard.canLoad(ctx, m.id)) {
+                    if (installed && !modelState.canLoad) {
                         Text(UiStrings.s245, color = Coral, fontSize = 10.sp)
                     }
                     if (downloading) {
@@ -486,7 +546,7 @@ fun LocalModelsCard(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "${(progress.fraction * 100).toInt()}% · ${progress.downloaded / 1024 / 1024} MB",
+                            "${(progress.fraction * 100).toInt()}% · ${mbText(progress.downloaded)} MB",
                             color = VioletSoft, fontSize = 10.5.sp
                         )
                     }
@@ -554,10 +614,10 @@ fun LocalModelsCard(
         }
 
         // ---------------- Qwen3-ASR sebagai salah satu pilihan model ----------------
-        val qwenInstalled = QwenManager.isInstalled(ctx)
-        val qwenPartial = QwenManager.isPartial(ctx)
+        val qwenInstalled = uiState.qwenInstalled
+        val qwenPartial = uiState.qwenPartial
         val qwenCorrupt = prefs.corruptModels.contains("qwen")
-        val qwenVerified = prefs.verifiedModels.contains("qwen") || QwenManager.isVerified(ctx)
+        val qwenVerified = prefs.verifiedModels.contains("qwen") || uiState.qwenVerified
         val qwenSelected = prefs.engine == Engine.QWEN && qwenInstalled
         Row(
             Modifier
@@ -567,7 +627,7 @@ fun LocalModelsCard(
         ) {
             RadioButton(
                 selected = qwenSelected,
-                onClick = { History.prefs.update { it.copy(engine = Engine.QWEN) } },
+                onClick = { guarded { History.prefs.update { it.copy(engine = Engine.QWEN) } } },
                 enabled = qwenInstalled,
                 colors = RadioButtonDefaults.colors(selectedColor = Amber, unselectedColor = TextLow),
                 modifier = Modifier.size(36.dp)
@@ -606,14 +666,11 @@ fun LocalModelsCard(
                 } else if (qwenVerified && qwenInstalled) {
                     Text(UiStrings.s343, color = Mint, fontSize = 9.5.sp)
                 }
-                if (qwenSelected) {
-                    // badge AKTIF sudah ditampilkan di atas
-                }
                 if (!qwenInstalled) {
-                    val mb = QwenManager.installedBytes(ctx) / 1024 / 1024
+                    val mb = mbCeil(uiState.qwenBytes)
                     Text(
-                        UiText.qwenProgress(mb, QwenManager.totalBytes / 1024 / 1024, mb > 0),
-                        color = if (mb > 0) Amber else TextLow, fontSize = 10.sp
+                        UiText.qwenProgress(mb, mbCeil(QwenManager.totalBytes), uiState.qwenBytes > 0),
+                        color = if (uiState.qwenBytes > 0) Amber else TextLow, fontSize = 10.sp
                     )
                 }
             }
@@ -641,7 +698,7 @@ fun LocalModelsCard(
                         .clickable { guarded { confirmQwenDelete = true } }
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
-                QwenManager.isSupported(ctx) -> Text(
+                uiState.qwenSupported -> Text(
                     if (qwenPartial) UiStrings.s150 else UiStrings.s321,
                     color = Amber, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
@@ -651,7 +708,7 @@ fun LocalModelsCard(
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
                 else -> Text(
-                    if (!QwenManager.isArm64()) UiStrings.s054 else UiStrings.s244,
+                    if (!uiState.qwenArm64) UiStrings.s054 else UiStrings.s244,
                     color = TextLow, fontSize = 10.5.sp
                 )
             }
@@ -671,7 +728,7 @@ fun LocalModelsCard(
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "${qwen.downloaded / 1024 / 1024} / ${qwen.total / 1024 / 1024} MB" +
+                    "${mbText(qwen.downloaded)} / ${mbText(qwen.total)} MB" +
                         if (qwen.currentFile.isNotBlank()) " · ${qwen.currentFile}" else "",
                     color = TextLow, fontSize = 10.sp, modifier = Modifier.weight(1f)
                 )
@@ -683,7 +740,17 @@ fun LocalModelsCard(
         }
         if (qwen.error != null) {
             Spacer(Modifier.height(4.dp))
-            Text(qwen.error ?: "", color = Coral, fontSize = 10.5.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(qwen.error ?: "", color = Coral, fontSize = 10.5.sp, modifier = Modifier.weight(1f))
+                Text(
+                    UiStrings.s315, color = VioletSoft, fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { QwenManager.clearMessage() }
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                )
+            }
         }
 
         Spacer(Modifier.height(6.dp))
@@ -693,7 +760,7 @@ fun LocalModelsCard(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .clickable { onPickModel() }
+                .clickable { guarded { onPickModel() } }
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -710,7 +777,17 @@ fun LocalModelsCard(
         }
         if (progress.error != null) {
             Spacer(Modifier.height(6.dp))
-            Text(progress.error ?: "", color = Coral, fontSize = 11.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(progress.error ?: "", color = Coral, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                Text(
+                    UiStrings.s315, color = VioletSoft, fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { ModelManager.clearMessage() }
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                )
+            }
         }
 
     }
@@ -724,21 +801,41 @@ fun LocalModelsCard(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    ModelManager.delete(ctx, target.id)
-                    if (prefs.localModelId == target.id || prefs.bestModelId == target.id) {
-                        val next = LocalModels.ALL.firstOrNull {
-                            it.id != target.id && ModelManager.isInstalled(ctx, it.id)
-                        }?.id
-                        History.prefs.update {
-                            it.copy(
-                                localModelId = next ?: it.localModelId,
-                                bestModelId = if (it.bestModelId == target.id) null else it.bestModelId,
-                                autoModel = false
-                            )
+                    if (id.notula.app.core.SessionGuard.isBusy()) {
+                        Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+                    } else {
+                        deleteRequest = null
+                        scope.launch {
+                            // Prefs hanya diubah bila berkas benar-benar terhapus
+                            // (delete() bisa early-return, mis. sesi mulai berjalan).
+                            val deleted = withContext(Dispatchers.IO) {
+                                ModelManager.delete(ctx, target.id)
+                                !ModelManager.isInstalled(ctx, target.id)
+                            }
+                            if (deleted) {
+                                val next = withContext(Dispatchers.IO) {
+                                    LocalModels.ALL.firstOrNull {
+                                        it.id != target.id && ModelManager.isInstalled(ctx, it.id)
+                                    }?.id
+                                }
+                                History.prefs.update {
+                                    it.copy(
+                                        localModelId = if (it.localModelId == target.id) {
+                                            next ?: recommended.id
+                                        } else it.localModelId,
+                                        bestModelId = if (it.bestModelId == target.id) {
+                                            null
+                                        } else it.bestModelId,
+                                        autoModel = if (
+                                            it.localModelId == target.id ||
+                                            it.bestModelId == target.id
+                                        ) false else it.autoModel
+                                    )
+                                }
+                            }
+                            modelsRev++
                         }
                     }
-                    deleteRequest = null
-                    modelsRev++
                 }) { Text(UiStrings.s099, color = Coral) }
             },
             dismissButton = {
@@ -755,11 +852,21 @@ fun LocalModelsCard(
             text = { Text(UiStrings.s046) },
             confirmButton = {
                 TextButton(onClick = {
-                    QwenManager.delete(ctx)
-                    if (prefs.engine == Engine.QWEN) {
-                        History.prefs.update { it.copy(engine = Engine.LOCAL) }
+                    if (id.notula.app.core.SessionGuard.isBusy()) {
+                        Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+                    } else {
+                        confirmQwenDelete = false
+                        scope.launch {
+                            val deleted = withContext(Dispatchers.IO) {
+                                QwenManager.delete(ctx)
+                                !QwenManager.isInstalled(ctx)
+                            }
+                            if (deleted && prefs.engine == Engine.QWEN) {
+                                History.prefs.update { it.copy(engine = Engine.LOCAL) }
+                            }
+                            modelsRev++
+                        }
                     }
-                    confirmQwenDelete = false
                 }) { Text(UiStrings.s099, color = Coral) }
             },
             dismissButton = {
@@ -807,3 +914,32 @@ private fun StorageChoiceRow(
     }
     Spacer(Modifier.height(6.dp))
 }
+
+/** Snapshot status model dari IO agar komposisi tidak menyentuh disk/SAF/IPC. */
+private data class LocalModelUiState(
+    val installed: Boolean = false,
+    val partial: Boolean = false,
+    val partialBytes: Long = 0L,
+    val canLoad: Boolean = true
+)
+
+private data class LocalModelsUiState(
+    val safFolderName: String? = null,
+    val safAccessOk: Boolean = true,
+    val models: Map<String, LocalModelUiState> = emptyMap(),
+    val qwenInstalled: Boolean = false,
+    val qwenPartial: Boolean = false,
+    val qwenVerified: Boolean = false,
+    val qwenBytes: Long = 0L,
+    // true sampai snapshot pertama tiba: jangan tampilkan peringatan RAM palsu.
+    val qwenSupported: Boolean = true,
+    val qwenArm64: Boolean = true
+)
+
+/** MB satu desimal: unduhan <1 MB / total 0 tidak lagi tampil "0 / 0 MB". */
+private fun mbText(bytes: Long): String =
+    String.format(Locale.US, "%.1f", bytes.coerceAtLeast(0L) / 1048576.0)
+
+/** MB bulat ke atas untuk label yang menerima Long (0 tetap 0). */
+private fun mbCeil(bytes: Long): Long =
+    if (bytes <= 0L) 0L else (bytes + 1048575L) / 1048576L

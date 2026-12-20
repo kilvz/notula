@@ -2,7 +2,12 @@ package id.notula.app.overlay
 
 import id.notula.app.core.UiText
 import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
+import android.content.pm.ServiceInfo
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -29,13 +34,18 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import id.notula.app.MainActivity
 import id.notula.app.R
 import id.notula.app.core.CaptureMode
 import id.notula.app.core.CaptureStatus
+import id.notula.app.core.Engine
+import id.notula.app.core.EngineResolver
 import id.notula.app.core.History
+import id.notula.app.core.SessionGuard
 import id.notula.app.core.Prefs
 import id.notula.app.core.SessionBus
 import id.notula.app.service.CaptureService
@@ -48,7 +58,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 object OverlayState {
     val active = MutableStateFlow(false)
@@ -62,22 +71,31 @@ object OverlayState {
 class OverlayService : Service() {
 
     companion object {
+        private const val CHANNEL_ID = "overlay"
+        private const val NOTIF_ID = 42
+
         fun start(context: Context) {
+            // FGS specialUse: overlay harus bertahan di atas aplikasi lain.
+            // Izin SYSTEM_ALERT_WINDOW memberi pengecualian start FGS dari
+            // latar belakang (Android 12+).
             runCatching {
-                context.startService(Intent(context, OverlayService::class.java))
+                val i = Intent(context, OverlayService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(i)
+                } else {
+                    context.startService(i)
+                }
             }.onFailure { t ->
-                // Android 12+ melarang startService dari latar belakang.
                 android.util.Log.w("OverlayService", "start ditolak: ${t.message}")
             }
         }
 
         fun stop(context: Context) {
+            // stopService, BUKAN startService("stop"): yang terakhir justru
+            // membuat service + view bila sedang mati, dan ditolak dari latar.
+            runCatching { History.prefs.update { it.copy(overlayEnabled = false) } }
             runCatching {
-                context.startService(
-                    Intent(context, OverlayService::class.java).apply { action = "stop" }
-                )
-            }.onFailure { t ->
-                android.util.Log.w("OverlayService", "stop ditolak: ${t.message}")
+                context.stopService(Intent(context, OverlayService::class.java))
             }
         }
     }
@@ -97,12 +115,21 @@ class OverlayService : Service() {
     private var expanded = false
     private var panelWidthPx = 0
     private var panelHeightPx = 0
+    private var pendingLayout: Runnable? = null
+    private var lastStyleKey: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        createChannel()
+        // Wajib sebelum apa pun: intent datang lewat startForegroundService().
+        if (!startForegroundCompat()) {
+            stopSelf()
+            return
+        }
         if (!Settings.canDrawOverlays(this)) {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
@@ -112,23 +139,39 @@ class OverlayService : Service() {
             prefs.overlayWidth else dp(300)
         panelHeightPx = if (prefs.overlayHeight > dp(70)) prefs.overlayHeight else 0
 
-        build()
+        if (!build()) {
+            OverlayState.active.value = false
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
         OverlayState.active.value = true
 
         scope.launch {
-            combine(SessionBus.lines, SessionBus.interim, SessionBus.statusText) { a, b, c ->
-                Triple(a, b, c)
-            }.collect { withContext(Dispatchers.Main) { runCatching { render() } } }
+            combine(
+                SessionBus.lines, SessionBus.interim,
+                SessionBus.statusText, SessionBus.status
+            ) { a, b, c, d -> listOf(a, b, c, d) }
+                .collect { runCatching { render() } }
         }
         scope.launch {
-            SessionBus.status.collect { st ->
-                withContext(Dispatchers.Main) { updateRecButton(st) }
-            }
+            SessionBus.status.collect { st -> updateRecButton(st) }
         }
         scope.launch {
             History.prefs.state.collect { p ->
                 prefs = p
-                withContext(Dispatchers.Main) { runCatching { applyStyle() } }
+                // Hanya gaya overlay yang memicu applyStyle; perubahan prefs
+                // lain (termasuk posisi hasil drag) tidak me-render ulang.
+                val key = listOf(
+                    p.overlayFontId, p.overlayFontSize, p.overlayFontWeight,
+                    p.overlayTextColor, p.overlayCenter, p.overlayBgColor,
+                    p.overlayBgAlpha, p.overlayBubbleAlpha, p.overlayLines,
+                    p.overlayWidth, p.overlayHeight
+                ).joinToString("|")
+                if (key != lastStyleKey) {
+                    lastStyleKey = key
+                    runCatching { applyStyle() }
+                }
             }
         }
     }
@@ -136,15 +179,78 @@ class OverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "stop") {
             History.prefs.update { it.copy(overlayEnabled = false) }
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
-        return START_STICKY
+        // startForeground sudah dipanggil di onCreate; panggil lagi agar
+        // startForegroundService() berulang tetap memenuhi kewajiban FGS.
+        startForegroundCompat()
+        return START_NOT_STICKY
+    }
+
+    private fun startForegroundCompat(): Boolean {
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else 0
+        return runCatching {
+            ServiceCompat.startForeground(this, NOTIF_ID, buildNotification(), type)
+        }.isSuccess
+    }
+
+    private fun buildNotification(): Notification {
+        val open = PendingIntent.getActivity(
+            this, 3,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_wave)
+            .setContentTitle(UiText.overlayTapRec)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setSilent(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .build()
+    }
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        CHANNEL_ID, "Overlay", NotificationManager.IMPORTANCE_LOW
+                    ).apply { setShowBadge(false) }
+                )
+            }
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Rotasi: jepit posisi ke layar baru agar bubble tidak hilang.
+        val p = params ?: return
+        clampPosition(p)
+        runCatching { wm.updateViewLayout(root, p) }
+        layoutPanel()
+    }
+
+    private fun clampPosition(p: WindowManager.LayoutParams) {
+        val metrics = resources.displayMetrics
+        val w = if (expanded) maxOf(panelWidthPx, dp(44)) else dp(44)
+        val h = dp(44) + if (expanded) {
+            (if (panelHeightPx > 0) panelHeightPx else dp(120)) + dp(6)
+        } else 0
+        p.x = p.x.coerceIn(0, maxOf(0, metrics.widthPixels - w))
+        p.y = p.y.coerceIn(0, maxOf(0, metrics.heightPixels - h))
     }
 
     // ------------------------------------------------------------------ build
 
-    private fun build() {
+    private fun build(): Boolean {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.START
@@ -155,7 +261,7 @@ class OverlayService : Service() {
             val size = dp(44)
             layoutParams = LinearLayout.LayoutParams(size, size)
             background = circleBackground()
-            contentDescription = "Notula captions"
+            contentDescription = UiText.overlayTapRec
         }
         val icon = ImageView(this).apply {
             setImageResource(R.drawable.ic_stat_wave)
@@ -198,6 +304,7 @@ class OverlayService : Service() {
         fun tool(label: String, size: Float = 11.5f, action: () -> Unit): TextView =
             TextView(this).apply {
                 text = label
+                contentDescription = label
                 setTextColor(Color.parseColor("#B9A6FF"))
                 textSize = size
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -206,21 +313,30 @@ class OverlayService : Service() {
             }
 
         header.addView(tool("A−") {
-            History.prefs.update { it.copy(overlayFontSize = (prefs.overlayFontSize - 2f).coerceAtLeast(10f)) }
+            History.prefs.update {
+                it.copy(overlayFontSize = (it.overlayFontSize - 2f).coerceAtLeast(10f))
+            }
         })
         header.addView(tool("A+") {
-            History.prefs.update { it.copy(overlayFontSize = (prefs.overlayFontSize + 2f).coerceAtMost(40f)) }
+            History.prefs.update {
+                it.copy(overlayFontSize = (it.overlayFontSize + 2f).coerceAtMost(40f))
+            }
         })
         header.addView(tool("Aa", 10.5f) {
             val choices = Fonts.choices
-            val idx = choices.indexOfFirst { it.id == prefs.overlayFontId }
-            val next = choices[(idx + 1).coerceAtLeast(0) % choices.size]
-            History.prefs.update { it.copy(overlayFontId = next.id) }
-            Toast.makeText(this, "Font: ${next.title}", Toast.LENGTH_SHORT).show()
+            var nextTitle = ""
+            History.prefs.update {
+                val idx = choices.indexOfFirst { c -> c.id == it.overlayFontId }
+                val next = choices[(idx + 1).coerceAtLeast(0) % choices.size]
+                nextTitle = next.title
+                it.copy(overlayFontId = next.id)
+            }
+            Toast.makeText(this, nextTitle, Toast.LENGTH_SHORT).show()
         })
 
         val rec = TextView(this).apply {
             text = "REC"
+            contentDescription = "REC"
             setTextColor(Color.parseColor("#6EE7C8"))
             textSize = 9.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -237,6 +353,7 @@ class OverlayService : Service() {
 
         val close = TextView(this).apply {
             text = "×"
+            contentDescription = "×"
             setTextColor(Color.parseColor("#8B8AA6"))
             textSize = 18f
             setPadding(dp(7), 0, dp(2), 0)
@@ -281,6 +398,7 @@ class OverlayService : Service() {
 
         val grip = TextView(this).apply {
             text = "◢"
+            contentDescription = "◢"
             setTextColor(Color.parseColor("#7C7B96"))
             textSize = 15f
             alpha = 0.7f
@@ -310,19 +428,23 @@ class OverlayService : Service() {
             y = if (prefs.overlayY > 0) prefs.overlayY else dp(180)
         }
         params = p
+        clampPosition(p)
 
         attachDrag(circle, onTap = { togglePanel() }, onLongPress = { toggleRecording() })
+        // Panel juga bisa diseret lewat header (sesuai instruksi UI);
+        // tombol di header tetap menerima sentuhannya sendiri.
+        attachDrag(header)
 
         val added = runCatching { wm.addView(container, p) }
         if (added.isFailure) {
             android.util.Log.w("OverlayService", "addView gagal: ${added.exceptionOrNull()?.message}")
-            stopSelf()
-            return
+            return false
         }
         root = container
 
         applyStyle()
         render()
+        return true
     }
 
     // ------------------------------------------------------------------ panel
@@ -434,28 +556,22 @@ class OverlayService : Service() {
             if (panelHeightPx <= 0) layoutPanel()
             return
         }
-        sv.viewTreeObserver.addOnGlobalLayoutListener(
-            object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
-                override fun onGlobalLayout() {
-                    sv.viewTreeObserver.removeOnGlobalLayoutListener(this)
-                    if (panelHeightPx <= 0) layoutPanel()
-                    sv.viewTreeObserver.addOnGlobalLayoutListener(
-                        object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
-                            override fun onGlobalLayout() {
-                                sv.viewTreeObserver.removeOnGlobalLayoutListener(this)
-                                when {
-                                    toTop -> sv.scrollTo(0, 0)
-                                    stickToBottom -> sv.scrollTo(
-                                        0, sv.getChildAt(0)?.height ?: Int.MAX_VALUE
-                                    )
-                                }
-                            }
-                        }
+        // Satu runnable tertunda saja: listener global-layout lama menumpuk
+        // di setiap render interim dan memicu kaskade requestLayout/IPC.
+        pendingLayout?.let { sv.removeCallbacks(it) }
+        val r = Runnable {
+            if (panelHeightPx <= 0) layoutPanel()
+            sv.post {
+                when {
+                    toTop -> sv.scrollTo(0, 0)
+                    stickToBottom -> sv.scrollTo(
+                        0, sv.getChildAt(0)?.height ?: Int.MAX_VALUE
                     )
-                    sv.requestLayout()
                 }
             }
-        )
+        }
+        pendingLayout = r
+        sv.post(r)
     }
 
     private fun makeResizable(card: LinearLayout, grip: View) {
@@ -553,7 +669,7 @@ class OverlayService : Service() {
 
         view.setOnTouchListener { _, event ->
             val p = params ?: return@setOnTouchListener false
-            when (event.action) {
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startX = p.x
                     startY = p.y
@@ -569,7 +685,13 @@ class OverlayService : Service() {
                     if (kotlin.math.abs(dx) > dp(5) || kotlin.math.abs(dy) > dp(5)) moved = true
                     p.x = startX + dx
                     p.y = startY + dy
+                    clampPosition(p)
                     runCatching { wm.updateViewLayout(root, p) }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (moved) savePosition()
+                    moved = false
                     true
                 }
                 MotionEvent.ACTION_UP -> {
@@ -630,6 +752,15 @@ class OverlayService : Service() {
 
     private fun applyStyle() {
         val caption = captionView ?: return
+        // Ukuran dari Pengaturan diterapkan ke overlay yang sedang terbuka.
+        if (prefs.overlayWidth in dp(200)..(resources.displayMetrics.widthPixels - dp(24))) {
+            panelWidthPx = prefs.overlayWidth
+        }
+        panelHeightPx = if (prefs.overlayHeight > dp(70)) prefs.overlayHeight else 0
+        (panel?.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            lp.width = panelWidthPx
+            panel?.layoutParams = lp
+        }
         caption.typeface = fontTypeface(prefs.overlayFontId, prefs.overlayFontWeight)
         caption.textSize = prefs.overlayFontSize.coerceIn(10f, 40f)
         caption.setTextColor(prefs.overlayTextColor)
@@ -677,7 +808,7 @@ class OverlayService : Service() {
         }
 
         caption.setTextColor(prefs.overlayTextColor)
-        lines.forEach { line ->
+        lines.forEachIndexed { idx, line ->
             val start = sb.length
             if (prefs.overlayShowTime) {
                 sb.append(Fmt.duration(line.offsetMs)).append("  ")
@@ -699,7 +830,7 @@ class OverlayService : Service() {
             } else {
                 sb.append(line.text)
             }
-            if (line != lines.last()) sb.append("\n")
+            if (idx < lines.lastIndex) sb.append("\n")
         }
         if (interim.isNotBlank()) {
             if (lines.isNotEmpty()) sb.append("\n")
@@ -729,27 +860,48 @@ class OverlayService : Service() {
     }
 
     private fun toggleRecording() {
-        val running = SessionBus.status.value == CaptureStatus.RUNNING ||
-            SessionBus.status.value == CaptureStatus.STARTING
-        if (SessionBus.status.value == CaptureStatus.STOPPING) return
-        if (running) {
+        val status = SessionBus.status.value
+        if (status == CaptureStatus.STOPPING) return
+        if (status == CaptureStatus.RUNNING || status == CaptureStatus.STARTING) {
             CaptureService.stop(this)
             return
         }
+        // Transkripsi berkas sedang jalan: jangan tabrak sesi live.
+        if (SessionGuard.isBusy()) {
+            Toast.makeText(this, UiText.busyWaiting, Toast.LENGTH_SHORT).show()
+            return
+        }
         val p = History.prefs.prefs
-        if (p.mode != CaptureMode.MIC) {
+        val choice = EngineResolver.resolve(this, p)
+        if (p.mode != CaptureMode.MIC || choice.engine == Engine.ANDROID &&
+            p.mode != CaptureMode.MIC
+        ) {
+            // Audio aplikasi butuh prompt MediaProjection dari aplikasi.
             Toast.makeText(this, UiText.overlayOpenForAudioPermission, Toast.LENGTH_SHORT).show()
-            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            runCatching {
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
             return
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
             Toast.makeText(this, UiText.micPermissionMissing, Toast.LENGTH_SHORT).show()
-            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            runCatching {
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
             return
         }
-        CaptureService.start(this)
+        runCatching { CaptureService.start(this) }
+            .onFailure {
+                Toast.makeText(this, UiText.overlayFailed, Toast.LENGTH_SHORT).show()
+            }
     }
 
     private fun overlayType(): Int =
@@ -762,8 +914,21 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         OverlayState.active.value = false
-        root?.let { runCatching { wm.removeView(it) } }
+        pendingLayout?.let { captionScroll?.removeCallbacks(it) }
+        pendingLayout = null
+        panel?.animate()?.cancel()
+        bubble?.animate()?.cancel()
+        root?.let { r ->
+            if (::wm.isInitialized) runCatching { wm.removeViewImmediate(r) }
+        }
         root = null
+        bubble = null
+        panel = null
+        captionView = null
+        captionScroll = null
+        dotView = null
+        recButton = null
+        params = null
         scope.cancel()
         super.onDestroy()
     }

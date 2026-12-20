@@ -2,7 +2,7 @@ package id.notula.app.ui
 
 import id.notula.app.core.UiText
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,12 +39,13 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -57,10 +59,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -82,7 +83,6 @@ import id.notula.app.ui.theme.TextMid
 import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
 import id.notula.app.util.Fmt
-import kotlin.math.abs
 import kotlin.math.sin
 import id.notula.app.core.UiStrings
 
@@ -127,13 +127,16 @@ fun NotulaBackground(content: @Composable () -> Unit) {
 
 @Composable
 fun LiveDot(active: Boolean, color: Color = Mint, size: Dp = 9.dp) {
-    val transition = rememberInfiniteTransition(label = "dot")
-    val pulse by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-        label = "pulse"
-    )
+    // Transisi tak berujung hanya saat aktif; saat diam tidak ada animasi berjalan.
+    val pulse = if (active) {
+        val transition = rememberInfiniteTransition(label = "dot")
+        transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+            label = "pulse"
+        ).value
+    } else 0.5f
     Box(
         Modifier
             .size(size)
@@ -202,7 +205,7 @@ fun Waveform(active: Boolean, modifier: Modifier = Modifier, color: Color = Mint
     val levels = remember { FloatArray(bars) }
     val shown = remember { FloatArray(bars) }
     val frame = remember { androidx.compose.runtime.mutableLongStateOf(0L) }
-    var clock = 0f
+    var clock by remember { mutableFloatStateOf(0f) }
 
     // Selama merekam, gambar ulang tiap frame (~60 fps) dari level audio terbaru
     // (ring buffer SessionBus): bar bergerak mengikuti suara tanpa delay, dan
@@ -276,8 +279,6 @@ fun Waveform(active: Boolean, modifier: Modifier = Modifier, color: Color = Mint
     }
 }
 
-private fun DrawScope.bar() = Unit
-
 @Composable
 fun RecordButton(recording: Boolean, busy: Boolean = false, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
@@ -306,12 +307,12 @@ fun RecordButton(recording: Boolean, busy: Boolean = false, onClick: () -> Unit)
                 Brush.linearGradient(
                     listOf(
                         ring.copy(alpha = if (recording) glow else 0.55f),
-                        Mint.copy(alpha = if (recording) 0.35f else 0.35f)
+                        Mint.copy(alpha = 0.35f)
                     )
                 )
             )
             .padding(5.dp)
-            .clickable(interactionSource = source, indication = null, onClick = onClick),
+            .clickable(interactionSource = source, indication = null, enabled = !busy, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Box(
@@ -363,7 +364,8 @@ fun ModeChips(selected: CaptureMode, enabled: Boolean = true, onSelect: (Capture
                         if (active) Violet.copy(alpha = 0.6f) else Color.Transparent,
                         RoundedCornerShape(13.dp)
                     )
-                    .clickable(enabled = enabled) { onSelect(mode) }
+                    .heightIn(min = 48.dp)
+                    .clickable(enabled = enabled, role = Role.Button) { onSelect(mode) }
                     .padding(vertical = 9.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -372,7 +374,8 @@ fun ModeChips(selected: CaptureMode, enabled: Boolean = true, onSelect: (Capture
                     color = if (active) VioletSoft else TextMid,
                     fontSize = 12.5.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -395,7 +398,7 @@ fun SourceBadge(text: String, icon: ImageBitmap? = null, color: Color = Mint) {
             Icon(Icons.Rounded.GraphicEq, null, tint = color, modifier = Modifier.size(12.dp))
             Spacer(Modifier.width(4.dp))
         }
-        Text(text, color = color, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(text, color = color, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -414,13 +417,13 @@ fun SpeakerBadge(
         Modifier
             .clip(RoundedCornerShape(50))
             .background(color.copy(alpha = 0.10f))
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .then(if (onClick != null) Modifier.heightIn(min = 40.dp).clickable(role = Role.Button) { onClick() } else Modifier)
             .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(Icons.Rounded.Person, null, tint = color, modifier = Modifier.size(11.dp))
         Spacer(Modifier.width(4.dp))
-        Text(name, color = color, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(name, color = color, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -444,10 +447,10 @@ fun TranscriptRow(
             Text(
                 line.text,
                 color = TextMid,
-                fontSize = (prefs.fontSize * 0.8f).sp,
+                fontSize = (prefs.fontSize.coerceIn(10f, 40f) * 0.8f).sp,
                 fontFamily = Fonts.family(prefs.fontId),
                 fontStyle = FontStyle.Italic,
-                letterSpacing = prefs.letterSpacing.sp
+                letterSpacing = prefs.letterSpacing.coerceIn(-0.5f, 2.5f).sp
             )
             Spacer(Modifier.width(8.dp))
             Text(Fmt.duration(line.offsetMs), color = TextLow, fontSize = 9.sp)
@@ -455,7 +458,9 @@ fun TranscriptRow(
         return
     }
     AnimatedVisibility(
-        visible = true,
+        visibleState = remember(line.id) {
+            MutableTransitionState(false).apply { targetState = true }
+        },
         enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 3 }
     ) {
         Column(
@@ -500,11 +505,11 @@ fun TranscriptRow(
             Text(
                 text = line.text,
                 color = TextHigh,
-                fontSize = prefs.fontSize.sp,
+                fontSize = prefs.fontSize.coerceIn(10f, 40f).sp,
                 fontFamily = Fonts.family(prefs.fontId),
-                fontWeight = FontWeight(prefs.fontWeight),
-                letterSpacing = prefs.letterSpacing.sp,
-                lineHeight = (prefs.fontSize * prefs.lineHeight).sp
+                fontWeight = FontWeight(prefs.fontWeight.coerceIn(100, 900)),
+                letterSpacing = prefs.letterSpacing.coerceIn(-0.5f, 2.5f).sp,
+                lineHeight = (prefs.fontSize.coerceIn(10f, 40f) * prefs.lineHeight.coerceIn(1f, 2f)).sp
             )
         }
     }
@@ -566,8 +571,9 @@ fun InfoBanner(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable { onAction() }
-                        .padding(horizontal = 2.dp, vertical = 2.dp)
+                        .heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) { onAction() }
+                        .padding(horizontal = 8.dp, vertical = 12.dp)
                 )
             }
         }
@@ -588,7 +594,7 @@ fun IconChip(
             .clip(RoundedCornerShape(12.dp))
             .background(Surface2.copy(alpha = 0.8f))
             .border(1.dp, Line.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .then(if (onClick != null) Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { onClick() } else Modifier)
             .padding(contentPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -629,5 +635,3 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-@Suppress("unused")
-private fun previewMagnitude(a: Float) = abs(a)

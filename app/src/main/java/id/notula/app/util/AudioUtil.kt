@@ -9,13 +9,15 @@ object AudioUtil {
 
     /** RMS ternormalisasi 0..1 */
     fun rms(samples: ShortArray, offset: Int = 0, length: Int = samples.size - offset): Float {
-        if (length <= 0) return 0f
+        val start = offset.coerceIn(0, samples.size)
+        val count = length.coerceIn(0, samples.size - start)
+        if (count <= 0) return 0f
         var sum = 0.0
-        for (i in offset until offset + length) {
+        for (i in start until start + count) {
             val v = samples[i].toDouble()
             sum += v * v
         }
-        return (sqrt(sum / length) / 32768.0).toFloat()
+        return (sqrt(sum / count) / 32768.0).toFloat()
     }
 
     fun peak(samples: ShortArray): Float {
@@ -49,9 +51,13 @@ object AudioUtil {
         return out
     }
 
-    /** Downmix stereo interleaved -> mono, lalu resample ke 16 kHz. */
-    fun stereoToMono16k(input: ShortArray, frameBytes: Int, inputRate: Int): ShortArray {
-        val frames = frameBytes / 2
+    /**
+     * Downmix stereo interleaved -> mono, lalu resample ke 16 kHz.
+     * [sampleCount] adalah jumlah sampel Short yang valid di [input]
+     * (2 sampel per frame stereo), BUKAN jumlah byte.
+     */
+    fun stereoToMono16k(input: ShortArray, sampleCount: Int, inputRate: Int): ShortArray {
+        val frames = minOf(sampleCount, input.size).coerceAtLeast(0) / 2
         val mono = ShortArray(frames)
         var i = 0
         var f = 0
@@ -67,19 +73,36 @@ object AudioUtil {
 
     fun monoTo16k(input: ShortArray, inputRate: Int): ShortArray = resample(input, inputRate, 16000)
 
-    /** Resampler linear sederhana + pre-averaging untuk meredam aliasing. */
+    /**
+     * Resampler sederhana. Saat downsample, tiap sampel keluaran adalah
+     * rata-rata blok sampel masukan yang dicakupnya (pre-averaging/low-pass
+     * kasar) untuk meredam aliasing; saat upsample dipakai interpolasi linear.
+     */
     fun resample(input: ShortArray, from: Int, to: Int): ShortArray {
+        if (from <= 0 || to <= 0 || input.isEmpty()) return ShortArray(0)
         if (from == to) return input
         val ratio = from.toDouble() / to.toDouble()
-        val outLen = (input.size / ratio).toInt()
-        if (outLen <= 0) return ShortArray(0)
+        val outLenLong = (input.size / ratio).toLong()
+        if (outLenLong <= 0L || outLenLong > Int.MAX_VALUE - 8L) return ShortArray(0)
+        val outLen = outLenLong.toInt()
         val out = ShortArray(outLen)
-        for (i in 0 until outLen) {
-            val srcPos = i * ratio
-            val i0 = srcPos.toInt().coerceIn(0, input.size - 1)
-            val i1 = (i0 + 1).coerceIn(0, input.size - 1)
-            val frac = srcPos - i0
-            out[i] = ((input[i0] * (1 - frac)) + (input[i1] * frac)).toInt().toShort()
+        if (ratio > 1.0) {
+            // Downsample: rata-ratakan blok [i*ratio, (i+1)*ratio).
+            for (i in 0 until outLen) {
+                val start = (i * ratio).toInt().coerceIn(0, input.size - 1)
+                val end = ((i + 1) * ratio).toInt().coerceIn(start + 1, input.size)
+                var sum = 0L
+                for (j in start until end) sum += input[j]
+                out[i] = (sum / (end - start)).toShort()
+            }
+        } else {
+            for (i in 0 until outLen) {
+                val srcPos = i * ratio
+                val i0 = srcPos.toInt().coerceIn(0, input.size - 1)
+                val i1 = (i0 + 1).coerceIn(0, input.size - 1)
+                val frac = srcPos - i0
+                out[i] = ((input[i0] * (1 - frac)) + (input[i1] * frac)).toInt().toShort()
+            }
         }
         return out
     }

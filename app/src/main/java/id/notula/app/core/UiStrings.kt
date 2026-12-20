@@ -7,33 +7,34 @@ package id.notula.app.core
 object UiStrings {
     // Bahasa tampilan dari pengaturan "App language" (prefs.uiLanguage):
     // "id" -> Indonesia, "auto" -> bahasa perangkat, lainnya -> English.
-    @Volatile private var audioLanguage: String? = null
+    @Volatile private var uiLanguage: String? = null
 
-    // Locale dibaca sekali (bukan tiap akses string): sebelumnya ratusan
-    // panggilan Locale.getDefault() per recomposition ikut membuat UI tersendat.
-    @Volatile private var cachedEn: Boolean? = null
+    // State Compose agar perubahan bahasa memicu recomposition UI yang
+    // sedang tampil; Locale hanya dibaca saat sync/refresh, bukan tiap akses.
+    private val enState = androidx.compose.runtime.mutableStateOf(computeEn())
 
     private val isEn: Boolean
-        get() = cachedEn ?: computeEn().also { cachedEn = it }
+        get() = enState.value
 
     /** Untuk dipakai modul lain (wizard, label mode, dsb.). */
     val isEnglish: Boolean get() = isEn
 
-    private fun computeEn(): Boolean = when (audioLanguage) {
-        null, "", "auto" -> java.util.Locale.getDefault().language != "id"
-        "id" -> false
+    private fun computeEn(): Boolean = when (uiLanguage) {
+        // Android lama melaporkan Bahasa Indonesia sebagai "in", bukan "id".
+        null, "", "auto" -> java.util.Locale.getDefault().language !in setOf("id", "in")
+        "id", "in" -> false
         else -> true
     }
 
     /** Dipanggil PrefsStore saat bahasa audio berubah. */
     fun syncLanguage(language: String?) {
-        if (audioLanguage == language) return
-        audioLanguage = language
-        cachedEn = null
+        if (uiLanguage == language) return
+        uiLanguage = language
+        enState.value = computeEn()
     }
 
     /** Paksa hitung ulang (mis. bahasa perangkat berubah saat aplikasi hidup). */
-    fun refreshLocale() { cachedEn = null }
+    fun refreshLocale() { enState.value = computeEn() }
 
     val s001: String get() = if (isEn) " of 941 MB. Open Settings > Local > Qwen > Resume." else " dari 941 MB. Buka Pengaturan > Lokal > Qwen > Lanjutkan."
     val s002: String get() = if (isEn) "(e.g. “tolong” read as another script and translated wrongly). " else "(mis. “tolong” terbaca sebagai aksara lain lalu diterjemahkan keliru). "
@@ -51,7 +52,7 @@ object UiStrings {
     val s014: String get() = if (isEn) "Settings" else "Atur"
     val s015: String get() = if (isEn) "Overlay appearance settings" else "Atur tampilan overlay"
     val s016: String get() = if (isEn) "App audio needs Android 10+. Use Microphone mode." else "Audio aplikasi butuh Android 10 ke atas. Pakai mode Mikrofon."
-    val s017: String get() = if (isEn) "Part \$fileDone of \$fileTotal" else "Bagian \$fileDone dari \$fileTotal"
+    val s017: String get() = if (isEn) "Part %1\$d of %2\$d" else "Bagian %1\$d dari %2\$d"
     val s018: String get() = if (isEn) "Share" else "Bagikan"
     val s019: String get() = if (isEn) "Share transcript" else "Bagikan transkrip"
     val s020: String get() = if (isEn) "Output language" else "Bahasa output"
@@ -67,7 +68,7 @@ object UiStrings {
     val s030: String get() = if (isEn) "Restrict to specific apps" else "Batasi ke aplikasi tertentu"
     val s031: String get() = if (isEn) "Dutch" else "Belanda"
     val s032: String get() = if (isEn) "Not yet" else "Belum"
-    val s033: String get() = if (isEn) "No files yet. Download +/941 MB in Settings > Local > Qwen." else "Belum ada berkas. Unduh ±941 MB di Pengaturan > Lokal > Qwen."
+    val s033: String get() = if (isEn) "No files yet. Download +/-941 MB in Settings > Local > Qwen." else "Belum ada berkas. Unduh ±941 MB di Pengaturan > Lokal > Qwen."
     val s034: String get() = if (isEn) "No profiles yet. You can also name voices directly from the transcript: " else "Belum ada profil. Kamu juga bisa memberi nama langsung dari transkrip: "
     val s035: String get() = if (isEn) "No recordings yet" else "Belum ada rekaman"
     val s036: String get() = if (isEn) "No transcript yet" else "Belum ada transkrip"
@@ -259,7 +260,7 @@ object UiStrings {
     val s222: String get() = if (isEn) "This device doesn't support audio capture" else "Perangkat ini tidak mendukung tangkapan audio"
     val s223: String get() = if (isEn) "Device detected" else "Perangkat terdeteksi"
     val s224: String get() = if (isEn) "Check" else "Periksa"
-    val s225: String get() = if (isEn) "Looks like: \$" else "Perkiraan: \$"
+    val s225: String get() = if (isEn) "Looks like: %1\$s" else "Perkiraan: %1\$s"
     val s226: String get() = if (isEn) "Choose" else "Pilih"
     val s227: String get() = if (isEn) "Choose apps" else "Pilih aplikasi"
     val s228: String get() = if (isEn) "Choose apps whose audio you want transcribed. Empty = all apps." else "Pilih aplikasi yang audionya ingin ditranskrip. Kosong = semua aplikasi."
@@ -335,8 +336,8 @@ object UiStrings {
     val s298: String get() = if (isEn) "Chinese/Russian/Arabic text automatically becomes Latin script." else "Teks Cina/Rusia/Arab otomatis jadi huruf Latin."
     val s299: String get() = if (isEn) "About Notula" else "Tentang Notula"
     val s300: String get() = if (isEn) "Sounds like: " else "Terdengar seperti: "
-    val s301: String get() = if (isEn) "Sounds like: \$" else "Terdengar seperti: \$"
-    val s302: String get() = if (isEn) "Downloaded \$" else "Terunduh \$"
+    val s301: String get() = if (isEn) "Sounds like: %1\$s" else "Terdengar seperti: %1\$s"
+    val s302: String get() = if (isEn) "Downloaded %1\$s" else "Terunduh %1\$s"
     val s303: String get() = if (isEn) "Thai" else "Thai"
     val s304: String get() = if (isEn) "Can't continue" else "Tidak bisa melanjutkan"
     val s305: String get() = if (isEn) "Line height" else "Tinggi baris"

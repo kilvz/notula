@@ -44,6 +44,7 @@ object ModelCatalog {
         }
 
     private fun fetchOpenAiCompatible(baseUrl: String, key: String): List<ApiModel> {
+        if (!Http.isAllowedBaseUrl(baseUrl)) return emptyList()
         val req = Request.Builder()
             .url("$baseUrl/models")
             .header("Authorization", "Bearer $key")
@@ -67,7 +68,8 @@ object ModelCatalog {
 
     private fun fetchGemini(key: String): List<ApiModel> {
         val req = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models?key=$key&pageSize=100")
+            .url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100")
+            .header("x-goog-api-key", key)
             .get()
             .build()
         client.newCall(req).execute().use { res ->

@@ -4,6 +4,7 @@ import id.notula.app.stt.TranscriptCleaner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -53,7 +54,7 @@ object SessionBus {
 
     fun start(engineLabel: String, fallbackNote: String? = null) {
         _fallbackNote.value = fallbackNote
-        _lines.value = emptyList()
+        _lines.update { emptyList() }
         _interim.value = ""
         _status.value = CaptureStatus.STARTING
         _statusText.value = UiText.preparingEngine
@@ -105,6 +106,7 @@ object SessionBus {
 
     private var lastAmpAt = 0L
     private var lastAmpEmitAt = 0L
+    private val ampLock = Any()
 
     /**
      * Gabungkan level dari beberapa sumber (mic + audio aplikasi) tanpa saling
@@ -112,16 +114,18 @@ object SessionBus {
      * berarti, supaya waveform tidak memicu recomposition 50x per detik.
      */
     fun offerAmplitude(v: Float) {
-        val now = android.os.SystemClock.elapsedRealtime()
-        val dt = (now - lastAmpAt).coerceIn(1L, 200L)
-        lastAmpAt = now
-        val decay = (1f - dt / 700f).coerceIn(0.80f, 0.995f)
-        val decayed = _amplitude.value * decay
-        val next = maxOf(v.coerceIn(0f, 1f), decayed)
-        val sinceEmit = now - lastAmpEmitAt
-        if (sinceEmit < 50L && kotlin.math.abs(next - _amplitude.value) < 0.02f) return
-        lastAmpEmitAt = now
-        _amplitude.value = next
+        synchronized(ampLock) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val dt = (now - lastAmpAt).coerceIn(1L, 200L)
+            lastAmpAt = now
+            val decay = (1f - dt / 700f).coerceIn(0.80f, 0.995f)
+            val cur = _amplitude.value
+            val next = maxOf(v.coerceIn(0f, 1f), cur * decay)
+            val sinceEmit = now - lastAmpEmitAt
+            if (sinceEmit < 50L && kotlin.math.abs(next - cur) < 0.02f) return
+            lastAmpEmitAt = now
+            _amplitude.value = next
+        }
     }
 
     fun setAmplitude(v: Float) { _amplitude.value = v.coerceIn(0f, 1f) }
@@ -205,7 +209,7 @@ object SessionBus {
             speakerEmb = speakerEmb,
             speakerProfileId = speakerProfileId
         )
-        _lines.value = _lines.value + line
+        _lines.update { it + line }
         _interim.value = ""
     }
 
@@ -219,19 +223,19 @@ object SessionBus {
             engine = "bunyi",
             isSound = true
         )
-        _lines.value = _lines.value + line
+        _lines.update { it + line }
     }
 
     fun setLines(lines: List<TranscriptLine>) {
-        _lines.value = lines.sortedBy { it.offsetMs }
+        _lines.update { lines.sortedBy { l -> l.offsetMs } }
     }
 
     fun clearLines() {
-        _lines.value = emptyList()
+        _lines.update { emptyList() }
         _interim.value = ""
     }
 
     fun replaceLast(id: Long, text: String) {
-        _lines.value = _lines.value.map { if (it.id == id) it.copy(text = text) else it }
+        _lines.update { list -> list.map { if (it.id == id) it.copy(text = text) else it } }
     }
 }

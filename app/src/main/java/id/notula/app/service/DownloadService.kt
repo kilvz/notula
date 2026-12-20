@@ -51,8 +51,10 @@ class DownloadService : Service() {
                 putExtra(EXTRA_KIND, KIND_WHISPER)
                 putExtra(EXTRA_ID, id)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i)
-            else context.startService(i)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i)
+                else context.startService(i)
+            }
         }
 
         fun startQwen(context: Context) {
@@ -60,15 +62,15 @@ class DownloadService : Service() {
                 action = ACTION_START
                 putExtra(EXTRA_KIND, KIND_QWEN)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i)
-            else context.startService(i)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i)
+                else context.startService(i)
+            }
         }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var job: Job? = null
-    private var kind = KIND_WHISPER
-    private var modelId = ""
+    @Volatile private var job: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -80,29 +82,43 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL) {
+            // Batalkan job + unduhan HTTP-nya, lepas foreground, berhenti.
+            job?.cancel()
+            job = null
             ModelManager.cancel()
             QwenManager.cancel()
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
-        kind = intent?.getStringExtra(EXTRA_KIND) ?: KIND_WHISPER
-        modelId = intent?.getStringExtra(EXTRA_ID) ?: ""
+        // Guard DULU: unduhan kedua tidak boleh menimpa kind/modelId yang
+        // sedang berjalan. startForeground tetap wajib dipanggil karena
+        // intent ini datang lewat startForegroundService().
+        if (job?.isActive == true) {
+            startForegroundCompat(buildNotification(0f, UiText.preparingDownload, true))
+            return START_REDELIVER_INTENT
+        }
+        val activeKind = intent?.getStringExtra(EXTRA_KIND) ?: KIND_WHISPER
+        val activeModelId = intent?.getStringExtra(EXTRA_ID) ?: ""
 
-        startForegroundCompat(buildNotification(0f, UiText.preparingDownload, true))
-
-        if (job?.isActive == true) return START_REDELIVER_INTENT
+        if (!startForegroundCompat(buildNotification(0f, UiText.preparingDownload, true))) {
+            // Gagal jadi foreground (mis. dibatasi latar belakang): jangan
+            // hidup sebagai service latar yang akan dibunuh sistem.
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         job = scope.launch {
             val ticker = launch {
                 while (isActive) {
                     val q = QwenManager.progress.value
                     val m = ModelManager.progress.value
-                    val fraction = if (kind == KIND_QWEN) q.fraction else m.fraction
-                    val downloaded = if (kind == KIND_QWEN) q.downloaded else m.downloaded
-                    val total = if (kind == KIND_QWEN) q.total else m.total
-                    val current = if (kind == KIND_QWEN) q.currentFile else ""
+                    val fraction = if (activeKind == KIND_QWEN) q.fraction else m.fraction
+                    val downloaded = if (activeKind == KIND_QWEN) q.downloaded else m.downloaded
+                    val total = if (activeKind == KIND_QWEN) q.total else m.total
+                    val current = if (activeKind == KIND_QWEN) q.currentFile else ""
                     val label = if (current.isNotBlank()) current
-                    else if (kind == KIND_QWEN) "Qwen3-ASR" else modelId
+                    else if (activeKind == KIND_QWEN) "Qwen3-ASR" else activeModelId
                     val text = if (total > 0)
                         "${downloaded / 1024 / 1024} / ${total / 1024 / 1024} MB · $label"
                     else label
@@ -112,16 +128,17 @@ class DownloadService : Service() {
             }
 
             val ok = runCatching {
-                if (kind == KIND_QWEN) QwenManager.downloadNow(this@DownloadService)
-                else ModelManager.downloadNow(this@DownloadService, modelId)
+                if (activeKind == KIND_QWEN) QwenManager.downloadNow(this@DownloadService)
+                else ModelManager.downloadNow(this@DownloadService, activeModelId)
             }.getOrDefault(false)
 
             ticker.cancel()
+            if (!isActive) return@launch // dibatalkan: ACTION_CANCEL sudah membersihkan
             if (ok) {
                 updateNotification(1f, UiText.downloadDone, false, done = true)
                 delay(1800)
             } else {
-                val err = if (kind == KIND_QWEN) QwenManager.progress.value.error
+                val err = if (activeKind == KIND_QWEN) QwenManager.progress.value.error
                 else ModelManager.progress.value.error
                 updateNotification(0f, err ?: UiText.downloadFailedTap, false, done = true)
                 delay(3000)
@@ -132,12 +149,25 @@ class DownloadService : Service() {
         return START_REDELIVER_INTENT
     }
 
-    private fun startForegroundCompat(notification: Notification) {
+    /**
+     * Batas waktu FGS dataSync (Android 15+, 6 jam/24 jam): sistem memanggil
+     * ini sebelum membunuh proses.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        job?.cancel()
+        job = null
+        ModelManager.cancel()
+        QwenManager.cancel()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun startForegroundCompat(notification: Notification): Boolean {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-        runCatching {
+        return runCatching {
             ServiceCompat.startForeground(this, NOTIF_ID, notification, type)
-        }
+        }.isSuccess
     }
 
     private fun updateNotification(fraction: Float, text: String, indeterminate: Boolean, done: Boolean = false) {

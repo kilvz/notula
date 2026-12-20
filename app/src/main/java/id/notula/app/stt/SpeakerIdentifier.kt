@@ -20,6 +20,19 @@ data class SpeakerGuess(
 
     val embB64: String?
         get() = emb?.let { VoiceStore.encodeEmb(it) }
+
+    // FloatArray di data class: equals/hashCode struktural eksplisit.
+    override fun equals(other: Any?): Boolean =
+        other is SpeakerGuess && profile == other.profile && gender == other.gender &&
+            ((emb == null && other.emb == null) ||
+                (emb != null && other.emb != null && emb.contentEquals(other.emb)))
+
+    override fun hashCode(): Int {
+        var h = profile?.hashCode() ?: 0
+        h = h * 31 + (gender?.hashCode() ?: 0)
+        h = h * 31 + (emb?.contentHashCode() ?: 0)
+        return h
+    }
 }
 
 /**
@@ -30,19 +43,21 @@ class SpeakerIdentifier(context: Context) : Closeable {
 
     private val appCtx = context.applicationContext
 
-    private val modelHandle: id.notula.app.core.ModelPaths.NativeHandle? = runCatching {
+    private val modelHandle: id.notula.app.core.ModelPaths.NativeHandle? = try {
         if (SpeakerModel.file(appCtx) == null && !id.notula.app.core.ModelPaths.isSafMode()) {
             null
         } else {
             id.notula.app.core.ModelPaths.openNative(appCtx, SpeakerModel.REL)
         }
-    }.getOrNull()
+    } catch (e: Exception) {
+        debugLog("SpeakerId") { "buka model gagal: ${e.message}" }
+        null
+    }
 
-    private val extractor: SpeakerEmbeddingExtractor? = runCatching {
+    private val extractor: SpeakerEmbeddingExtractor? = try {
         val modelPath = modelHandle?.path
             ?: SpeakerModel.file(appCtx)?.absolutePath
-            ?: return@runCatching null
-        SpeakerEmbeddingExtractor(
+        if (modelPath == null) null else SpeakerEmbeddingExtractor(
             config = SpeakerEmbeddingExtractorConfig(
                 model = modelPath,
                 numThreads = 1,
@@ -50,7 +65,18 @@ class SpeakerIdentifier(context: Context) : Closeable {
                 provider = "cpu"
             )
         )
-    }.getOrNull()
+    } catch (e: Exception) {
+        debugLog("SpeakerId") { "buat extractor gagal: ${e.message}" }
+        null
+    }
+
+    init {
+        // Extractor gagal dibuat: FD model tidak boleh tertahan/bocor
+        // menunggu close() yang mungkin tidak pernah dipanggil.
+        if (extractor == null) {
+            try { modelHandle?.close() } catch (e: Exception) { /* abaikan */ }
+        }
+    }
 
     val hasModel: Boolean get() = extractor != null && !closed
 
@@ -64,15 +90,25 @@ class SpeakerIdentifier(context: Context) : Closeable {
      */
     fun identify(pcm: FloatArray): SpeakerGuess {
         lock.lock()
-        try {
-            if (closed) return SpeakerGuess(profile = null, gender = null, emb = null)
-            return identifyLocked(pcm)
+        val result = try {
+            if (closed) SpeakerGuess(profile = null, gender = null, emb = null)
+            else identifyLocked(pcm)
         } finally {
-            // Bila sesi dihentikan saat analisis berjalan, bebaskan model di
-            // sini (close() tidak boleh menunggu/membebaskan di tengah pakai).
-            if (closed) freeLocked()
             lock.unlock()
         }
+        // Bila sesi dihentikan saat analisis berjalan, bebaskan model di
+        // sini (close() tidak boleh menunggu/membebaskan di tengah pakai).
+        // Pemeriksaan SETELAH unlock menutup race: close() yang menulis
+        // closed=true lalu gagal tryLock pasti terlihat di sini; close()
+        // yang menulis setelah pemeriksaan ini pasti berhasil tryLock.
+        if (closed && lock.tryLock()) {
+            try {
+                freeLocked()
+            } finally {
+                lock.unlock()
+            }
+        }
+        return result
     }
 
     private fun identifyLocked(pcm: FloatArray): SpeakerGuess {
@@ -83,12 +119,12 @@ class SpeakerIdentifier(context: Context) : Closeable {
         val t2 = System.nanoTime()
         val profile = emb?.let { History.voices.match(it, genderHint = gender) }
         val t3 = System.nanoTime()
-        val profileGender = profile?.gender?.uppercase()?.takeIf { it == "M" || it == "W" }
+        val profileGender = VoiceStore.normalizeGender(profile?.gender)
         // bestScore() memindai semua profil; dulu selalu dihitung hanya untuk
         // satu baris log, bahkan di build rilis.
         debugLog("SpeakerId") {
             "identify: ${pcm.size / 16000.0}s gender=$gender emb=${emb?.size} " +
-                "best=${emb?.let { "%.2f".format(History.voices.bestScore(it)) } ?: "-"} " +
+                "best=${emb?.let { "%.2f".format(java.util.Locale.US, History.voices.bestScore(it)) } ?: "-"} " +
                 "profile=${if (profile != null) "yes" else "no"} " +
                 "ms(gender=${(t1 - t0) / 1_000_000}, emb=${(t2 - t1) / 1_000_000}, " +
                 "match=${(t3 - t2) / 1_000_000})"
@@ -96,18 +132,23 @@ class SpeakerIdentifier(context: Context) : Closeable {
         return SpeakerGuess(profile = profile, gender = profileGender ?: gender, emb = emb)
     }
 
-    private fun embedding(pcm: FloatArray): FloatArray? = runCatching {
-        val ext = extractor ?: return@runCatching null
-        val stream = ext.createStream()
-        try {
-            stream.acceptWaveform(pcm, 16000)
-            stream.inputFinished()
-            if (!ext.isReady(stream)) return@runCatching null
-            VoiceStore.normalize(ext.compute(stream))
-        } finally {
-            stream.release()
+    private fun embedding(pcm: FloatArray): FloatArray? = try {
+        val ext = extractor
+        if (ext == null) null else {
+            val stream = ext.createStream()
+            try {
+                stream.acceptWaveform(pcm, 16000)
+                stream.inputFinished()
+                if (!ext.isReady(stream)) null
+                else VoiceStore.normalize(ext.compute(stream))
+            } finally {
+                stream.release()
+            }
         }
-    }.getOrNull()
+    } catch (e: Exception) {
+        debugLog("SpeakerId") { "embedding gagal: ${e.message}" }
+        null
+    }
 
     override fun close() {
         if (closed) return
@@ -127,8 +168,8 @@ class SpeakerIdentifier(context: Context) : Closeable {
     private fun freeLocked() {
         if (freed) return
         freed = true
-        runCatching { extractor?.release() }
-        runCatching { modelHandle?.close() }
+        try { extractor?.release() } catch (e: Exception) { /* abaikan */ }
+        try { modelHandle?.close() } catch (e: Exception) { /* abaikan */ }
     }
 
     companion object {
@@ -163,26 +204,31 @@ class SpeakerIdentifier(context: Context) : Closeable {
                 mean /= frame
                 val rms = sqrt(energy / frame)
                 if (rms > 0.010) {
-                    var norm0 = 0.0
+                    var energy0 = 0.0
                     for (j in 0 until frame) {
                         val v = ds[i + j] - mean
-                        norm0 += v * v
+                        energy0 += v * v
                     }
-                    if (norm0 > 1e-9) {
+                    if (energy0 > 1e-9) {
                         var bestLag = 0
                         var bestNorm = 0.0
                         for (lag in minLag..maxLag) {
                             var corr = 0.0
+                            var normA = 0.0
                             var normL = 0.0
                             var k = 0
                             while (k + lag < frame) {
                                 val a = ds[i + k] - mean
                                 val b = ds[i + k + lag] - mean
                                 corr += a * b
+                                normA += a * a
                                 normL += b * b
                                 k++
                             }
-                            val denom = sqrt(norm0 * normL)
+                            // normA dihitung atas rentang yang sama dengan
+                            // corr/normL; memakai energi frame penuh menekan
+                            // korelasi lag besar (suara pria) secara sistematis.
+                            val denom = sqrt(normA * normL)
                             if (denom > 1e-9) {
                                 val r = corr / denom
                                 if (r > bestNorm) {

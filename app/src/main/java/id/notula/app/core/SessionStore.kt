@@ -9,69 +9,115 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 
-/** Simpan riwayat sesi transkripsi sebagai JSON kecil di internal storage. */
+/**
+ * Simpan riwayat sesi transkripsi sebagai JSON terenkripsi di internal storage.
+ * - Tulis atomik (tmp + fsync + rename) dengan berkas cadangan .bak.
+ * - Semua akses diserialisasi dengan lock agar tidak ada lost update/JSON rusak.
+ * - Data (termasuk speakerEmb biometrik) dienkripsi AES-GCM via Android Keystore.
+ */
 class SessionStore(private val context: Context) {
 
     private val file = File(context.filesDir, "sessions.json")
+    private val backup = File(context.filesDir, "sessions.json.bak")
+    private val tmp = File(context.filesDir, "sessions.json.tmp")
+    private val lock = Any()
 
     private val _sessions = MutableStateFlow<List<Session>>(emptyList())
     val sessions: StateFlow<List<Session>> = _sessions.asStateFlow()
 
     suspend fun load() = withContext(Dispatchers.IO) {
-        if (!file.exists()) return@withContext
-        runCatching {
-            val arr = JSONArray(file.readText())
-            val list = ArrayList<Session>(arr.length())
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val linesArr = o.optJSONArray("lines") ?: JSONArray()
-                val lines = ArrayList<TranscriptLine>(linesArr.length())
-                for (j in 0 until linesArr.length()) {
-                    val l = linesArr.getJSONObject(j)
-                    val src = l.optJSONObject("source")
-                    lines += TranscriptLine(
-                        id = l.optLong("id"),
-                        text = l.optString("text"),
-                        timeMs = l.optLong("timeMs"),
-                        offsetMs = l.optLong("offsetMs"),
-                        source = src?.let { SourceApp(it.optString("pkg"), it.optString("label")) },
-                        engine = l.optString("engine"),
-                        isSound = l.optBoolean("isSound", false),
-                        speaker = l.optString("speaker").takeIf { it.isNotBlank() },
-                        speakerGender = l.optString("speakerGender").takeIf { it.isNotBlank() },
-                        speakerEmb = l.optString("speakerEmb").takeIf { it.isNotBlank() },
-                        speakerProfileId = l.optString("speakerProfileId").takeIf { it.isNotBlank() }
-                    )
+        synchronized(lock) {
+            if (!file.exists() && !backup.exists()) return@synchronized
+            val main = readFile(file)
+            val fromBackup = if (main == null) readFile(backup) else null
+            val list = main ?: fromBackup
+            if (list != null) {
+                _sessions.value = list.sortedByDescending { it.startedAt }
+                // Pulihkan dari cadangan bila berkas utama rusak/hilang, dan
+                // migrasi transparan data plaintext lama ke bentuk terenkripsi.
+                if (main == null || !looksEncrypted(file)) runCatching { persistLocked() }
+                // Jangan tinggalkan salinan cadangan plaintext lama yang berisi
+                // data biometrik setelah migrasi ke bentuk terenkripsi.
+                if (looksEncrypted(file) && backup.exists() && !looksEncrypted(backup)) {
+                    runCatching { backup.delete() }
                 }
-                list += Session(
-                    id = o.optString("id"),
-                    startedAt = o.optLong("startedAt"),
-                    endedAt = o.optLong("endedAt"),
-                    lines = lines
-                )
             }
-            _sessions.value = list.sortedByDescending { it.startedAt }
         }
     }
 
     suspend fun save(session: Session) = withContext(Dispatchers.IO) {
-        val current = _sessions.value.filterNot { it.id == session.id }
-        _sessions.value = (current + session).sortedByDescending { it.startedAt }
-        persist()
+        synchronized(lock) {
+            val current = _sessions.value.filterNot { it.id == session.id }
+            _sessions.value = (current + session).sortedByDescending { it.startedAt }
+            persistLocked()
+        }
     }
 
     suspend fun delete(id: String) = withContext(Dispatchers.IO) {
-        _sessions.value = _sessions.value.filterNot { it.id == id }
-        persist()
+        synchronized(lock) {
+            _sessions.value = _sessions.value.filterNot { it.id == id }
+            persistLocked()
+        }
     }
 
-    fun clearAllSync() {
+    fun clearAllSync() = synchronized(lock) {
         _sessions.value = emptyList()
         runCatching { file.delete() }
+        runCatching { backup.delete() }
+        runCatching { tmp.delete() }
     }
 
-    private fun persist() {
+    private fun looksEncrypted(f: File): Boolean =
+        runCatching { f.readText().startsWith(PREFIX) }.getOrDefault(false)
+
+    private fun readFile(f: File): List<Session>? {
+        if (!f.exists()) return null
+        return runCatching {
+            val raw = f.readText()
+            val jsonText = if (raw.startsWith(PREFIX)) {
+                KeystoreCrypto.decryptText(raw.removePrefix(PREFIX)) ?: error("decrypt failed")
+            } else raw
+            decode(jsonText)
+        }.getOrNull()
+    }
+
+    private fun decode(text: String): List<Session> {
+        val arr = JSONArray(text)
+        val list = ArrayList<Session>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val linesArr = o.optJSONArray("lines") ?: JSONArray()
+            val lines = ArrayList<TranscriptLine>(linesArr.length())
+            for (j in 0 until linesArr.length()) {
+                val l = linesArr.getJSONObject(j)
+                val src = l.optJSONObject("source")
+                lines += TranscriptLine(
+                    id = l.optLong("id"),
+                    text = l.optString("text"),
+                    timeMs = l.optLong("timeMs"),
+                    offsetMs = l.optLong("offsetMs"),
+                    source = src?.let { SourceApp(it.optString("pkg"), it.optString("label")) },
+                    engine = l.optString("engine"),
+                    isSound = l.optBoolean("isSound", false),
+                    speaker = l.optString("speaker").takeIf { it.isNotBlank() },
+                    speakerGender = l.optString("speakerGender").takeIf { it.isNotBlank() },
+                    speakerEmb = l.optString("speakerEmb").takeIf { it.isNotBlank() },
+                    speakerProfileId = l.optString("speakerProfileId").takeIf { it.isNotBlank() }
+                )
+            }
+            list += Session(
+                id = o.optString("id"),
+                startedAt = o.optLong("startedAt"),
+                endedAt = o.optLong("endedAt"),
+                lines = lines
+            )
+        }
+        return list
+    }
+
+    private fun persistLocked() {
         runCatching {
             val arr = JSONArray()
             _sessions.value.forEach { s ->
@@ -100,7 +146,33 @@ class SessionStore(private val context: Context) {
                 o.put("lines", la)
                 arr.put(o)
             }
-            file.writeText(arr.toString())
+            // Jangan pernah menulis riwayat (biometrik speakerEmb) dalam plaintext.
+            val cipher = KeystoreCrypto.encryptText(arr.toString()) ?: return@runCatching
+            val bytes = (PREFIX + cipher).toByteArray(Charsets.UTF_8)
+            FileOutputStream(tmp).use { out ->
+                out.write(bytes)
+                out.flush()
+                runCatching { out.fd.sync() }
+            }
+            // Simpan versi baik sebelumnya sebagai cadangan HANYA bila sudah
+            // terenkripsi; berkas plaintext lama langsung dibuang.
+            if (file.exists()) {
+                if (looksEncrypted(file)) {
+                    runCatching { backup.delete() }
+                    runCatching { file.renameTo(backup) }
+                } else {
+                    runCatching { file.delete() }
+                }
+            }
+            if (!tmp.renameTo(file)) {
+                // Gagal memindahkan: coba pulihkan cadangan.
+                if (!file.exists() && backup.exists()) runCatching { backup.renameTo(file) }
+                error("rename sessions tmp failed")
+            }
         }
+    }
+
+    companion object {
+        private const val PREFIX = "ENC1:"
     }
 }

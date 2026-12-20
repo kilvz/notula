@@ -93,7 +93,7 @@ object Diagnostics {
                 appendLine(stamp(System.currentTimeMillis()))
                 appendLine("${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
                 appendLine(t.toString())
-                t.stackTraceToString()
+                appendLine(t.stackTraceToString())
             }
             crashFile(context).writeText(text.takeLast(20000))
         }

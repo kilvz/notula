@@ -1,8 +1,14 @@
 package id.notula.app.stt
 
 import android.content.Context
+import id.notula.app.core.ModelHttpException
 import id.notula.app.core.ModelPaths
+import id.notula.app.core.SessionGuard
+import id.notula.app.core.UiStrings
 import id.notula.app.core.UiText
+import id.notula.app.core.downloadModelPart
+import id.notula.app.core.replaceModelFile
+import id.notula.app.util.Hash
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -11,14 +17,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import okhttp3.Call
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
 
 /**
  * Model pengurang derau (eksperimental) di atas sherpa-onnx:
@@ -137,9 +146,10 @@ object DenoiseModel {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _progress = MutableStateFlow(Progress())
     val progress: StateFlow<Progress> = _progress.asStateFlow()
-    private var job: Job? = null
-    @Volatile private var cancelled = false
-    @Volatile private var currentCall: okhttp3.Call? = null
+    @Volatile private var job: Job? = null
+    /** Naik setiap download/cancel; run lama tidak boleh menimpa progres baru. */
+    private val generation = AtomicInteger(0)
+    private val activeCall = AtomicReference<Call?>(null)
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -152,6 +162,12 @@ object DenoiseModel {
     private fun expectedSize(sp: Spec, rel: String): Long? {
         sp.files.firstOrNull { it.rel == rel }?.let { return it.size }
         sp.archive?.entries?.firstOrNull { it.rel == rel }?.let { return it.size }
+        return null
+    }
+
+    private fun expectedSha(sp: Spec, rel: String): String? {
+        sp.files.firstOrNull { it.rel == rel }?.let { return it.sha256 }
+        sp.archive?.entries?.firstOrNull { it.rel == rel }?.let { return it.sha256 }
         return null
     }
 
@@ -174,7 +190,13 @@ object DenoiseModel {
         val handles = ArrayList<Closeable>()
         val paths = ArrayList<String>()
         for (rel in rels(sp)) {
-            val h = runCatching { ModelPaths.openNative(ctx, rel) }.getOrNull()
+            val h = runCatching {
+                ModelPaths.openNative(
+                    ctx, rel,
+                    expectedSha256 = expectedSha(sp, rel),
+                    expectedSize = expectedSize(sp, rel) ?: -1L
+                )
+            }.getOrNull()
             if (h == null) {
                 handles.forEach { runCatching { it.close() } }
                 return null
@@ -185,222 +207,336 @@ object DenoiseModel {
         return Opened(paths, handles)
     }
 
+
     fun download(ctx: Context, modelId: String? = null) {
-        if (job?.isActive == true) return
-        if (id.notula.app.core.SessionGuard.isBusy()) {
-            _progress.value = Progress(active = false, error = id.notula.app.core.UiStrings.s366)
+        if (SessionGuard.isBusy()) {
+            _progress.value = Progress(active = false, error = UiStrings.s366)
             return
         }
+        val prev = job
+        if (prev?.isActive == true && _progress.value.active) return
         val sp = spec(modelId)
-        cancelled = false
-        job = scope.launch { run(ctx.applicationContext, sp) }
+        val gen = generation.incrementAndGet()
+        val appCtx = ctx.applicationContext
+        job = scope.launch {
+            // Unduhan lama yang sedang dibatalkan harus benar-benar berhenti
+            // dulu (blocking I/O: hash/ekstrak) sebelum run baru menyentuh
+            // .part yang sama — dulu cancel() mengosongkan job sehingga dua
+            // run bisa menulis berkas yang sama bersamaan.
+            prev?.join()
+            if (gen == generation.get()) run(appCtx, sp, gen)
+        }
     }
 
     fun cancel() {
-        cancelled = true
-        runCatching { currentCall?.cancel() }
-        currentCall = null
+        generation.incrementAndGet()
+        runCatching { activeCall.get()?.cancel() }
         job?.cancel()
-        job = null
-        _progress.value = Progress()
+        // job TIDAK dikosongkan di sini: referensinya dipakai download()
+        // berikutnya untuk menunggu run lama benar-benar berhenti.
+        if (_progress.value.active) {
+            _progress.value = Progress()
+        }
     }
 
-    private fun checkCancelled() {
-        if (cancelled) throw kotlinx.coroutines.CancellationException("cancelled")
+    private fun emit(gen: Int, progress: Progress) {
+        if (gen == generation.get()) _progress.value = progress
     }
 
-    private fun run(ctx: Context, sp: Spec) {
+    private fun checkCancelled(gen: Int) {
+        if (gen != generation.get()) throw CancellationException("cancelled")
+    }
+
+    /** Cek ruang di volume folder tujuan nyata sebelum mengunduh/mengekstrak. */
+    private fun requireSpace(dir: File, need: Long) {
+        if (need <= 0) return
+        dir.mkdirs()
+        val free = dir.usableSpace
+        if (free > 0 && free < need) {
+            error(UiText.notEnoughStorageMb(need / 1024 / 1024))
+        }
+    }
+
+    /** true bila berkas di SAF sudah ukuran persis + SHA-256 cocok. */
+    private fun safValid(ctx: Context, rel: String, size: Long, sha256: String): Boolean {
+        if (ModelPaths.safLength(ctx, rel) != size) return false
+        val doc = ModelPaths.safDocument(ctx, rel) ?: return false
+        val hash = ModelPaths.safSha256(ctx, doc) ?: return false
+        return hash.equals(sha256, ignoreCase = true)
+    }
+
+    private fun run(ctx: Context, sp: Spec, gen: Int) {
         val total = sp.totalBytes
-        runCatching {
-            _progress.value = Progress(active = true, modelId = sp.id, downloaded = 0, total = total)
+        try {
+            emit(gen, Progress(active = true, modelId = sp.id, downloaded = 0, total = total))
             val archive = sp.archive
             if (archive != null) {
-                val part = File(ModelPaths.target(ctx, "enhance/.voxlock.tar.bz2.part").absolutePath)
-                part.parentFile?.mkdirs()
-                if (part.exists() && part.length() == archive.size) {
-                    // Arsip sudah lengkap (mis. unduhan dibatalkan saat mengekstrak):
-                    // langsung verifikasi & ekstrak.
-                    val hash0 = id.notula.app.util.Hash.sha256(part)
-                    if (hash0.equals(archive.sha256, ignoreCase = true)) {
-                        _progress.value = Progress(
-                            active = true, modelId = sp.id, downloaded = total, total = total, extracting = true
-                        )
-                        extractArchive(ctx, part, archive)
-                        part.delete()
-                        _progress.value = Progress(
-                            active = false, modelId = sp.id, downloaded = total, total = total, done = true
-                        )
-                        return@runCatching
-                    } else {
-                        part.delete()
-                    }
-                }
-                val have = if (part.exists()) part.length() else 0L
-                val req = Request.Builder().url(archive.url)
-                    .apply { if (have > 0) header("Range", "bytes=$have-") }
-                    .build()
-                val call = client.newCall(req)
-                currentCall = call
-                try {
-                    call.execute().use { res ->
-                        checkCancelled()
-                        if (!res.isSuccessful) error(UiText.httpDownloadFailed(res.code))
-                        val body = res.body ?: error(UiText.emptyResponse)
-                        val append = have > 0 && res.code == 206
-                        val start = if (append) have else 0L
-                        if (!append && part.exists()) part.delete()
-                        FileOutputStream(part, append).use { out ->
-                            body.byteStream().use { input ->
-                                val buf = ByteArray(128 * 1024)
-                                var read: Int
-                                var sum = 0L
-                                while (input.read(buf).also { read = it } > 0) {
-                                    checkCancelled()
-                                    out.write(buf, 0, read)
-                                    sum += read
-                                    _progress.value = Progress(
-                                        active = true, modelId = sp.id,
-                                        downloaded = start + sum, total = total
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } finally {
-                    if (currentCall === call) currentCall = null
-                }
-                if (part.length() != archive.size) {
-                    part.delete()
-                    error(UiText.downloadIncomplete(part.length(), archive.size))
-                }
-                val hash = id.notula.app.util.Hash.sha256(part)
-                if (!hash.equals(archive.sha256, ignoreCase = true)) {
-                    part.delete()
-                    error(UiText.speakerChecksumMismatch)
-                }
-                _progress.value = Progress(
-                    active = true, modelId = sp.id, downloaded = total, total = total, extracting = true
-                )
-                extractArchive(ctx, part, archive)
-                part.delete()
+                runArchive(ctx, sp, archive, gen)
             } else {
-                var doneBytes = 0L
-                for (f in sp.files) {
-                    val target = ModelPaths.target(ctx, f.rel)
-                    target.parentFile?.mkdirs()
-                    if (target.exists() && target.length() == f.size) {
-                        doneBytes += f.size
-                        _progress.value = Progress(active = true, modelId = sp.id, downloaded = doneBytes, total = total)
-                        continue
-                    }
-                    val part = File(target.absolutePath + ".part")
-                    val have = if (part.exists()) part.length() else 0L
-                    val req = Request.Builder().url(f.url)
-                        .apply { if (have > 0) header("Range", "bytes=$have-") }
-                        .build()
-                    val call = client.newCall(req)
-                    currentCall = call
-                    try {
-                        call.execute().use { res ->
-                            checkCancelled()
-                            if (!res.isSuccessful) error(UiText.httpDownloadFailed(res.code))
-                            val body = res.body ?: error(UiText.emptyResponse)
-                            val append = have > 0 && res.code == 206
-                            val start = if (append) have else 0L
-                            if (!append && part.exists()) part.delete()
-                            FileOutputStream(part, append).use { out ->
-                                body.byteStream().use { input ->
-                                    val buf = ByteArray(128 * 1024)
-                                    var read: Int
-                                    var sum = 0L
-                                    while (input.read(buf).also { read = it } > 0) {
-                                        checkCancelled()
-                                        out.write(buf, 0, read)
-                                        sum += read
-                                        _progress.value = Progress(
-                                            active = true, modelId = sp.id,
-                                            downloaded = doneBytes + start + sum, total = total
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } finally {
-                        if (currentCall === call) currentCall = null
-                    }
-                    checkCancelled()
-                    if (part.length() != f.size) {
-                        part.delete()
-                        error(UiText.downloadIncomplete(part.length(), f.size))
-                    }
-                    val hash = id.notula.app.util.Hash.sha256(part)
-                    if (!hash.equals(f.sha256, ignoreCase = true)) {
-                        part.delete()
-                        error(UiText.speakerChecksumMismatch)
-                    }
-                    installFile(ctx, f.rel, part)
-                    doneBytes += f.size
-                }
+                runFiles(ctx, sp, gen)
             }
-            _progress.value = Progress(
-                active = false, modelId = sp.id, downloaded = total, total = total, done = true
-            )
-        }.onFailure { t ->
-            if (cancelled || t is kotlinx.coroutines.CancellationException) {
-                _progress.value = Progress()
-            } else {
-                _progress.value = Progress(
+            checkCancelled(gen)
+            emit(
+                gen,
+                Progress(
                     active = false, modelId = sp.id,
-                    error = t.message ?: UiText.speakerDownloadFailed
+                    downloaded = total, total = total, done = true
+                )
+            )
+        } catch (t: CancellationException) {
+            emit(gen, Progress())
+        } catch (t: Throwable) {
+            if (gen != generation.get()) {
+                emit(gen, Progress())
+            } else {
+                emit(
+                    gen,
+                    Progress(
+                        active = false, modelId = sp.id,
+                        error = t.message ?: UiText.speakerDownloadFailed
+                    )
                 )
             }
+        } finally {
+            if (gen == generation.get()) job = null
         }
     }
 
-    /** Pindahkan berkas .part ke lokasi akhirnya (dan salin ke SAF bila perlu). */
-    private fun installFile(ctx: Context, rel: String, part: File) {
+    private fun runArchive(ctx: Context, sp: Spec, archive: ArchiveSpec, gen: Int) {
+        val total = sp.totalBytes
+        // Sudah terpasang utuh di SAF? Jangan unduh arsip lagi.
+        if (ModelPaths.isSafMode() &&
+            archive.entries.all { safValid(ctx, it.rel, it.size, it.sha256) }
+        ) {
+            return
+        }
+        val part = File(ModelPaths.target(ctx, "enhance/.voxlock.tar.bz2.part").absolutePath)
+        part.parentFile?.mkdirs()
+        if (part.isFile && part.length() == archive.size) {
+            // Arsip sudah lengkap (mis. unduhan dibatalkan saat mengekstrak):
+            // langsung verifikasi & ekstrak.
+            checkCancelled(gen)
+            val hash0 = Hash.sha256(part)
+            if (hash0 != null && hash0.equals(archive.sha256, ignoreCase = true)) {
+                emit(
+                    gen,
+                    Progress(
+                        active = true, modelId = sp.id,
+                        downloaded = total, total = total, extracting = true
+                    )
+                )
+                extractArchive(ctx, part, archive, gen)
+                runCatching { part.delete() }
+                return
+            }
+            runCatching { part.delete() }
+        }
+        // Ruang puncak: sisa unduhan arsip + hasil ekstraksi di volume sama.
+        val have = if (part.isFile) part.length().coerceAtMost(archive.size) else 0L
+        requireSpace(
+            part.parentFile ?: ctx.filesDir,
+            (archive.size - have) + archive.entries.sumOf { it.size }
+        )
+        try {
+            downloadModelPart(
+                client, archive.url, part, archive.size,
+                isCancelled = { gen != generation.get() },
+                activeCall = activeCall
+            ) { downloadedInFile ->
+                emit(
+                    gen,
+                    Progress(
+                        active = true, modelId = sp.id,
+                        downloaded = downloadedInFile, total = total
+                    )
+                )
+            }
+        } catch (e: ModelHttpException) {
+            error(UiText.httpDownloadFailed(e.code))
+        }
+        checkCancelled(gen)
+        val got = if (part.isFile) part.length() else 0L
+        if (got != archive.size) {
+            if (got > archive.size) runCatching { part.delete() }
+            // got < size: .part dipertahankan untuk resume. Ukuran dibaca
+            // SEBELUM berkas apa pun dihapus (dulu selalu melaporkan 0).
+            error(UiText.downloadIncomplete(got, archive.size))
+        }
+        val hash = Hash.sha256(part)
+        if (hash == null) error(UiText.speakerDownloadFailed)
+        if (!hash.equals(archive.sha256, ignoreCase = true)) {
+            runCatching { part.delete() }
+            error(UiText.speakerChecksumMismatch)
+        }
+        emit(
+            gen,
+            Progress(
+                active = true, modelId = sp.id,
+                downloaded = total, total = total, extracting = true
+            )
+        )
+        extractArchive(ctx, part, archive, gen)
+        runCatching { part.delete() }
+    }
+
+    private fun runFiles(ctx: Context, sp: Spec, gen: Int) {
+        val total = sp.totalBytes
+        var doneBytes = 0L
+        for (f in sp.files) {
+            checkCancelled(gen)
+            val target = ModelPaths.target(ctx, f.rel)
+            target.parentFile?.mkdirs()
+            // Berkas lokal utuh (ukuran persis + hash) tidak diunduh ulang —
+            // tetapi di mode SAF tetap wajib disalin ke folder pilihan bila
+            // belum ada di sana (dulu langsung dilewati sehingga model
+            // dianggap selesai padahal belum terpasang di SAF).
+            if (target.isFile && target.length() == f.size &&
+                ModelPaths.fileMatchesSha(target, f.sha256)
+            ) {
+                if (ModelPaths.isSafMode() && !safValid(ctx, f.rel, f.size, f.sha256)) {
+                    if (!ModelPaths.copyToSaf(ctx, f.rel, target)) {
+                        error(UiText.copyToFolderFailed)
+                    }
+                    runCatching { target.delete() }
+                }
+                doneBytes += f.size
+                emit(
+                    gen,
+                    Progress(
+                        active = true, modelId = sp.id,
+                        downloaded = doneBytes, total = total
+                    )
+                )
+                continue
+            }
+            if (ModelPaths.isSafMode() && safValid(ctx, f.rel, f.size, f.sha256)) {
+                doneBytes += f.size
+                emit(
+                    gen,
+                    Progress(
+                        active = true, modelId = sp.id,
+                        downloaded = doneBytes, total = total
+                    )
+                )
+                continue
+            }
+            val part = File(target.absolutePath + ".part")
+            val have = if (part.isFile) part.length().coerceAtMost(f.size) else 0L
+            requireSpace(target.parentFile ?: ctx.filesDir, f.size - have)
+            val base = doneBytes
+            try {
+                downloadModelPart(
+                    client, f.url, part, f.size,
+                    isCancelled = { gen != generation.get() },
+                    activeCall = activeCall
+                ) { downloadedInFile ->
+                    emit(
+                        gen,
+                        Progress(
+                            active = true, modelId = sp.id,
+                            downloaded = base + downloadedInFile, total = total
+                        )
+                    )
+                }
+            } catch (e: ModelHttpException) {
+                error(UiText.httpDownloadFailed(e.code))
+            }
+            checkCancelled(gen)
+            val got = if (part.isFile) part.length() else 0L
+            if (got != f.size) {
+                if (got > f.size) runCatching { part.delete() }
+                error(UiText.downloadIncomplete(got, f.size))
+            }
+            val hash = Hash.sha256(part)
+            if (hash == null) error(UiText.speakerDownloadFailed)
+            if (!hash.equals(f.sha256, ignoreCase = true)) {
+                runCatching { part.delete() }
+                error(UiText.speakerChecksumMismatch)
+            }
+            installFile(ctx, f.rel, part, f.sha256)
+            doneBytes += f.size
+        }
+    }
+
+    /**
+     * Pindahkan berkas .part ke lokasi akhirnya (dan salin ke SAF bila
+     * perlu). Target lama tidak dihapus sebelum pengganti terpasang;
+     * hasil rename selalu dicek.
+     */
+    private fun installFile(ctx: Context, rel: String, part: File, sha256: String) {
         val target = ModelPaths.target(ctx, rel)
         target.parentFile?.mkdirs()
-        if (target.exists()) target.delete()
-        val staged = if (part.absolutePath == target.absolutePath) {
-            // sudah di lokasi akhir
-            null
+        val actual = if (part.absolutePath == target.absolutePath) {
+            target
         } else {
-            if (!part.renameTo(target)) error(UiText.saveModelFailed)
+            if (!replaceModelFile(part, target)) error(UiText.saveModelFailed)
             target
         }
-        val actual = staged ?: target
+        ModelPaths.rememberVerified(actual, sha256)
         if (ModelPaths.isSafMode()) {
             if (!ModelPaths.copyToSaf(ctx, rel, actual)) error(UiText.copyToFolderFailed)
-            actual.delete()
+            runCatching { actual.delete() }
         }
     }
 
     /** Ekstrak dua berkas model VoxLock dari arsip tar.bz2 resmi sherpa-onnx. */
-    private fun extractArchive(ctx: Context, archiveFile: File, archive: ArchiveSpec) {
+    private fun extractArchive(
+        ctx: Context,
+        archiveFile: File,
+        archive: ArchiveSpec,
+        gen: Int
+    ) {
         val wanted = archive.entries.associateBy { it.sourceName }
         val found = HashMap<String, ArchiveEntry>()
-        TarArchiveInputStream(BZip2CompressorInputStream(archiveFile.inputStream().buffered())).use { tar ->
+        TarArchiveInputStream(
+            BZip2CompressorInputStream(archiveFile.inputStream().buffered())
+        ).use { tar ->
             while (true) {
-                checkCancelled()
+                checkCancelled(gen)
                 val entry = tar.nextEntry ?: break
                 if (entry.isDirectory) continue
                 val want = wanted[entry.name] ?: continue
                 val rel = want.rel
                 val target = ModelPaths.target(ctx, rel)
                 target.parentFile?.mkdirs()
+                requireSpace(target.parentFile ?: ctx.filesDir, want.size)
                 val part = File(target.absolutePath + ".part")
-                FileOutputStream(part).use { out -> tar.copyTo(out, 128 * 1024) }
-                if (part.length() != want.size) {
-                    part.delete()
-                    error(UiText.downloadIncomplete(part.length(), want.size))
+                var installedEntry = false
+                try {
+                    // Loop manual agar ekstraksi bisa diinterupsi cancel()
+                    // per chunk dan tidak menulis melebihi ukuran resmi.
+                    FileOutputStream(part).use { out ->
+                        val buf = ByteArray(128 * 1024)
+                        var read: Int
+                        var sum = 0L
+                        while (tar.read(buf).also { read = it } != -1) {
+                            if (read <= 0) continue
+                            checkCancelled(gen)
+                            if (sum + read > want.size) {
+                                error(UiText.downloadIncomplete(sum + read, want.size))
+                            }
+                            out.write(buf, 0, read)
+                            sum += read
+                        }
+                        out.flush()
+                        runCatching { out.fd.sync() }
+                    }
+                    checkCancelled(gen)
+                    val got = if (part.isFile) part.length() else 0L
+                    if (got != want.size) {
+                        error(UiText.downloadIncomplete(got, want.size))
+                    }
+                    val hash = Hash.sha256(part)
+                    if (hash == null) error(UiText.speakerDownloadFailed)
+                    if (!hash.equals(want.sha256, ignoreCase = true)) {
+                        error(UiText.speakerChecksumMismatch)
+                    }
+                    installFile(ctx, rel, part, want.sha256)
+                    installedEntry = true
+                } finally {
+                    // Ekstraksi gagal/dibatalkan tidak meninggalkan .part.
+                    if (!installedEntry) runCatching { part.delete() }
                 }
-                val hash = id.notula.app.util.Hash.sha256(part)
-                if (!hash.equals(want.sha256, ignoreCase = true)) {
-                    part.delete()
-                    error(UiText.speakerChecksumMismatch)
-                }
-                installFile(ctx, rel, part)
                 found[entry.name] = want
             }
         }

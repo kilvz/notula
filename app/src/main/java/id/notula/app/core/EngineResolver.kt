@@ -34,6 +34,13 @@ object EngineResolver {
         val micOnly = prefs.mode == CaptureMode.MIC
         val online = hasNetwork(context)
 
+        fun cloudConfigured(e: Engine): Boolean = when (e) {
+            Engine.LOCAL, Engine.QWEN, Engine.ANDROID -> true
+            Engine.CUSTOM -> prefs.keyOf(e).isNotBlank() &&
+                id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl)
+            else -> prefs.keyOf(e).isNotBlank()
+        }
+
         fun fallback(from: Engine): Choice = when {
             localReady -> Choice(
                 Engine.LOCAL,
@@ -45,10 +52,11 @@ object EngineResolver {
             )
             else -> Choice(
                 from,
-                if (micOnly) {
-                    UiText.noEngineReady
-                } else {
-                    UiText.appAudioNeedsOnlineOrModel
+                when {
+                    !cloudConfigured(from) && from != Engine.LOCAL && from != Engine.QWEN && from != Engine.ANDROID ->
+                        UiText.cloudEngineNotConfigured(UiText.engineTitle(from))
+                    micOnly -> UiText.noEngineReady
+                    else -> UiText.appAudioNeedsOnlineOrModel
                 }
             )
         }
@@ -61,7 +69,8 @@ object EngineResolver {
             } else {
                 fallback(Engine.QWEN)
             }
-            else -> if (online) Choice(prefs.engine) else fallback(prefs.engine)
+            else -> if (online && cloudConfigured(prefs.engine)) Choice(prefs.engine)
+            else fallback(prefs.engine)
         }
     }
 

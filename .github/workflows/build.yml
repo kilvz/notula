@@ -39,18 +39,19 @@ jobs:
       - name: Sign APK (CI key from secret)
         env:
           CI_KEYSTORE_B64: ${{ secrets.CI_KEYSTORE_B64 }}
+          CI_KEYSTORE_PASSWORD: ${{ secrets.CI_KEYSTORE_PASSWORD }}
         run: |
           APK=$(find app/build/outputs/apk/release -name '*.apk' | head -n1)
-          if [ -n "$CI_KEYSTORE_B64" ]; then
+          if [ -n "$CI_KEYSTORE_B64" ] && [ -n "$CI_KEYSTORE_PASSWORD" ]; then
             echo "$CI_KEYSTORE_B64" | base64 -d > ci-keystore.jks
-            $ANDROID_HOME/build-tools/34.0.0/apksigner sign \
-              --ks ci-keystore.jks --ks-pass pass:notula-public \
-              --key-pass pass:notula-public --ks-key-alias notula "$APK"
+            CI_KEYSTORE_PASSWORD="$CI_KEYSTORE_PASSWORD" $ANDROID_HOME/build-tools/34.0.0/apksigner sign \
+              --ks ci-keystore.jks --ks-pass env:CI_KEYSTORE_PASSWORD \
+              --key-pass env:CI_KEYSTORE_PASSWORD --ks-key-alias notula "$APK"
           elif [ "${{ github.ref_type }}" = "tag" ]; then
-            echo "::error::Release tag build tanpa secret CI_KEYSTORE_B64 menghasilkan APK unsigned. Aborting."
+            echo "::error::Release tag build tanpa secret CI_KEYSTORE_B64 + CI_KEYSTORE_PASSWORD. Aborting."
             exit 1
           else
-            echo "::warning::Secret CI_KEYSTORE_B64 kosong — APK tidak ditandatangani (workflow_dispatch saja)."
+            echo "::warning::Secret CI_KEYSTORE_B64/CI_KEYSTORE_PASSWORD kosong — APK tidak ditandatangani (workflow_dispatch saja)."
           fi
           $ANDROID_HOME/build-tools/34.0.0/apksigner verify "$APK" || true
 

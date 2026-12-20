@@ -23,12 +23,18 @@ object EngineFactory {
                 val handle = id.notula.app.core.ModelPaths.openNativeModel(
                     id.notula.app.core.AppCtx.get(), modelId
                 ) ?: throw IllegalStateException(UiText.localModelNotDownloaded)
-                WhisperLocalEngine(
-                    modelPath = handle.path,
-                    language = prefs.language,
-                    label = UiText.whisperLocalLabel,
-                    keepAlive = handle
-                )
+                try {
+                    WhisperLocalEngine(
+                        modelPath = handle.path,
+                        language = prefs.language,
+                        label = UiText.whisperLocalLabel,
+                        keepAlive = handle
+                    )
+                } catch (t: Throwable) {
+                    // Konstruktor gagal setelah handle SAF dibuka: jangan bocor FD.
+                    runCatching { handle.close() }
+                    throw t
+                }
             } else {
                 WhisperLocalEngine(
                     modelPath = path,
@@ -43,15 +49,20 @@ object EngineFactory {
             if (path == "saf://qwen") {
                 val opened = QwenManager.openNative(id.notula.app.core.AppCtx.get())
                     ?: throw IllegalStateException(UiText.qwenModelNotDownloaded)
-                QwenLocalEngine(
-                    dir = java.io.File(""),
-                    convPath = opened.conv,
-                    encoderPath = opened.encoder,
-                    decoderPath = opened.decoder,
-                    tokenizerDir = opened.tokenizerDir,
-                    keepAlive = opened.keepAlive,
-                    languageName = id.notula.app.core.LangCodes.qwenName(prefs.language)
-                )
+                try {
+                    QwenLocalEngine(
+                        dir = java.io.File(""),
+                        convPath = opened.conv,
+                        encoderPath = opened.encoder,
+                        decoderPath = opened.decoder,
+                        tokenizerDir = opened.tokenizerDir,
+                        keepAlive = opened.keepAlive,
+                        languageName = id.notula.app.core.LangCodes.qwenName(prefs.language)
+                    )
+                } catch (t: Throwable) {
+                    runCatching { opened.keepAlive.close() }
+                    throw t
+                }
             } else {
                 QwenLocalEngine(
                     dir = java.io.File(path),
@@ -81,7 +92,7 @@ object EngineFactory {
             apiKey = prefs.keyOf(Engine.CUSTOM),
             model = prefs.modelOf(Engine.CUSTOM),
             language = prefs.language,
-            label = "Server kustom"
+            label = UiText.engineTitle(Engine.CUSTOM)
         )
 
         Engine.GEMINI -> GeminiEngine(
@@ -103,6 +114,6 @@ object EngineFactory {
             language = prefs.language
         )
 
-        Engine.ANDROID -> throw IllegalStateException("Engine Android memakai jalur khusus mikrofon")
+        Engine.ANDROID -> throw IllegalStateException(UiText.androidEngineMicOnly)
     }
 }

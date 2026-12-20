@@ -1,6 +1,7 @@
 package id.notula.app.stt
 
 import id.notula.app.core.UiText
+import java.lang.ref.WeakReference
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -11,6 +12,9 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Satu segmen dianggap satu pembicara (belum memisah pembicara yang
  * berbicara bersamaan).
+ *
+ * Override nama (hasil rename pengguna) disimpan PER INSTANCE: sesi baru
+ * selalu mulai bersih dan tidak mewarisi nama dari sesi sebelumnya.
  */
 class SessionDiarizer(private val threshold: Float = 0.42f) {
 
@@ -23,7 +27,23 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
         val vectors: MutableList<FloatArray> = ArrayList(),
         /** Klaster milik profil terdaftar: hanya boleh cocok dengan ambang tinggi. */
         val registered: Boolean = false
-    )
+    ) {
+        // FloatArray di data class: equals/hashCode struktural eksplisit.
+        override fun equals(other: Any?): Boolean =
+            other is Cluster && label == other.label && gender == other.gender &&
+                centroid.contentEquals(other.centroid) && samples == other.samples &&
+                profileId == other.profileId && registered == other.registered
+
+        override fun hashCode(): Int {
+            var h = label.hashCode()
+            h = h * 31 + (gender?.hashCode() ?: 0)
+            h = h * 31 + centroid.contentHashCode()
+            h = h * 31 + samples
+            h = h * 31 + (profileId?.hashCode() ?: 0)
+            h = h * 31 + registered.hashCode()
+            return h
+        }
+    }
 
     private val clusters = ArrayList<Cluster>()
     private val byProfile = HashMap<String, Int>()
@@ -32,40 +52,74 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
     private var otherCount = 0
     private val lock = Any()
 
+    /** Override nama sesi ini saja: clusterId/profileId -> (nama, profileId). */
+    private val nameOverrides = ConcurrentHashMap<String, Pair<String, String?>>()
+
+    init {
+        ClusterNames.register(this)
+    }
+
     /** Hasil penugasan satu segmen. */
     data class Turn(
         val name: String?,
         val gender: String?,
         val profileId: String?,
         val emb: FloatArray?
-    )
+    ) {
+        override fun equals(other: Any?): Boolean =
+            other is Turn && name == other.name && gender == other.gender &&
+                profileId == other.profileId &&
+                ((emb == null && other.emb == null) ||
+                    (emb != null && other.emb != null && emb.contentEquals(other.emb)))
+
+        override fun hashCode(): Int {
+            var h = name?.hashCode() ?: 0
+            h = h * 31 + (gender?.hashCode() ?: 0)
+            h = h * 31 + (profileId?.hashCode() ?: 0)
+            h = h * 31 + (emb?.contentHashCode() ?: 0)
+            return h
+        }
+    }
 
     fun assign(guess: SpeakerGuess): Turn = synchronized(lock) {
         val emb = guess.emb
         val profile = guess.profile
 
-        val guessGender = guess.gender?.uppercase()?.takeIf { it == "M" || it == "W" }
+        val guessGender = VoiceStore.normalizeGender(guess.gender)
 
         // 1. Cocok dengan profil terdaftar → pakai nama profil.
         if (profile != null && emb != null) {
+            val profileGender = VoiceStore.normalizeGender(profile.gender)
+            var created = false
             val idx = byProfile[profile.id] ?: run {
+                created = true
+                val unit = VoiceStore.normalize(emb.copyOf())
                 clusters += Cluster(
                     label = profile.name,
-                    gender = profile.gender.uppercase().takeIf { it == "M" || it == "W" },
-                    centroid = VoiceStore.normalize(emb.copyOf()),
+                    gender = profileGender,
+                    centroid = unit.copyOf(),
                     samples = 1,
                     profileId = profile.id,
                     registered = true
-                ).also { it.vectors += VoiceStore.normalize(emb.copyOf()) }
+                ).also { it.vectors += unit }
                 byProfile[profile.id] = clusters.lastIndex
                 clusters.lastIndex
             }
             val c = clusters[idx]
-            updateCentroid(c, emb)
-            val override = ClusterNames.get(profile.id)
+            // Sampel pertama sudah menjadi centroid+vektor saat klaster
+            // dibuat; updateCentroid di sini akan menghitungnya dua kali.
+            // Klaster terdaftar hanya belajar dari kecocokan sangat yakin
+            // agar centroid-nya tidak teracuni suara orang lain (drift).
+            if (!created) {
+                val score = VoiceStore.dotUnit(
+                    VoiceStore.normalize(emb.copyOf()), c.centroid
+                )
+                if (score >= PROFILE_THRESHOLD) updateCentroid(c, emb)
+            }
+            val override = nameOverrides[profile.id]
             return Turn(
                 name = override?.first ?: profile.name,
-                gender = profile.gender.uppercase().takeIf { it == "M" || it == "W" } ?: guessGender,
+                gender = profileGender ?: guessGender,
                 profileId = override?.second ?: profile.id,
                 emb = emb
             )
@@ -89,12 +143,17 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
         for (i in clusters.indices) {
             // jangan satukan pria dan wanita yang jelas berbeda
             val c = clusters[i]
-            val cg = c.gender?.uppercase()?.takeIf { it == "M" || it == "W" }
+            val cg = VoiceStore.normalizeGender(c.gender)
             if (guessGender != null && cg != null && guessGender != cg) continue
             var s = VoiceStore.dotUnit(unit, c.centroid)
-            for (v in c.vectors) {
-                val x = VoiceStore.dotUnit(unit, v)
-                if (x > s) s = x
+            // Single-linkage (skor maks ke vektor tersimpan) hanya untuk
+            // klaster anonim; klaster terdaftar dinilai dari centroid saja
+            // agar satu false-positive tidak menarik suara berikutnya.
+            if (!c.registered) {
+                for (v in c.vectors) {
+                    val x = VoiceStore.dotUnit(unit, v)
+                    if (x > s) s = x
+                }
             }
             if (s > bestScore) {
                 bestScore = s
@@ -106,23 +165,25 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
                 "gender=$guessGender idx=$bestIdx"
         }
 
-        val base = if (guessGender == null) (threshold + 0.06f) else threshold
+        val base = (if (guessGender == null) threshold + 0.06f else threshold)
+            .coerceAtMost(1f)
         // Nama orang terdaftar tidak boleh muncul dari kemiripan biasa (0.42);
         // hanya bila sangat yakin. Klaster anonim tetap memakai ambang normal.
         val matchedIsRegistered = bestIdx >= 0 && clusters[bestIdx].registered
-        val limit = if (matchedIsRegistered) maxOf(base, PROFILE_THRESHOLD) else base
+        val limit = (if (matchedIsRegistered) maxOf(base, PROFILE_THRESHOLD) else base)
+            .coerceAtMost(1f)
         if (bestIdx >= 0 && bestScore >= limit) {
             val c = clusters[bestIdx]
+            // Klaster terdaftar yang cocok di ambang tinggi boleh belajar;
+            // di bawah itu centroid-nya tidak disentuh (sudah dijaga limit).
             updateCentroid(c, emb)
-            if ((c.gender?.uppercase()?.takeIf { it == "M" || it == "W" } == null) &&
-                guessGender != null
-            ) {
+            if (VoiceStore.normalizeGender(c.gender) == null && guessGender != null) {
                 c.gender = guessGender
             }
-            val override = c.profileId?.let { ClusterNames.get(it) }
+            val override = c.profileId?.let { nameOverrides[it] }
             return Turn(
                 name = override?.first ?: c.label,
-                gender = c.gender?.uppercase()?.takeIf { it == "M" || it == "W" } ?: guessGender,
+                gender = VoiceStore.normalizeGender(c.gender) ?: guessGender,
                 profileId = override?.second ?: c.profileId,
                 emb = emb
             )
@@ -130,28 +191,41 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
 
         // 4. Klaster baru — dibatasi agar label tidak meledak dan biaya
         //    pencocokan tidak tumbuh tanpa batas pada sesi panjang.
-        if (clusters.size >= MAX_CLUSTERS) {
-            // Batas tercapai: tetap tempelkan ke klaster terdekat, walaupun
-            // skornya di bawah ambang atau berbeda gender. Tanpa ini, sesi
-            // panjang (banyak suara mirip) bisa terus membuat klaster baru.
-            var idx = bestIdx
-            if (idx < 0) {
-                var best = -1f
-                for (i in clusters.indices) {
-                    val s = VoiceStore.dotUnit(unit, clusters[i].centroid)
-                    if (s > best) { best = s; idx = i }
-                }
+        //    Batas hanya menghitung klaster ANONIM (sesuai MAX_CLUSTERS).
+        val anonymousCount = clusters.count { !it.registered }
+        if (anonymousCount >= MAX_CLUSTERS) {
+            // Batas tercapai: tempelkan ke klaster ANONIM terdekat yang
+            // gendernya cocok/tidak diketahui. Suara asing tidak pernah
+            // dipaksa masuk profil terdaftar (nama dicatut + centroid
+            // teracuni), dan centroid tidak diperbarui pada skor rendah.
+            var idx = -1
+            var best = -1f
+            for (i in clusters.indices) {
+                val c = clusters[i]
+                if (c.registered) continue
+                val cg = VoiceStore.normalizeGender(c.gender)
+                if (guessGender != null && cg != null && guessGender != cg) continue
+                val s = VoiceStore.dotUnit(unit, c.centroid)
+                if (s > best) { best = s; idx = i }
             }
             if (idx >= 0) {
                 val c = clusters[idx]
-                updateCentroid(c, emb)
+                val override = c.profileId?.let { nameOverrides[it] }
                 return Turn(
-                    name = c.label,
-                    gender = c.gender?.uppercase()?.takeIf { it == "M" || it == "W" } ?: guessGender,
-                    profileId = c.profileId,
+                    name = override?.first ?: c.label,
+                    gender = VoiceStore.normalizeGender(c.gender) ?: guessGender,
+                    profileId = override?.second ?: c.profileId,
                     emb = emb
                 )
             }
+            // Tidak ada klaster anonim yang cocok gendernya: label gender
+            // generik tanpa profileId, bukan memaksa ke profil orang lain.
+            return Turn(
+                name = VoiceStore.label(guessGender),
+                gender = guessGender,
+                profileId = null,
+                emb = emb
+            )
         }
         val gender = guessGender
         val id = "c" + UUID.randomUUID().toString().take(8)
@@ -169,21 +243,45 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
     /** Ganti nama klaster (dipakai saat pengguna menamai pembicara di transkrip). */
     fun rename(clusterId: String?, name: String, profileId: String?) = synchronized(lock) {
         if (clusterId == null) return
-        ClusterNames.put(clusterId, name to profileId)
-        clusters.filter { it.profileId == clusterId }.forEach { it.label = name }
+        // Klaster bisa dirujuk lewat id aslinya (c1234) maupun profileId
+        // hasil rename sebelumnya (p1, yang tampil di UI). Override selalu
+        // disimpan di bawah id kanonis klaster agar lookup konsisten.
+        val cluster = clusters.firstOrNull { it.profileId == clusterId }
+            ?: clusters.firstOrNull { c ->
+                c.profileId?.let { nameOverrides[it]?.second } == clusterId
+            }
+        val key = cluster?.profileId ?: clusterId
+        nameOverrides[key] = name to profileId
+        cluster?.label = name
     }
+
+    internal fun putNameOverride(clusterId: String, value: Pair<String, String?>) {
+        // Jalur SpeakerActions.applyLive: sama seperti rename(), termasuk
+        // resolusi id kanonis, agar segmen berikutnya ikut berubah.
+        rename(clusterId, value.first, value.second)
+    }
+
+    internal fun removeNameOverride(clusterId: String) {
+        nameOverrides.remove(clusterId)
+        // Juga entri yang menunjuk ke profil ini sebagai hasil rename.
+        nameOverrides.entries.removeIf { it.value.second == clusterId }
+    }
+
+    internal fun clearNameOverrides() = nameOverrides.clear()
 
     private fun updateCentroid(c: Cluster, emb: FloatArray) {
         if (emb.size != c.centroid.size) return
         val unit = VoiceStore.normalize(emb.copyOf())
-        if (c.vectors.size < 8) c.vectors += unit
+        // Vektor klaster terdaftar tidak ditambah: mencegah single-linkage
+        // drift; centroid-nya saja yang bergerak perlahan.
+        if (!c.registered && c.vectors.size < 8) c.vectors += unit
         val w = c.samples.coerceAtMost(8).toFloat()
         val avg = FloatArray(c.centroid.size) { i -> (c.centroid[i] * w + unit[i]) / (w + 1f) }
         c.centroid = VoiceStore.normalize(avg)
         c.samples = (c.samples + 1).coerceAtMost(9)
     }
 
-    private fun nextLabel(gender: String?): String = when (gender?.uppercase()) {
+    private fun nextLabel(gender: String?): String = when (VoiceStore.normalizeGender(gender)) {
         "M" -> UiText.diarizerLabel("M", ++maleCount)
         "W" -> UiText.diarizerLabel("W", ++femaleCount)
         else -> UiText.diarizerLabel(null, ++otherCount)
@@ -201,19 +299,39 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
     }
 }
 
-/** Nama klaster yang diubah pengguna, agar segmen berikutnya ikut berubah. */
+/**
+ * Jembatan rename live -> diarizer yang SEDANG berjalan.
+ *
+ * Override nama sendiri hidup per instance [SessionDiarizer]; object ini
+ * hanya meneruskan put/remove/clear ke instance yang masih hidup (referensi
+ * lemah). Instance sesi berikutnya mulai dengan peta kosong, jadi nama dari
+ * sesi lama tidak bocor. SpeakerActions tidak memegang referensi diarizer,
+ * karena itu jembatan ini diperlukan untuk rename saat sesi berjalan.
+ */
 internal object ClusterNames {
-    private val map = ConcurrentHashMap<String, Pair<String, String?>>()
+    private val live = ArrayList<WeakReference<SessionDiarizer>>()
+
+    @Synchronized
+    fun register(diarizer: SessionDiarizer) {
+        live.removeIf { it.get() == null }
+        live += WeakReference(diarizer)
+    }
+
+    @Synchronized
+    private fun instances(): List<SessionDiarizer> {
+        live.removeIf { it.get() == null }
+        return live.mapNotNull { it.get() }
+    }
 
     fun put(clusterId: String, value: Pair<String, String?>) {
-        map[clusterId] = value
+        instances().forEach { it.putNameOverride(clusterId, value) }
     }
-
-    fun get(clusterId: String): Pair<String, String?>? = map[clusterId]
 
     fun remove(clusterId: String) {
-        map.remove(clusterId)
+        instances().forEach { it.removeNameOverride(clusterId) }
     }
 
-    fun clear() = map.clear()
+    fun clear() {
+        instances().forEach { it.clearNameOverrides() }
+    }
 }

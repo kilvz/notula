@@ -7,10 +7,12 @@ import com.k2fsa.sherpa.onnx.OfflineQwen3AsrModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /**
  * Qwen3-ASR 0.6B lewat sherpa-onnx. **Eksperimental**:
@@ -34,84 +36,135 @@ class QwenLocalEngine(
     @Volatile private var closed = false
     private var freed = false
 
+    // Buffer float dipakai ulang antar-transcribe; hanya disentuh sambil
+    // memegang mutex, dan ukurannya selalu persis samples.size.
+    private var floatBuf = FloatArray(0)
+
     /** Muat model di awal sesi supaya ucapan pertama tidak menunggu loading. */
     override suspend fun warmUp() = withContext(Dispatchers.Default) {
-        mutex.withLock {
-            if (closed) return@withLock
-            if (recognizer == null) build()
+        try {
+            mutex.withLock {
+                if (closed) return@withLock
+                if (recognizer == null) build()
+            }
+        } finally {
+            // close() saat warmUp memegang mutex gagal tryLock; bebaskan di
+            // sini agar model ±940 MB + keepAlive tidak bocor.
+            freeIfClosed()
         }
     }
 
     override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
         withContext(Dispatchers.Default) {
             try {
-            mutex.withLock {
-                if (closed) return@withLock ""
-                val rec = recognizer ?: build()
-                val floats = FloatArray(samples.size) { samples[it] / 32768f }
-                val stream = rec.createStream()
-                try {
-                    // Paksa bahasa transkripsi bila pengguna memilihnya
-                    // (sherpa-onnx membaca opsi stream "language" untuk Qwen3-ASR;
-                    // versi lama mengabaikannya dengan aman).
-                    if (!languageName.isNullOrBlank()) {
-                        val res = runCatching { stream.setOption("language", languageName) }
-                        res.onFailure { t ->
-                            android.util.Log.w("QwenLocalEngine", "setOption language=$languageName gagal: ${t.message}")
-                        }.onSuccess {
-                            android.util.Log.d("QwenLocalEngine", "language option applied: $languageName")
+                mutex.withLock {
+                    if (closed) return@withLock ""
+                    val rec = recognizer ?: build()
+                    if (closed) return@withLock ""
+                    if (floatBuf.size != samples.size) floatBuf = FloatArray(samples.size)
+                    val floats = floatBuf
+                    for (i in samples.indices) floats[i] = samples[i] / 32768f
+                    val stream = rec.createStream()
+                    try {
+                        // Paksa bahasa transkripsi bila pengguna memilihnya
+                        // (sherpa-onnx membaca opsi stream "language" untuk Qwen3-ASR;
+                        // versi lama mengabaikannya dengan aman).
+                        if (!languageName.isNullOrBlank()) {
+                            val res = runCatching { stream.setOption("language", languageName) }
+                            res.onFailure { t ->
+                                android.util.Log.w("QwenLocalEngine", "setOption language=$languageName gagal: ${t.message}")
+                            }
                         }
+                        stream.acceptWaveform(floats, sampleRate)
+                        rec.decode(stream)
+                        cleanResult(rec.getResult(stream).text)
+                    } finally {
+                        stream.release()
                     }
-                    stream.acceptWaveform(floats, sampleRate)
-                    rec.decode(stream)
-                    cleanResult(rec.getResult(stream).text)
-                } finally {
-                    stream.release()
                 }
-            }
             } finally {
-                if (closed) mutex.withLock { freeLocked() }
+                freeIfClosed()
             }
         }
 
+    /**
+     * Bebaskan native bila close() sudah dipanggil. NonCancellable wajib:
+     * mutex.withLock biasa di finally coroutine yang dibatalkan langsung
+     * melempar CancellationException sebelum freeLocked() sempat jalan.
+     */
+    private suspend fun freeIfClosed() {
+        if (!closed) return
+        withContext(NonCancellable) {
+            mutex.withLock { freeLocked() }
+        }
+    }
+
     private fun build(): OfflineRecognizer {
-        require(convPath != null || dir.isDirectory) { UiText.qwenModelNotDownloaded }
-        val config = OfflineRecognizerConfig(
-            featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
-            modelConfig = OfflineModelConfig(
-                qwen3Asr = OfflineQwen3AsrModelConfig(
-                    convFrontend = convPath ?: File(dir, "conv_frontend.onnx").absolutePath,
-                    encoder = encoderPath ?: File(dir, "encoder.int8.onnx").absolutePath,
-                    decoder = decoderPath ?: File(dir, "decoder.int8.onnx").absolutePath,
-                    tokenizer = tokenizerDir ?: File(dir, "tokenizer").absolutePath,
-                    maxTotalLen = 512,
-                    maxNewTokens = 128,
-                    temperature = 1e-6f,
-                    topP = 0.8f,
-                    seed = 42
+        // Engine yang gagal bangun sudah membebaskan keepAlive; jangan bangun
+        // lagi (freeLocked berikutnya akan no-op dan recognizer bocor).
+        if (freed) throw IOException(UiText.qwenModelNotDownloaded)
+        try {
+            val conv = convPath ?: File(dir, "conv_frontend.onnx").absolutePath
+            val encoder = encoderPath ?: File(dir, "encoder.int8.onnx").absolutePath
+            val decoder = decoderPath ?: File(dir, "decoder.int8.onnx").absolutePath
+            val tokenizer = tokenizerDir ?: File(dir, "tokenizer").absolutePath
+            // Validasi semua komponen wajib sebelum masuk native, agar berkas
+            // yang hilang memberi error jelas, bukan crash/gagal muat samar.
+            for (path in listOf(conv, encoder, decoder)) {
+                val f = File(path)
+                require(f.isFile && f.length() > 0L) { UiText.qwenModelNotDownloaded }
+            }
+            require(File(tokenizer).isDirectory) { UiText.qwenModelNotDownloaded }
+            val cores = Runtime.getRuntime().availableProcessors()
+            val config = OfflineRecognizerConfig(
+                featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
+                modelConfig = OfflineModelConfig(
+                    qwen3Asr = OfflineQwen3AsrModelConfig(
+                        convFrontend = conv,
+                        encoder = encoder,
+                        decoder = decoder,
+                        tokenizer = tokenizer,
+                        maxTotalLen = 512,
+                        maxNewTokens = 128,
+                        temperature = 1e-6f,
+                        topP = 0.8f,
+                        seed = 42
+                    ),
+                    numThreads = (cores / 2).coerceIn(2, 4),
+                    provider = "cpu",
+                    debug = false
                 ),
-                numThreads = 2,
-                provider = "cpu",
-                debug = false
-            ),
-            decodingMethod = "greedy_search"
-        )
-        return OfflineRecognizer(config = config).also { recognizer = it }
+                decodingMethod = "greedy_search"
+            )
+            val built = OfflineRecognizer(config = config)
+            recognizer = built
+            return built
+        } catch (t: Throwable) {
+            // Gagal bangun (validasi/native): tutup keepAlive sekarang.
+            freeLocked()
+            throw t
+        }
     }
 
     private fun cleanResult(raw: String): String {
         var t = raw.trim()
-        // Model Qwen kadang mengawali hasil dengan "language <Bahasa><asr_text>"
-        t = t.replace(Regex("(?i)^language\\s+[a-z ]+?<asr_text>\\s*"), "")
-        if (t.startsWith("<asr_text>")) t = t.removePrefix("<asr_text>").trim()
+        // Model Qwen kadang mengawali hasil dengan "language <Bahasa><asr_text>";
+        // nama bahasa bisa memuat -, _, atau non-ASCII, jadi terima apa pun
+        // selain '<' sebelum tag.
+        t = t.replace(Regex("(?i)^language\\s+[^<]+<asr_text>\\s*"), "")
+        // Tag template tidak boleh bocor ke transkrip di posisi mana pun,
+        // dan pencocokannya case-insensitive.
+        t = t.replace(Regex("(?i)<asr_text>"), "").trim()
         // Qwen3-ASR kadang mengeluarkan token template ("system") pada audio
         // yang hanya berisi derau/hening; saring lewat cleaner bersama.
         return TranscriptCleaner.clean(t)
     }
 
     override fun close() {
-        if (closed) return
-        closed = true
+        synchronized(this) {
+            if (closed) return
+            closed = true
+        }
         if (mutex.tryLock()) {
             try {
                 freeLocked()

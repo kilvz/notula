@@ -1,26 +1,38 @@
 package id.notula.app.stt
 
-import id.notula.app.core.UiText
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import id.notula.app.core.History
+import id.notula.app.core.ModelHttpException
+import id.notula.app.core.ModelPaths
+import id.notula.app.core.SessionGuard
+import id.notula.app.core.UiStrings
+import id.notula.app.core.UiText
+import id.notula.app.core.downloadModelPart
+import id.notula.app.core.replaceModelFile
+import id.notula.app.service.DownloadService
+import id.notula.app.util.Hash
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.io.File
-import id.notula.app.core.History
-import id.notula.app.core.ModelPaths
-import id.notula.app.util.Hash
-import id.notula.app.service.DownloadService
-import java.util.concurrent.TimeUnit
-import id.notula.app.core.SessionGuard
 
 /**
  * Unduh model Qwen3-ASR 0.6B (int8) untuk sherpa-onnx.
@@ -64,10 +76,16 @@ object QwenManager {
             get() = if (total <= 0) 0f else (downloaded.toFloat() / total).coerceIn(0f, 1f)
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _progress = MutableStateFlow(Progress())
     val progress: StateFlow<Progress> = _progress.asStateFlow()
-    private var job: Job? = null
+
+    /** Serialisasi unduh/verifikasi/hapus agar tidak saling menimpa berkas. */
+    private val downloadMutex = Mutex()
+    /** Naik setiap cancel(); unduhan yang menangkap epoch lama wajib berhenti. */
+    private val cancelEpoch = AtomicInteger(0)
+    private val activeCall = AtomicReference<Call?>(null)
+    /** Hanya untuk penghapusan tertunda setelah unduhan aktif dibatalkan. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -101,18 +119,24 @@ object QwenManager {
     fun files(context: Context): List<FileState> {
         val root = dir(context)
         return FILES.map { f ->
-            if (ModelPaths.isSafMode()) {
-                FileState(f.path, ModelPaths.safLength(context, "qwen3-asr/${f.path}").coerceAtLeast(0L), f.bytes)
+            val target = File(root, f.path)
+            val part = File(target.absolutePath + ".part")
+            val local = maxOf(
+                if (target.isFile) target.length() else 0L,
+                if (part.isFile) part.length() else 0L
+            )
+            val have = if (ModelPaths.isSafMode()) {
+                maxOf(ModelPaths.safLength(context, "qwen3-asr/${f.path}"), local)
             } else {
-                val file = File(root, f.path)
-                FileState(f.path, if (file.exists()) file.length() else 0L, f.bytes)
+                local
             }
+            FileState(f.path, have.coerceIn(0L, f.bytes), f.bytes)
         }
     }
 
     fun isPartial(context: Context): Boolean {
         val states = files(context)
-        return states.any { it.have > 0 && it.have < (it.need * 0.95).toLong() }
+        return states.any { it.have > 0 && it.have < it.need }
     }
 
     fun isVerified(context: Context): Boolean =
@@ -122,91 +146,113 @@ object QwenManager {
             File(dir(context), ".verified").exists()
         }
 
-    suspend fun verify(context: Context): Boolean = kotlinx.coroutines.withContext(Dispatchers.IO) {
+    private enum class Check { OK, BAD, IO_ERROR }
+
+    /** Periksa satu berkas Qwen di lokasi aktif: ukuran persis + SHA-256. */
+    private fun checkFile(context: Context, root: File, f: Remote): Check {
         if (ModelPaths.isSafMode()) {
-            var okSaf = true
+            val doc = ModelPaths.safDocument(context, "qwen3-asr/${f.path}") ?: return Check.BAD
+            if (ModelPaths.documentSize(context, doc) != f.bytes) return Check.BAD
+            val hash = ModelPaths.safSha256(context, doc) ?: return Check.IO_ERROR
+            return if (hash.equals(f.sha256, ignoreCase = true)) Check.OK else Check.BAD
+        }
+        val file = File(root, f.path)
+        if (!file.isFile || file.length() != f.bytes) return Check.BAD
+        val hash = Hash.sha256(file) ?: return Check.IO_ERROR
+        return if (hash.equals(f.sha256, ignoreCase = true)) Check.OK else Check.BAD
+    }
+
+    suspend fun verify(context: Context): Boolean = withContext(Dispatchers.IO) {
+        downloadMutex.withLock {
+            val root = dir(context)
+            var result = Check.OK
             for (f in FILES) {
-                val doc = ModelPaths.safDocument(context, "qwen3-asr/${f.path}")
-                if (doc == null || doc.length() < (f.bytes * 0.98).toLong()) {
-                    okSaf = false
-                    break
-                }
-                val hash = runCatching {
-                    context.contentResolver.openInputStream(doc.uri)?.use { Hash.sha256(it) }
-                }.getOrNull()
-                if (hash?.equals(f.sha256, ignoreCase = true) != true) {
-                    okSaf = false
+                val check = checkFile(context, root, f)
+                if (check != Check.OK) {
+                    result = check
                     break
                 }
             }
-            if (okSaf) {
-                val marker = File(dir(context), ".verified")
-                runCatching { marker.writeText("ok") }
-                ModelPaths.copyToSaf(context, "qwen3-asr/.verified", marker)
-                runCatching { marker.delete() }
-                History.prefs.update {
-                    it.copy(verifiedModels = it.verifiedModels + "qwen", corruptModels = it.corruptModels - "qwen")
-                }
-            } else {
-                ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
-                History.prefs.update {
-                    it.copy(corruptModels = it.corruptModels + "qwen", verifiedModels = it.verifiedModels - "qwen")
-                }
-            }
-            return@withContext okSaf
-        }
-        val root = dir(context)
-        var ok = true
-        for (f in FILES) {
-            val file = File(root, f.path)
-            if (!file.exists() || file.length() < (f.bytes * 0.98).toLong()) {
-                ok = false
-                break
-            }
-            val hash = Hash.sha256(file)
-            if (hash?.equals(f.sha256, ignoreCase = true) != true) {
-                ok = false
-                break
-            }
-        }
-        if (ok) {
-            File(root, ".verified").writeText("ok")
-            if (ModelPaths.isSafMode()) {
-                // Salin semua berkas hasil unduhan ke folder pilihan pengguna,
-                // lalu bersihkan staging internal.
-                for (f in FILES) {
-                    val stagedFile = File(root, f.path)
-                    if (!ModelPaths.copyToSaf(context.applicationContext, "qwen3-asr/${f.path}", stagedFile)) {
-                        error(UiText.qwenCopyFailed(f.path))
+            when (result) {
+                Check.OK -> {
+                    // Penanda .verified ditulis atomik; di mode SAF penanda
+                    // disalin ke folder pilihan dan kegagalan salin berarti
+                    // belum terverifikasi.
+                    val markerOk = if (ModelPaths.isSafMode()) {
+                        val tmp = File(
+                            ModelPaths.internalRoot(context),
+                            "qwen3-asr-verified.tmp-" + System.nanoTime()
+                        )
+                        val wrote = runCatching {
+                            tmp.parentFile?.mkdirs()
+                            tmp.writeText("ok")
+                            true
+                        }.getOrDefault(false)
+                        val copied = wrote &&
+                            ModelPaths.copyToSaf(context, "qwen3-asr/.verified", tmp)
+                        runCatching { tmp.delete() }
+                        copied
+                    } else {
+                        writeMarker(root)
                     }
+                    if (!markerOk) return@withLock false
+                    History.prefs.update {
+                        it.copy(
+                            verifiedModels = it.verifiedModels + "qwen",
+                            corruptModels = it.corruptModels - "qwen"
+                        )
+                    }
+                    true
                 }
-                if (!ModelPaths.copyToSaf(context.applicationContext, "qwen3-asr/.verified", File(root, ".verified"))) {
-                    error(UiText.copyToFolderFailed)
+                Check.BAD -> {
+                    if (ModelPaths.isSafMode()) {
+                        ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
+                    }
+                    runCatching { File(root, ".verified").delete() }
+                    History.prefs.update {
+                        it.copy(
+                            corruptModels = it.corruptModels + "qwen",
+                            verifiedModels = it.verifiedModels - "qwen"
+                        )
+                    }
+                    false
                 }
-                root.deleteRecursively()
-            }
-            History.prefs.update {
-                it.copy(verifiedModels = it.verifiedModels + "qwen", corruptModels = it.corruptModels - "qwen")
-            }
-        } else {
-            runCatching { File(root, ".verified").delete() }
-            History.prefs.update {
-                it.copy(corruptModels = it.corruptModels + "qwen", verifiedModels = it.verifiedModels - "qwen")
+                // Error I/O sementara (provider/izin) bukan bukti korup:
+                // jangan ubah status apa pun.
+                Check.IO_ERROR -> false
             }
         }
-        ok
+    }
+
+    private fun writeMarker(root: File): Boolean {
+        val marker = File(root, ".verified")
+        val tmp = File(root, ".verified.tmp-" + System.nanoTime())
+        val wrote = runCatching {
+            root.mkdirs()
+            FileOutputStream(tmp).use { out ->
+                out.write("ok".toByteArray())
+                out.flush()
+                out.fd.sync()
+            }
+            true
+        }.getOrDefault(false)
+        if (!wrote || !replaceModelFile(tmp, marker)) {
+            runCatching { tmp.delete() }
+            return false
+        }
+        return true
     }
 
     fun isInstalled(context: Context): Boolean {
         if (ModelPaths.isSafMode()) {
             return FILES.all { f ->
-                ModelPaths.safLength(context, "qwen3-asr/${f.path}") >= (f.bytes * 0.95).toLong()
+                ModelPaths.safLength(context, "qwen3-asr/${f.path}") == f.bytes
             }
         }
         val root = dir(context)
         return FILES.all { f ->
             val file = File(root, f.path)
-            file.exists() && file.length() >= (f.bytes * 0.95).toLong()
+            file.isFile && file.length() == f.bytes
         }
     }
 
@@ -217,7 +263,7 @@ object QwenManager {
             }
         }
         val root = dir(context)
-        return FILES.sumOf { f -> File(root, f.path).takeIf { it.exists() }?.length() ?: 0L }
+        return FILES.sumOf { f -> File(root, f.path).takeIf { it.isFile }?.length() ?: 0L }
     }
 
     data class OpenNative(
@@ -228,38 +274,86 @@ object QwenManager {
         val keepAlive: java.io.Closeable
     )
 
+    /**
+     * Salin berkas tokenizer kecil dari SAF ke staging internal. Setiap
+     * berkas wajib ukuran persis + SHA-256 cocok; stream null atau ukuran
+     * provider 0 tidak lagi dianggap sukses. Penulisan lewat berkas
+     * sementara + rename yang dicek, staging lama tidak hilang bila gagal.
+     */
     private fun prepareTokenizer(context: Context): File? {
         val staged = File(ModelPaths.internalRoot(context), "qwen3-asr/tokenizer")
-        val names = listOf("vocab.json", "merges.txt", "tokenizer_config.json")
-        for (name in names) {
-            val doc = ModelPaths.safDocument(context, "qwen3-asr/tokenizer/$name") ?: return null
+        val specs = FILES.filter { it.path.startsWith("tokenizer/") }
+        for (spec in specs) {
+            val name = spec.path.removePrefix("tokenizer/")
             val out = File(staged, name)
-            if (out.length() != doc.length()) {
-                out.parentFile?.mkdirs()
-                val okCopy = runCatching {
-                    context.contentResolver.openInputStream(doc.uri)?.use { inp ->
-                        out.outputStream().use { inp.copyTo(it) }
-                    }
-                    true
-                }.getOrDefault(false)
-                if (!okCopy) return null
+            if (out.isFile && out.length() == spec.bytes &&
+                ModelPaths.fileMatchesSha(out, spec.sha256)
+            ) {
+                continue
             }
+            val doc = ModelPaths.safDocument(context, "qwen3-asr/${spec.path}") ?: return null
+            val docSize = ModelPaths.documentSize(context, doc)
+            if (docSize > 0 && docSize != spec.bytes) return null
+            staged.mkdirs()
+            val tmp = File(out.absolutePath + ".tmp-" + System.nanoTime())
+            val copied = runCatching {
+                val input = context.contentResolver.openInputStream(doc.uri)
+                    ?: return@runCatching null
+                input.use { inp ->
+                    FileOutputStream(tmp).use { o ->
+                        val buf = ByteArray(64 * 1024)
+                        var read: Int
+                        var sum = 0L
+                        while (inp.read(buf).also { read = it } != -1) {
+                            if (read <= 0) continue
+                            o.write(buf, 0, read)
+                            sum += read
+                        }
+                        o.flush()
+                        o.fd.sync()
+                        sum
+                    }
+                }
+            }.getOrNull()
+            val ok = copied == spec.bytes && ModelPaths.fileMatchesSha(tmp, spec.sha256)
+            if (!ok || !replaceModelFile(tmp, out)) {
+                runCatching { tmp.delete() }
+                return null
+            }
+            ModelPaths.rememberVerified(out, spec.sha256)
         }
         return staged
     }
 
-    /** Buka file-file besar Qwen dari folder SAF lewat /proc/self/fd (tokenizer kecil disalin ke staging). */
+    /** Buka file-file besar Qwen dari folder SAF lewat staging terverifikasi hash. */
     fun openNative(context: Context): OpenNative? {
         val handles = mutableListOf<ModelPaths.NativeHandle>()
         fun open(rel: String): String? {
-            val h = ModelPaths.openNative(context, rel) ?: return null
+            val spec = FILES.firstOrNull { it.path == rel } ?: return null
+            val h = ModelPaths.openNative(
+                context, "qwen3-asr/$rel",
+                expectedSha256 = spec.sha256, expectedSize = spec.bytes
+            ) ?: return null
             handles += h
             return h.path
         }
-        val conv = open("qwen3-asr/conv_frontend.onnx")
-        val enc = open("qwen3-asr/encoder.int8.onnx")
-        val dec = open("qwen3-asr/decoder.int8.onnx")
-        val tok = if (conv != null && enc != null && dec != null) prepareTokenizer(context) else null
+        val conv = open("conv_frontend.onnx")
+        val enc = open("encoder.int8.onnx")
+        val dec = open("decoder.int8.onnx")
+        val tok = if (conv != null && enc != null && dec != null) {
+            if (ModelPaths.isSafMode()) prepareTokenizer(context)
+            else File(dir(context), "tokenizer").takeIf { tokDir ->
+                tokDir.isDirectory && FILES
+                    .filter { it.path.startsWith("tokenizer/") }
+                    .all { spec ->
+                        val f = File(tokDir, spec.path.removePrefix("tokenizer/"))
+                        f.isFile && f.length() == spec.bytes &&
+                            ModelPaths.fileMatchesSha(f, spec.sha256)
+                    }
+            }
+        } else {
+            null
+        }
         if (conv == null || enc == null || dec == null || tok == null) {
             handles.forEach { runCatching { it.close() } }
             return null
@@ -268,121 +362,240 @@ object QwenManager {
         return OpenNative(conv, enc, dec, tok.absolutePath, keepAlive)
     }
 
-    @Volatile private var cancelled = false
-
     fun download(context: Context) {
         DownloadService.startQwen(context)
     }
 
     /** Dijalankan oleh DownloadService (foreground) agar tetap hidup di latar. */
     suspend fun downloadNow(context: Context): Boolean {
-        if (id.notula.app.core.SessionGuard.isBusy()) {
-            _progress.value = Progress(active = false, error = id.notula.app.core.UiStrings.s366)
+        // Epoch ditangkap SEBELUM menunggu mutex: cancel() yang datang saat
+        // unduhan ini antre tidak boleh tertimpa reset di dalam lock.
+        val epoch = cancelEpoch.get()
+        return downloadMutex.withLock { downloadLocked(context, epoch) }
+    }
+
+    private suspend fun downloadLocked(context: Context, epoch: Int): Boolean {
+        fun cancelled() = cancelEpoch.get() != epoch
+        if (cancelled()) {
+            _progress.value = Progress(active = false, error = UiText.cancelled)
             return false
         }
-        cancelled = false
-        val root = dir(context)
-        var already = 0L
+        if (SessionGuard.isBusy()) {
+            _progress.value = Progress(active = false, error = UiStrings.s366)
+            return false
+        }
         _progress.value = Progress(active = true)
         return try {
-            if (History.prefs.prefs.corruptModels.contains("qwen")) {
-                dir(context).deleteRecursively()
-                dir(context).mkdirs()
-                History.prefs.update { it.copy(corruptModels = it.corruptModels - "qwen") }
+            val corrupt = History.prefs.prefs.corruptModels.contains("qwen")
+            if (corrupt) {
+                // Bersihkan salinan korup di SAF maupun lokal/publik lama.
+                // Flag corrupt hanya dibersihkan setelah unduhan sukses.
+                if (ModelPaths.isSafMode()) {
+                    FILES.forEach { ModelPaths.deleteSaf(context, "qwen3-asr/${it.path}") }
+                    ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
+                }
+                legacyDirs(context).forEach { runCatching { it.deleteRecursively() } }
+                runCatching { dir(context).deleteRecursively() }
             }
-            val free = context.filesDir.usableSpace
-            val need = totalBytes - installedBytes(context)
-            if (free < need) {
+            val root = dir(context)
+            val safMode = ModelPaths.isSafMode()
+            // Berkas yang sudah utuh+terverifikasi di SAF tidak diunduh ulang.
+            val safValid = mutableSetOf<String>()
+            if (safMode && !corrupt) {
+                for (f in FILES) {
+                    if (cancelled()) throw CancellationException("cancelled")
+                    if (checkFile(context, root, f) == Check.OK) safValid += f.path
+                }
+            }
+            // Cek ruang di volume tujuan nyata (root staging: internal,
+            // kartu SD, atau folder publik) — bukan selalu filesDir.
+            var need = 0L
+            for (f in FILES) {
+                if (f.path in safValid) continue
+                val target = File(root, f.path)
+                val part = File(target.absolutePath + ".part")
+                val have = maxOf(
+                    if (target.isFile) target.length() else 0L,
+                    if (part.isFile) part.length() else 0L
+                ).coerceAtMost(f.bytes)
+                need += f.bytes - have
+            }
+            val free = root.usableSpace
+            if (need > 0 && free > 0 && free < need) {
                 _progress.value = Progress(
                     active = false,
                     error = UiText.storageShort(need / 1024 / 1024, free / 1024 / 1024)
                 )
                 return false
             }
+            var already = 0L
             for (f in FILES) {
-                if (cancelled) {
-                    _progress.value = Progress(active = false, downloaded = installedBytes(context), error = UiText.cancelled)
-                    return false
-                }
-                val target = File(root, f.path)
-                target.parentFile?.mkdirs()
-                if (target.exists() && target.length() >= (f.bytes * 0.98).toLong()) {
-                    already += target.length()
+                if (cancelled()) throw CancellationException("cancelled")
+                if (f.path in safValid) {
+                    already += f.bytes
                     _progress.value = _progress.value.copy(downloaded = already)
                     continue
                 }
+                val target = File(root, f.path)
+                target.parentFile?.mkdirs()
+                // Berkas eksisting hanya dilewati bila ukuran persis DAN
+                // SHA-256 cocok (tidak ada lagi toleransi 98%).
+                if (target.isFile && target.length() == f.bytes) {
+                    val hash = Hash.sha256(target)
+                    if (hash != null && hash.equals(f.sha256, ignoreCase = true)) {
+                        already += f.bytes
+                        _progress.value = _progress.value.copy(downloaded = already)
+                        continue
+                    }
+                    // Hash tidak cocok / gagal dibaca: unduh ulang; berkas
+                    // lama baru ditimpa setelah pengganti terverifikasi.
+                }
                 _progress.value = _progress.value.copy(currentFile = f.path, downloaded = already)
                 val part = File(target.absolutePath + ".part")
-                val have = if (part.exists()) part.length() else 0L
-                val builder = Request.Builder().url("$REPO/${f.path}")
-                if (have > 0) builder.header("Range", "bytes=$have-")
-                client.newCall(builder.build()).execute().use { res ->
-                    if (!res.isSuccessful) error(UiText.qwenDownloadFailed(f.path, res.code))
-                    val body = res.body ?: error(UiText.emptyResponseFor(f.path))
-                    val append = have > 0 && res.code == 206
-                    val start = if (append) have else 0L
-                    if (!append && part.exists()) part.delete()
-                    java.io.FileOutputStream(part, append).use { out ->
-                        body.byteStream().use { input ->
-                            val buf = ByteArray(512 * 1024)
-                            var read: Int
-                            var sum = 0L
-                            while (input.read(buf).also { read = it } > 0) {
-                                if (cancelled) error(UiText.cancelled)
-                                out.write(buf, 0, read)
-                                sum += read
-                                _progress.value = _progress.value.copy(downloaded = already + start + sum)
-                            }
+                try {
+                    downloadModelPart(
+                        client, "$REPO/${f.path}", part, f.bytes,
+                        isCancelled = { cancelled() },
+                        activeCall = activeCall
+                    ) { downloadedInFile ->
+                        if (!cancelled()) {
+                            _progress.value = _progress.value.copy(
+                                downloaded = already + downloadedInFile,
+                                currentFile = f.path
+                            )
                         }
                     }
+                } catch (e: ModelHttpException) {
+                    error(UiText.qwenDownloadFailed(f.path, e.code))
                 }
-                if (part.length() < (f.bytes * 0.98).toLong()) error(UiText.fileIncompleteFor(f.path))
+                val got = if (part.isFile) part.length() else 0L
+                if (got != f.bytes) {
+                    if (got > f.bytes) runCatching { part.delete() }
+                    // got < bytes: .part dipertahankan untuk resume.
+                    error(UiText.fileIncompleteFor(f.path))
+                }
                 val hash = Hash.sha256(part)
-                if (hash?.equals(f.sha256, ignoreCase = true) != true) {
-                    part.delete()
+                if (hash == null) error(UiText.qwenDownloadFailedShort)
+                if (!hash.equals(f.sha256, ignoreCase = true)) {
+                    runCatching { part.delete() }
                     error(UiText.checksumMismatchFor(f.path))
                 }
-                if (target.exists()) target.delete()
-                part.renameTo(target)
-                already += target.length()
+                if (!replaceModelFile(part, target)) error(UiText.saveModelFailed)
+                ModelPaths.rememberVerified(target, f.sha256)
+                already += f.bytes
+                if (!cancelled()) {
+                    _progress.value = _progress.value.copy(downloaded = already)
+                }
             }
-            File(root, ".verified").writeText("ok")
+            if (cancelled()) throw CancellationException("cancelled")
+            if (!writeMarker(root)) error(UiText.saveModelFailed)
+            if (safMode) {
+                // Salin hasil unduhan ke folder pilihan SEBELUM ditandai
+                // terverifikasi/selesai; staging hanya dibersihkan setelah
+                // semua salinan berhasil.
+                for (f in FILES) {
+                    if (f.path in safValid) continue
+                    if (cancelled()) throw CancellationException("cancelled")
+                    val stagedFile = File(root, f.path)
+                    if (!ModelPaths.copyToSaf(context, "qwen3-asr/${f.path}", stagedFile)) {
+                        error(UiText.qwenCopyFailed(f.path))
+                    }
+                }
+                if (!ModelPaths.copyToSaf(context, "qwen3-asr/.verified", File(root, ".verified"))) {
+                    error(UiText.copyToFolderFailed)
+                }
+                runCatching { root.deleteRecursively() }
+            }
             History.prefs.update {
-                it.copy(verifiedModels = it.verifiedModels + "qwen", corruptModels = it.corruptModels - "qwen")
+                it.copy(
+                    verifiedModels = it.verifiedModels + "qwen",
+                    corruptModels = it.corruptModels - "qwen"
+                )
             }
             _progress.value = Progress(active = false, done = true, downloaded = totalBytes)
             true
-        } catch (t: Throwable) {
+        } catch (t: CancellationException) {
             _progress.value = Progress(
                 active = false,
                 downloaded = installedBytes(context),
-                error = t.message ?: UiText.qwenDownloadFailedShort
+                error = UiText.cancelled
             )
+            // Lempar ulang hanya bila coroutine pemanggil memang dibatalkan;
+            // cancel() lewat epoch saja cukup dilaporkan sebagai false.
+            if (!currentCoroutineContext().isActive) throw t
+            false
+        } catch (t: Throwable) {
+            if (cancelled()) {
+                _progress.value = Progress(
+                    active = false,
+                    downloaded = installedBytes(context),
+                    error = UiText.cancelled
+                )
+            } else {
+                _progress.value = Progress(
+                    active = false,
+                    downloaded = installedBytes(context),
+                    error = t.message ?: UiText.qwenDownloadFailedShort
+                )
+            }
             false
         }
     }
 
     fun cancel() {
-        cancelled = true
-        job?.cancel()
-        _progress.value = _progress.value.copy(active = false, error = UiText.cancelled)
+        cancelEpoch.incrementAndGet()
+        runCatching { activeCall.get()?.cancel() }
+        // Jangan timpa status selesai/idle dengan error "Dibatalkan" palsu.
+        if (_progress.value.active) {
+            _progress.value = _progress.value.copy(active = false, error = UiText.cancelled)
+        }
     }
 
     fun delete(context: Context) {
         if (SessionGuard.isBusy()) return
-        if (ModelPaths.isSafMode()) {
-            FILES.forEach { ModelPaths.deleteSaf(context, "qwen3-asr/${it.path}") }
-            ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
+        val appCtx = context.applicationContext
+        if (downloadMutex.tryLock()) {
+            try {
+                deleteLocked(appCtx)
+            } finally {
+                downloadMutex.unlock()
+            }
+        } else {
+            // Unduhan/verifikasi sedang berjalan: batalkan, lalu hapus
+            // setelah mutex bebas agar tidak balapan dengan penulis berkas.
+            cancel()
+            scope.launch {
+                downloadMutex.withLock {
+                    if (!SessionGuard.isBusy()) deleteLocked(appCtx)
+                }
+            }
         }
-        dir(context).deleteRecursively()
+    }
+
+    private fun deleteLocked(context: Context) {
+        var safOk = true
+        if (ModelPaths.isSafMode()) {
+            FILES.forEach {
+                if (!ModelPaths.deleteSaf(context, "qwen3-asr/${it.path}")) safOk = false
+            }
+            if (!ModelPaths.deleteSaf(context, "qwen3-asr/.verified")) safOk = false
+        }
+        runCatching { dir(context).deleteRecursively() }
         legacyDirs(context).forEach { runCatching { it.deleteRecursively() } }
-        History.prefs.update {
-            it.copy(verifiedModels = it.verifiedModels - "qwen", corruptModels = it.corruptModels - "qwen")
+        // Status hanya dibersihkan bila penghapusan SAF benar-benar berhasil.
+        if (safOk) {
+            History.prefs.update {
+                it.copy(
+                    verifiedModels = it.verifiedModels - "qwen",
+                    corruptModels = it.corruptModels - "qwen"
+                )
+            }
         }
         _progress.value = Progress()
     }
 
     fun clearMessage() {
+        if (_progress.value.active) return
         _progress.value = _progress.value.copy(done = false, error = null)
     }
 }

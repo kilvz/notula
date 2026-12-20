@@ -3,27 +3,30 @@ package id.notula.app.stt
 import android.content.Context
 import id.notula.app.core.History
 import id.notula.app.core.LocalModels
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.InputStream
-
-private const val SAMPLE_SECONDS = 6.4f
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class BenchResult(
     val modelId: String,
     val title: String,
     val ms: Long,
     val wer: Float,
-    val text: String
+    val text: String,
+    /** Durasi sampel uji sebenarnya (pcm.size / 16000), bukan konstanta. */
+    val sampleSeconds: Float = 0f
 ) {
     val accuracy: Int get() = ((1f - wer) * 100).toInt().coerceIn(0, 100)
-    val realtime: Float get() = if (ms <= 0) 0f else (SAMPLE_SECONDS * 1000f) / ms
+    val realtime: Float
+        get() = if (ms <= 0 || sampleSeconds <= 0f) 0f else (sampleSeconds * 1000f) / ms
 }
 
 data class BenchState(
@@ -45,20 +48,28 @@ object LocalBench {
         "halo ini uji coba transkripsi suara dalam bahasa indonesia aplikasi notula " +
             "mengubah suara menjadi teks secara langsung"
 
+    private val NON_WORD = Regex("[^a-z0-9\\s]")
+    private val WHITESPACE = Regex("\\s+")
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _state = MutableStateFlow(BenchState())
     val state: StateFlow<BenchState> = _state.asStateFlow()
 
+    /** Guard atomik check-then-act: hanya satu benchmark yang boleh jalan. */
+    private val active = AtomicBoolean(false)
+
     fun isRunning(): Boolean = _state.value.running
 
     fun run(context: Context) {
+        val appCtx = context.applicationContext
         if (id.notula.app.core.ModelPaths.isSafMode()) {
             _state.value = BenchState(error = "Benchmark tidak tersedia untuk folder pilihan (SAF).")
             return
         }
-        if (_state.value.running) return
-        val installed = LocalModels.ALL.filter { ModelManager.isInstalled(context, it.id) }
+        if (!active.compareAndSet(false, true)) return
+        val installed = LocalModels.ALL.filter { ModelManager.isInstalled(appCtx, it.id) }
         if (installed.isEmpty()) {
+            active.set(false)
             _state.value = BenchState(error = "Belum ada model lokal yang terunduh.")
             return
         }
@@ -67,7 +78,8 @@ object LocalBench {
         scope.launch {
             var running = BenchState(running = true, total = installed.size)
             try {
-                val pcm = sample(context)
+                val pcm = sample(appCtx)
+                val sampleSeconds = pcm.size / 16000f
                 val results = ArrayList<BenchResult>()
                 installed.forEachIndexed { index, model ->
                     _state.value = running.copy(
@@ -75,21 +87,41 @@ object LocalBench {
                         done = index,
                         results = results.toList()
                     )
-                    val path = LocalModels.fileFor(context, model.id)?.absolutePath
+                    val path = LocalModels.fileFor(appCtx, model.id)?.absolutePath
                     if (path != null) {
                         val engine = WhisperLocalEngine(path, language = "id", label = model.title)
-                        val started = System.currentTimeMillis()
-                        val text = runCatching { engine.transcribe(pcm, 16000) }.getOrElse { "" }
-                        val elapsed = System.currentTimeMillis() - started
-                        engine.close()
-                        if (text.isNotBlank()) {
-                            results += BenchResult(
-                                modelId = model.id,
-                                title = model.title,
-                                ms = elapsed,
-                                wer = wordErrorRate(REFERENCE, text),
-                                text = text
-                            )
+                        try {
+                            // Pemanasan dulu: muat model/nativeInit tidak
+                            // boleh ikut terukur sebagai waktu inferensi.
+                            try {
+                                engine.transcribe(pcm, 16000)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                // hasil pemanasan diabaikan; pengukuran di bawah
+                                // yang menentukan berhasil/gagal
+                            }
+                            val started = System.nanoTime()
+                            val text = try {
+                                engine.transcribe(pcm, 16000)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                ""
+                            }
+                            val elapsed = (System.nanoTime() - started) / 1_000_000
+                            if (text.isNotBlank()) {
+                                results += BenchResult(
+                                    modelId = model.id,
+                                    title = model.title,
+                                    ms = elapsed,
+                                    wer = wordErrorRate(REFERENCE, text),
+                                    text = text,
+                                    sampleSeconds = sampleSeconds
+                                )
+                            }
+                        } finally {
+                            engine.close()
                         }
                     }
                     running = running.copy(done = index + 1, results = results.toList())
@@ -110,17 +142,23 @@ object LocalBench {
                 _state.value = running.copy(
                     running = false,
                     current = "",
-                    done = results.size,
+                    // Semua model terpasang sudah dicoba, termasuk yang gagal.
+                    done = installed.size,
                     results = results.sortedWith(compareBy<BenchResult> { it.wer }.thenBy { it.ms })
                 )
-            } catch (t: Throwable) {
-                _state.value = BenchState(error = t.message ?: "Deteksi gagal")
+            } catch (e: CancellationException) {
+                _state.value = BenchState()
+                throw e
+            } catch (e: Exception) {
+                _state.value = BenchState(error = e.message ?: "Deteksi gagal")
+            } finally {
+                active.set(false)
             }
         }
     }
 
     fun clear() {
-        if (!_state.value.running) _state.value = BenchState()
+        if (!active.get()) _state.value = BenchState()
     }
 
     fun wordErrorRate(reference: String, hypothesis: String): Float {
@@ -141,35 +179,63 @@ object LocalBench {
                 prev = tmp
             }
         }
-        return (d[hyp.size].toFloat() / ref.size).coerceIn(0f, 1f)
+        // WER boleh > 1 (halusinasi panjang); memotongnya ke 1f menyetarakan
+        // kesalahan moderat dengan keluaran yang sepenuhnya salah saat ranking.
+        // Pemotongan hanya untuk tampilan akurasi (BenchResult.accuracy).
+        return (d[hyp.size].toFloat() / ref.size).coerceAtLeast(0f)
     }
 
     private fun tokens(s: String): List<String> =
-        s.lowercase()
-            .replace(Regex("[^a-z0-9\\s]"), " ")
-            .split(Regex("\\s+"))
+        s.lowercase(Locale.ROOT)
+            .replace(NON_WORD, " ")
+            .split(WHITESPACE)
             .filter { it.isNotBlank() }
 
     fun sample(context: Context): ShortArray {
-        context.assets.open("bench_id.wav").use { return readWav(it) }
+        context.applicationContext.assets.open("bench_id.wav").use { return readWav(it) }
     }
 
     private fun readWav(input: InputStream): ShortArray {
         val bytes = input.readBytes()
-        var pos = 12
+        require(bytes.size >= 12) { "WAV tidak valid" }
+        require(String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF") { "WAV tidak valid" }
+        require(String(bytes, 8, 4, Charsets.US_ASCII) == "WAVE") { "WAV tidak valid" }
+
+        var pos = 12L
         var dataOffset = -1
         var dataLength = 0
+        var fmtOk = false
         while (pos + 8 <= bytes.size) {
-            val id = String(bytes, pos, 4, Charsets.US_ASCII)
-            val size = le32(bytes, pos + 4)
-            if (id == "data") {
-                dataOffset = pos + 8
-                dataLength = minOf(size, bytes.size - dataOffset)
-                break
+            val p = pos.toInt()
+            val id = String(bytes, p, 4, Charsets.US_ASCII)
+            // Ukuran chunk unsigned 32-bit dalam Long: nilai negatif/overflow
+            // tidak lagi membuat pos mundur (infinite loop) atau crash.
+            val size = le32u(bytes, p + 4)
+            val chunkStart = pos + 8
+            require(chunkStart + size <= bytes.size) { "WAV tidak valid: chunk $id terpotong" }
+            when (id) {
+                "fmt " -> {
+                    require(size >= 16) { "WAV tidak valid: fmt pendek" }
+                    val audioFormat = le16(bytes, p + 8)
+                    val channels = le16(bytes, p + 10)
+                    val sampleRate = le32u(bytes, p + 12)
+                    val bitsPerSample = le16(bytes, p + 22)
+                    require(audioFormat == 1 && channels == 1 &&
+                        sampleRate == 16000L && bitsPerSample == 16) {
+                        "WAV harus PCM 16-bit mono 16 kHz"
+                    }
+                    fmtOk = true
+                }
+                "data" -> {
+                    dataOffset = chunkStart.toInt()
+                    dataLength = size.toInt()
+                    break
+                }
             }
-            pos += 8 + size + (size % 2)
+            // Chunk RIFF selalu genap (padding 1 byte bila ganjil).
+            pos = chunkStart + size + (size % 2)
         }
-        require(dataOffset >= 0) { "WAV tidak valid" }
+        require(fmtOk && dataOffset >= 0) { "WAV tidak valid" }
         val count = dataLength / 2
         val out = ShortArray(count)
         for (i in 0 until count) {
@@ -180,9 +246,12 @@ object LocalBench {
         return out
     }
 
-    private fun le32(b: ByteArray, off: Int): Int =
-        (b[off].toInt() and 0xFF) or
-            ((b[off + 1].toInt() and 0xFF) shl 8) or
-            ((b[off + 2].toInt() and 0xFF) shl 16) or
-            ((b[off + 3].toInt() and 0xFF) shl 24)
+    private fun le16(b: ByteArray, off: Int): Int =
+        (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8)
+
+    private fun le32u(b: ByteArray, off: Int): Long =
+        (b[off].toLong() and 0xFF) or
+            ((b[off + 1].toLong() and 0xFF) shl 8) or
+            ((b[off + 2].toLong() and 0xFF) shl 16) or
+            ((b[off + 3].toLong() and 0xFF) shl 24)
 }

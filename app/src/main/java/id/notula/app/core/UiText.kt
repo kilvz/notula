@@ -1,5 +1,7 @@
 package id.notula.app.core
 
+import id.notula.app.BuildConfig
+
 /**
  * Teks UI berparameter / dinamis yang belum tercakup di UiStrings (sNNN).
  * Mengikuti bahasa tampilan yang sama: Inggris default, Indonesia bila
@@ -57,7 +59,7 @@ object UiText {
     fun engineFreeTier(e: Engine): String? = when (e) {
         Engine.GROQ -> t("Free", "Gratis")
         Engine.GEMINI -> t("Limited free", "Gratis terbatas")
-        Engine.DEEPGRAM -> t("$200 credit", "Kredit \$200")
+        Engine.DEEPGRAM -> t("\$200 credit", "Kredit \$200")
         else -> null
     }
 
@@ -77,7 +79,7 @@ object UiText {
     fun fillApiKeyFirst(engineTitle: String): String =
         t("Fill in the $engineTitle API key first", "Isi API key $engineTitle dulu")
 
-    val qwenExperimentalNote: String = t(
+    val qwenExperimentalNote: String get() = t(
         "Experimental engine. ~940 MB model, needs lots of RAM. Download it in the Qwen section below.",
         "Mesin eksperimental. Model ±940 MB, butuh RAM besar. Unduh di bagian Qwen di bawah."
     )
@@ -132,7 +134,8 @@ object UiText {
     val autoDownloadTitle: String get() = t("Auto-download a model for this phone", "Unduh otomatis model sesuai HP")
 
     fun modelsFoundSkipDownload(count: Int): String = t(
-        "Found $count models in the folder — no need to download again.",
+        if (count == 1) "Found 1 model in the folder — no need to download again."
+        else "Found $count models in the folder — no need to download again.",
         "Ditemukan $count model di folder — tidak perlu unduh ulang."
     )
 
@@ -142,7 +145,7 @@ object UiText {
     )
 
     fun modelsFound(count: Int): String = t(
-        "Found $count models in the folder.",
+        if (count == 1) "Found 1 model in the folder." else "Found $count models in the folder.",
         "Ditemukan $count model di folder."
     )
 
@@ -213,7 +216,10 @@ object UiText {
 
     fun downloadingModel(pct: Int): String = t("Downloading model… $pct%", "Mengunduh model… $pct%")
 
-    fun profilesReady(count: Int): String = t("$count profiles · model ready", "$count profil · model siap")
+    fun profilesReady(count: Int): String = t(
+        if (count == 1) "1 profile · model ready" else "$count profiles · model ready",
+        "$count profil · model siap"
+    )
 
     // ------------------------------------------------------------ wizard
     val audioLangNote: String get() = t(
@@ -224,6 +230,10 @@ object UiText {
     val translationEngineNote: String get() = t(
         "Automatic: Google Translate (needs internet), then offline ML Kit if that fails. Only text is sent, not audio.",
         "Otomatis: Google Translate (butuh internet) lalu ML Kit offline bila gagal. Hanya teks yang dikirim, bukan audio."
+    )
+    val translationUnavailable: String get() = t(
+        "Translation unavailable — showing the original text.",
+        "Terjemahan tidak tersedia — menampilkan teks asli."
     )
 
     val autoAudioWarning: String get() = t(
@@ -260,7 +270,10 @@ object UiText {
 
     fun appsSelected(count: Int, period: Boolean = true): String {
         val suffix = if (period) "." else ""
-        return t("$count apps selected$suffix", "$count aplikasi dipilih$suffix")
+        return t(
+            if (count == 1) "1 app selected$suffix" else "$count apps selected$suffix",
+            "$count aplikasi dipilih$suffix"
+        )
     }
 
     val appDetectOn: String get() = t("App detection is on.", "Deteksi aplikasi aktif.")
@@ -293,7 +306,10 @@ object UiText {
     val off: String get() = t("Off", "Nonaktif")
 
     val onAllApps: String get() = t("On (all apps)", "Aktif (semua aplikasi)")
-    fun onApps(count: Int): String = t("On ($count apps)", "Aktif ($count aplikasi)")
+    fun onApps(count: Int): String = t(
+        if (count == 1) "On (1 app)" else "On ($count apps)",
+        "Aktif ($count aplikasi)"
+    )
 
     fun stepOf(index: Int, total: Int): String = t("Step $index of $total", "Langkah $index dari $total")
 
@@ -384,12 +400,12 @@ object UiText {
             "• Transkripsi lokal tetap di HP. Mode API mengirim potongan audio ke penyedia pilihanmu."
     )
 
-    val starGithubNote: String get() = t(
+    val starGithubNote: String get() = if (BuildConfig.PLAY) "" else t(
         "If Notula helps you, star it on GitHub: github.com/kilvz/notula",
         "Jika Notula membantu Anda, beri bintang di GitHub: github.com/kilvz/notula"
     )
 
-    val reportIssueLink: String get() = t(
+    val reportIssueLink: String get() = if (BuildConfig.PLAY) "" else t(
         "Report a bug / request a feature: github.com/kilvz/notula/issues",
         "Lapor bug / minta fitur: github.com/kilvz/notula/issues"
     )
@@ -398,8 +414,22 @@ object UiText {
     val openSettings: String get() = t("Open settings", "Buka pengaturan")
 
     fun linesSaved(count: Int): String = t(
-        "$count transcript lines saved to History.",
+        if (count == 1) "1 transcript line saved to History."
+        else "$count transcript lines saved to History.",
         "$count baris transkrip tersimpan di Riwayat."
+    )
+
+    val loadingApps: String get() = t("Loading apps…", "Memuat aplikasi…")
+    val noAppsFound: String get() = t("No apps found.", "Tidak ada aplikasi ditemukan.")
+
+    fun samplesCount(count: Int): String = t(
+        if (count == 1) "1 sample" else "$count samples",
+        "$count sampel"
+    )
+
+    fun overlayLines(count: Int): String = t(
+        if (count == 1) "1 line" else "$count lines",
+        "$count baris"
     )
 
     val appListEmptyNote: String get() = t(
@@ -413,7 +443,10 @@ object UiText {
     )
 
     fun updateAvailable(version: String): String =
-        t("Version $version is available — open Settings > About", "Versi $version tersedia — buka Atur > Tentang")
+        if (BuildConfig.PLAY) "" else t(
+            "Version $version is available — open Settings > About",
+            "Versi $version tersedia — buka Atur > Tentang"
+        )
 
     fun cannotOpenCapturePermission(msg: String?): String =
         t("Can't open screen capture permission: $msg", "Tidak bisa membuka izin tangkapan audio: $msg")
@@ -422,12 +455,14 @@ object UiText {
         t("Can't open overlay permission: $msg", "Tidak bisa membuka izin overlay: $msg")
 
     val overlayInstructions: String get() = t(
-        "Drag the bottom-right corner of the panel to resize. The A− / A+ / Aa buttons on the overlay " +
-            "adjust the text size and switch fonts. The round bubble on screen can be dragged; tap it to hide/show captions. " +
-            "Drag the caption panel to move it.",
-        "Tarik sudut kanan-bawah panel untuk mengubah ukuran. Tombol A− / A+ / Aa di overlay " +
-            "mengatur besar huruf dan mengganti font. Gelembung bulat di layar bisa digeser; ketuk untuk menyembunyikan/munculkan caption. " +
-            "Tarik panel caption untuk memindahkannya."
+        "Drag the round bubble to move the overlay; tap it to show/hide the caption panel, " +
+            "or long-press it to start/stop recording. Drag the bottom-right grip of the panel " +
+            "to resize (double-tap the grip to reset). The A− / A+ / Aa buttons on the overlay " +
+            "adjust the text size and switch fonts.",
+        "Geser gelembung bulat untuk memindahkan overlay; ketuk untuk menampilkan/menyembunyikan " +
+            "panel caption, atau tahan lama untuk mulai/berhenti merekam. Tarik grip kanan-bawah " +
+            "panel untuk mengubah ukuran (ketuk dua kali grip untuk reset). Tombol A− / A+ / Aa " +
+            "di overlay mengatur besar huruf dan mengganti font."
     )
 
     fun lowRamForEnroll(mb: Long): String = t(
@@ -608,7 +643,10 @@ object UiText {
     val cancelledByUser: String get() = t("Cancelled by user", "Dibatalkan oleh pengguna")
     fun transcribingPart(index: Int, total: Int): String =
         t("Transcribing ${index}/${total}…", "Mentranskripsi ${index}/${total}…")
-    fun fileDone(lines: Int): String = t("Done · $lines lines", "Selesai · $lines baris")
+    fun fileDone(lines: Int): String = t(
+        if (lines == 1) "Done · 1 line" else "Done · $lines lines",
+        "Selesai · $lines baris"
+    )
 
     val notEnoughStorage: String get() = t("Not enough storage.", "Penyimpanan tidak cukup.")
     fun notEnoughStorageMb(needMb: Long): String =
@@ -627,10 +665,14 @@ object UiText {
     )
     val downloadFailed: String get() = t("Download failed", "Unduhan gagal")
     val noModelsInstalled: String get() = t("No models installed yet.", "Belum ada model terpasang.")
-    fun modelsVerified(ok: Int): String =
-        t("$ok models verified (SHA-256 matches).", "$ok model terverifikasi (SHA-256 cocok).")
+    fun modelsVerified(ok: Int): String = t(
+        if (ok == 1) "1 model verified (SHA-256 matches)."
+        else "$ok models verified (SHA-256 matches).",
+        "$ok model terverifikasi (SHA-256 cocok)."
+    )
     fun modelsSomeBad(ok: Int, bad: Int): String = t(
-        "$ok models OK, $bad corrupt. Re-download the corrupt ones.",
+        if (ok == 1) "1 model OK, $bad corrupt. Re-download the corrupt ones."
+        else "$ok models OK, $bad corrupt. Re-download the corrupt ones.",
         "$ok model OK, $bad rusak. Unduh ulang model yang rusak."
     )
 
@@ -737,12 +779,17 @@ object UiText {
         }
 
     // ------------------------------------------------------------ update checker
-    val updateNoRelease: String get() = t("No release on GitHub yet.", "Belum ada rilis di GitHub.")
+    val updateNoRelease: String
+        get() = if (BuildConfig.PLAY) "" else t("No release on GitHub yet.", "Belum ada rilis di GitHub.")
     fun updateAvailableShort(version: String): String =
-        t("Version $version is available.", "Versi $version tersedia.")
+        if (BuildConfig.PLAY) "" else t("Version $version is available.", "Versi $version tersedia.")
     fun updateUpToDate(version: String): String =
-        t("Already the latest version ($version).", "Sudah versi terbaru ($version).")
-    val updateCheckFailed: String get() = t("Failed to check for updates", "Gagal memeriksa pembaruan")
+        if (BuildConfig.PLAY) "" else t(
+            "Already the latest version ($version).",
+            "Sudah versi terbaru ($version)."
+        )
+    val updateCheckFailed: String
+        get() = if (BuildConfig.PLAY) "" else t("Failed to check for updates", "Gagal memeriksa pembaruan")
 
     // ------------------------------------------------------------ speakers / sounds
     val voiceFemale: String get() = t("Female voice", "Suara Wanita")
@@ -755,7 +802,7 @@ object UiText {
     }
 
     // ------------------------------------------------------------ model catalog notes
-    val noteCredit200: String get() = t("$200 credit for new accounts", "Kredit \$200 untuk akun baru")
+    val noteCredit200: String get() = t("\$200 credit for new accounts", "Kredit \$200 untuk akun baru")
     val noteRealtimeAudio: String get() = t("For real-time audio", "Untuk audio realtime")
     val noteRealtimeStream: String get() = t("For real-time streaming", "Untuk aliran realtime")
     val noteLimitedFreeDeprecated: String get() = t("Limited free · being retired", "Gratis terbatas · akan dipensiunkan")
@@ -813,8 +860,8 @@ object UiText {
     fun soundLabelLanguage(prefs: Prefs): String {
         val code = if (prefs.outputLanguage == "same") prefs.language else prefs.outputLanguage
         return when (code) {
-            "id" -> "id"
-            "auto" -> if (java.util.Locale.getDefault().language == "id") "id" else "en"
+            "id", "in" -> "id"
+            "auto" -> if (java.util.Locale.getDefault().language in setOf("id", "in")) "id" else "en"
             else -> "en"
         }
     }
@@ -886,4 +933,13 @@ object UiText {
 
     val downloadAction: String get() = t("Download", "Unduh")
     val extractingModel: String get() = t("Extracting model…", "Mengekstrak model…")
+
+    val customUrlNeedsHttps: String get() = t(
+        "Custom server URL must use https (http is only allowed for localhost).",
+        "URL server sendiri wajib memakai https (http hanya diizinkan untuk localhost)."
+    )
+    fun cloudEngineNotConfigured(engineTitle: String): String = t(
+        "$engineTitle isn't ready — check its API key / server URL in Settings.",
+        "$engineTitle belum siap — periksa API key / URL server di Pengaturan."
+    )
 }

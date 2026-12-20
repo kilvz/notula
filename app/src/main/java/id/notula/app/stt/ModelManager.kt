@@ -1,29 +1,36 @@
 package id.notula.app.stt
 
-import id.notula.app.core.UiText
 import android.content.Context
+import id.notula.app.core.History
 import id.notula.app.core.LocalModels
+import id.notula.app.core.ModelHttpException
 import id.notula.app.core.ModelPaths
+import id.notula.app.core.SessionGuard
+import id.notula.app.core.UiStrings
+import id.notula.app.core.UiText
+import id.notula.app.core.downloadModelPart
+import id.notula.app.core.replaceModelFile
+import id.notula.app.service.DownloadService
+import id.notula.app.util.Hash
+import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.io.File
 import kotlinx.coroutines.withContext
-import id.notula.app.core.History
-import id.notula.app.util.Hash
-import id.notula.app.service.DownloadService
-import java.util.concurrent.TimeUnit
-import id.notula.app.core.SessionGuard
-import id.notula.app.core.UiStrings
+import okhttp3.Call
+import okhttp3.OkHttpClient
 
 /** Unduh model Whisper (ggml) untuk pemakaian offline. */
 object ModelManager {
@@ -41,163 +48,275 @@ object ModelManager {
             get() = if (total <= 0) 0f else (downloaded.toFloat() / total).coerceIn(0f, 1f)
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _progress = MutableStateFlow(Progress())
     val progress: StateFlow<Progress> = _progress.asStateFlow()
-    private var job: Job? = null
+    /** Serialisasi unduh/verifikasi/hapus agar tidak saling menimpa berkas. */
     private val lock = Mutex()
+    /** Naik setiap cancel(); unduhan yang menangkap epoch lama wajib berhenti. */
+    private val cancelEpoch = AtomicInteger(0)
+    private val activeCall = AtomicReference<Call?>(null)
+    /** Hanya untuk penghapusan tertunda setelah unduhan aktif dibatalkan. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
 
-    fun isInstalled(ctx: Context, id: String): Boolean =
-        LocalModels.isInstalled(ctx, id)
+    /**
+     * Terpasang = ukuran persis ukuran resmi (tidak ada toleransi 98%).
+     * Hash penuh tidak dihitung di sini karena dipanggil dari komposisi UI;
+     * verifikasi SHA-256 dilakukan di downloadNow()/verify()/openNative().
+     */
+    fun isInstalled(ctx: Context, id: String): Boolean {
+        val model = LocalModels.byId(id) ?: return false
+        if (ModelPaths.isSafMode()) {
+            val len = ModelPaths.safLength(ctx, model.file)
+            return if (model.bytes > 0) len == model.bytes else len > 5_000_000
+        }
+        val file = LocalModels.fileFor(ctx, id) ?: return false
+        if (!file.isFile) return false
+        return if (model.bytes > 0) file.length() == model.bytes
+        else file.length() > 5_000_000
+    }
 
     fun sizeOnDisk(ctx: Context, id: String): Long {
         val model = LocalModels.byId(id) ?: return 0L
         if (ModelPaths.isSafMode()) {
             return ModelPaths.safLength(ctx, model.file).coerceAtLeast(0L)
         }
-        return LocalModels.fileFor(ctx, id)?.takeIf { it.exists() }?.length() ?: 0L
+        return LocalModels.fileFor(ctx, id)?.takeIf { it.isFile }?.length() ?: 0L
     }
-
-    /** Unduh di latar (untuk tombol manual). */
-    @Volatile private var cancelled = false
 
     fun download(ctx: Context, id: String) {
         DownloadService.startWhisper(ctx, id)
     }
 
+    private enum class Check { OK, BAD, IO_ERROR, MISSING }
+
+    /** Periksa model terpasang: ukuran persis + SHA-256. IO_ERROR != korup. */
+    private fun checkInstalled(ctx: Context, model: LocalModels.Model): Check {
+        if (model.sha256.isBlank()) return Check.BAD
+        if (ModelPaths.isSafMode()) {
+            val doc = ModelPaths.safDocument(ctx, model.file) ?: return Check.MISSING
+            if (model.bytes > 0 && ModelPaths.documentSize(ctx, doc) != model.bytes) {
+                return Check.BAD
+            }
+            val hash = ModelPaths.safSha256(ctx, doc) ?: return Check.IO_ERROR
+            return if (hash.equals(model.sha256, ignoreCase = true)) Check.OK else Check.BAD
+        }
+        val file = LocalModels.fileFor(ctx, model.id) ?: return Check.MISSING
+        if (!file.isFile) return Check.MISSING
+        if (model.bytes > 0 && file.length() != model.bytes) return Check.BAD
+        val hash = Hash.sha256(file) ?: return Check.IO_ERROR
+        return if (hash.equals(model.sha256, ignoreCase = true)) Check.OK else Check.BAD
+    }
+
     /** Unduh dan tunggu sampai selesai (dipakai auto-tuner). */
-    suspend fun downloadNow(ctx: Context, id: String, manual: Boolean = false): Boolean = lock.withLock {
-        cancelled = false
+    suspend fun downloadNow(ctx: Context, id: String, manual: Boolean = false): Boolean {
+        // Epoch ditangkap SEBELUM menunggu lock: cancel() yang datang saat
+        // unduhan ini antre tidak boleh tertimpa reset di dalam lock.
+        val epoch = cancelEpoch.get()
+        return lock.withLock { downloadLocked(ctx, id, manual, epoch) }
+    }
+
+    private suspend fun downloadLocked(
+        ctx: Context,
+        id: String,
+        manual: Boolean,
+        epoch: Int
+    ): Boolean {
+        fun cancelled() = cancelEpoch.get() != epoch
         val model = LocalModels.byId(id) ?: return false
-        if (isInstalled(ctx, id)) return true
+        if (cancelled()) {
+            _progress.value = Progress(active = false, modelId = id, error = UiText.cancelled)
+            return false
+        }
         if (SessionGuard.isBusy()) {
             _progress.value = Progress(active = false, modelId = id, error = UiStrings.s366)
             return false
         }
         val target = LocalModels.fileFor(ctx, id) ?: return false
-        if (History.prefs.prefs.corruptModels.contains(id)) {
-            target.delete()
-            File(target.absolutePath + ".part").delete()
-            History.prefs.update { it.copy(corruptModels = it.corruptModels - id) }
-        }
+        target.parentFile?.mkdirs()
         val part = File(target.absolutePath + ".part")
         val total = if (model.bytes > 0) model.bytes else model.sizeMb.toLong() * 1024 * 1024
         _progress.value = Progress(active = true, modelId = id, total = total, manual = manual)
         return try {
-            val have = if (part.exists()) part.length() else 0L
-            val need = total - have
-            // Cek ruang di volume tujuan nyata: saat SAF, unduhan tetap
-            // men-staging di internal dulu, jadi filesDir yang relevan;
-            // selain itu periksa volume target (internal/kartu SD).
-            val spaceBase = if (ModelPaths.isSafMode()) ctx.filesDir
-                else (target.parentFile ?: ctx.filesDir)
-            if (need > 0 && spaceBase.usableSpace < need) {
-                error(UiText.notEnoughStorageMb(need / 1024 / 1024))
-            }
-            if (cancelled) error(UiText.cancelled)
-            val builder = Request.Builder().url(LocalModels.BASE_URL + model.file)
-            if (have > 0) builder.header("Range", "bytes=$have-")
-            client.newCall(builder.build()).execute().use { res ->
-                if (!res.isSuccessful) error(UiText.httpDownloadFailed(res.code))
-                val body = res.body ?: error(UiText.emptyResponse)
-                val append = have > 0 && res.code == 206
-                val start = if (append) have else 0L
-                if (!append && part.exists()) part.delete()
-                java.io.FileOutputStream(part, append).use { out ->
-                    body.byteStream().use { input ->
-                        val buf = ByteArray(256 * 1024)
-                        var read: Int
-                        var sum = 0L
-                        while (input.read(buf).also { read = it } > 0) {
-                            if (cancelled) error(UiText.cancelled)
-                            out.write(buf, 0, read)
-                            sum += read
-                            _progress.value = _progress.value.copy(
-                                downloaded = start + sum,
-                                total = if (res.body?.contentLength() ?: -1 > 0)
-                                    start + (res.body?.contentLength() ?: 0L) else total
+            val corrupt = History.prefs.prefs.corruptModels.contains(id)
+            if (!corrupt && isInstalled(ctx, id)) {
+                // Sudah ada dengan ukuran persis: tetap verifikasi SHA-256
+                // sebelum dinyatakan selesai (berkas SAF/publik bisa diubah
+                // aplikasi lain). Hash cocok = selesai; tidak cocok = unduh
+                // ulang; error I/O = berhenti tanpa menandai korup.
+                when (checkInstalled(ctx, model)) {
+                    Check.OK -> {
+                        History.prefs.update {
+                            it.copy(
+                                verifiedModels = it.verifiedModels + id,
+                                corruptModels = it.corruptModels - id
                             )
                         }
+                        _progress.value = Progress(
+                            active = false, modelId = id,
+                            downloaded = total, total = total,
+                            done = true, manual = manual
+                        )
+                        return true
+                    }
+                    Check.IO_ERROR -> error(UiText.downloadFailed)
+                    Check.BAD, Check.MISSING -> Unit // lanjut unduh di bawah
+                }
+            }
+            if (corrupt) {
+                // Pembersihan model korup hanya di jalur unduh ulang (bukan
+                // lagi efek samping hasPartial()). Flag corrupt dibersihkan
+                // setelah unduhan sukses, bukan sebelumnya.
+                if (ModelPaths.isSafMode()) ModelPaths.deleteSaf(ctx, model.file)
+                runCatching { target.delete() }
+                runCatching { part.delete() }
+            }
+            if (cancelled()) throw CancellationException("cancelled")
+            // Cek ruang di volume tujuan nyata: saat SAF, unduhan men-staging
+            // di target internal/kartu SD dulu, jadi volume target yang
+            // relevan di semua mode.
+            val have = if (part.isFile) part.length().coerceAtMost(total) else 0L
+            val need = total - have
+            val spaceBase = target.parentFile ?: ctx.filesDir
+            val free = spaceBase.usableSpace
+            if (need > 0 && free > 0 && free < need) {
+                error(UiText.notEnoughStorageMb(need / 1024 / 1024))
+            }
+            try {
+                downloadModelPart(
+                    client, LocalModels.BASE_URL + model.file, part, model.bytes,
+                    isCancelled = { cancelled() },
+                    activeCall = activeCall
+                ) { downloadedInFile ->
+                    if (!cancelled()) {
+                        _progress.value = _progress.value.copy(
+                            downloaded = downloadedInFile,
+                            total = total
+                        )
                     }
                 }
+            } catch (e: ModelHttpException) {
+                error(UiText.httpDownloadFailed(e.code))
+            }
+            val got = if (part.isFile) part.length() else 0L
+            if (model.bytes > 0 && got != model.bytes) {
+                if (got > model.bytes) runCatching { part.delete() }
+                // got < bytes: .part dipertahankan untuk resume.
+                error(UiText.modelFileIncomplete)
             }
             if (!LocalModels.isComplete(part, id)) error(UiText.modelFileIncomplete)
             val hash = Hash.sha256(part)
-            val corrupt = model.sha256.isNotBlank() && hash?.equals(model.sha256, ignoreCase = true) != true
-            if (corrupt) {
-                part.delete()
-                History.prefs.update {
-                    it.copy(corruptModels = it.corruptModels + id, verifiedModels = it.verifiedModels - id)
+            if (model.sha256.isNotBlank()) {
+                if (hash == null) error(UiText.downloadFailed)
+                if (!hash.equals(model.sha256, ignoreCase = true)) {
+                    runCatching { part.delete() }
+                    History.prefs.update {
+                        it.copy(
+                            corruptModels = it.corruptModels + id,
+                            verifiedModels = it.verifiedModels - id
+                        )
+                    }
+                    error(UiText.checksumMismatch)
                 }
-                error(UiText.checksumMismatch)
             }
-            if (target.exists()) target.delete()
-            part.renameTo(target)
+            if (cancelled()) throw CancellationException("cancelled")
+            if (!replaceModelFile(part, target)) error(UiText.saveModelFailed)
+            if (model.sha256.isNotBlank()) ModelPaths.rememberVerified(target, model.sha256)
             if (ModelPaths.isSafMode()) {
-                // Unduhan selesai di staging internal; pindahkan ke folder pilihan.
+                // Salin ke folder pilihan, tetapi PERTAHANKAN salinan staging
+                // internal: engine native membaca path nyata dari staging
+                // (lihat ModelPaths.stagedCopy), menghapusnya memaksa salin
+                // ulang ratusan MB pada sesi berikutnya.
                 if (!ModelPaths.copyToSaf(ctx, model.file, target)) {
                     error(UiText.copyToFolderFailed)
                 }
-                target.delete()
             }
             History.prefs.update {
-                it.copy(verifiedModels = it.verifiedModels + id, corruptModels = it.corruptModels - id)
+                it.copy(
+                    verifiedModels = it.verifiedModels + id,
+                    corruptModels = it.corruptModels - id
+                )
             }
-            _progress.value = Progress(active = false, modelId = id, done = true, manual = manual)
+            _progress.value = Progress(
+                active = false, modelId = id,
+                downloaded = total, total = total,
+                done = true, manual = manual
+            )
             true
+        } catch (t: CancellationException) {
+            _progress.value = Progress(
+                active = false, modelId = id, error = UiText.cancelled, manual = manual
+            )
+            if (!currentCoroutineContext().isActive) throw t
+            false
         } catch (t: Throwable) {
-            _progress.value = Progress(active = false, modelId = id, error = t.message ?: UiText.downloadFailed)
+            _progress.value = Progress(
+                active = false, modelId = id,
+                error = if (cancelled()) UiText.cancelled
+                else t.message ?: UiText.downloadFailed,
+                manual = manual
+            )
             false
         }
     }
 
-    /** true bila ada unduhan terputus yang bisa dilanjutkan. */
+    /**
+     * true bila ada unduhan terputus yang bisa dilanjutkan.
+     * Murni read-only: tidak menghapus berkas / mengubah prefs (dipanggil
+     * dari komposisi Compose). Pembersihan model korup ada di downloadNow().
+     */
     fun hasPartial(ctx: Context, id: String): Boolean {
+        if (History.prefs.prefs.corruptModels.contains(id)) return false
         val target = LocalModels.fileFor(ctx, id) ?: return false
-        if (History.prefs.prefs.corruptModels.contains(id)) {
-            target.delete()
-            File(target.absolutePath + ".part").delete()
-            History.prefs.update { it.copy(corruptModels = it.corruptModels - id) }
-        }
         val part = File(target.absolutePath + ".part")
-        return part.exists() && part.length() > 0 && !isInstalled(ctx, id)
+        return part.isFile && part.length() > 0 && !isInstalled(ctx, id)
     }
 
     fun partialBytes(ctx: Context, id: String): Long {
         val target = LocalModels.fileFor(ctx, id) ?: return 0
-        return File(target.absolutePath + ".part").takeIf { it.exists() }?.length() ?: 0L
+        return File(target.absolutePath + ".part").takeIf { it.isFile }?.length() ?: 0L
     }
 
-    /** Hitung ulang SHA-256 model terpasang dan simpan hasilnya. */
+    /**
+     * Hitung ulang SHA-256 model terpasang dan simpan hasilnya.
+     * Error I/O (stream null / provider gagal) tidak menandai model korup;
+     * hash resmi kosong tidak dianggap valid.
+     */
     suspend fun verify(ctx: Context, id: String): Boolean = withContext(Dispatchers.IO) {
         val model = LocalModels.byId(id) ?: return@withContext false
-        if (ModelPaths.isSafMode()) {
-            val doc = ModelPaths.safDocument(ctx, model.file) ?: return@withContext false
-            val hash = runCatching {
-                ctx.contentResolver.openInputStream(doc.uri)?.use { Hash.sha256(it) }
-            }.getOrNull()
-            val okSaf = hash != null &&
-                (model.sha256.isBlank() || hash.equals(model.sha256, ignoreCase = true))
-            History.prefs.update {
-                if (okSaf) it.copy(verifiedModels = it.verifiedModels + id, corruptModels = it.corruptModels - id)
-                else it.copy(corruptModels = it.corruptModels + id, verifiedModels = it.verifiedModels - id)
+        lock.withLock {
+            when (checkInstalled(ctx, model)) {
+                Check.OK -> {
+                    History.prefs.update {
+                        it.copy(
+                            verifiedModels = it.verifiedModels + id,
+                            corruptModels = it.corruptModels - id
+                        )
+                    }
+                    true
+                }
+                Check.BAD -> {
+                    History.prefs.update {
+                        it.copy(
+                            corruptModels = it.corruptModels + id,
+                            verifiedModels = it.verifiedModels - id
+                        )
+                    }
+                    false
+                }
+                Check.MISSING -> {
+                    History.prefs.update {
+                        it.copy(verifiedModels = it.verifiedModels - id)
+                    }
+                    false
+                }
+                Check.IO_ERROR -> false
             }
-            return@withContext okSaf
         }
-        val file = LocalModels.fileFor(ctx, id) ?: return@withContext false
-        if (!file.exists()) return@withContext false
-        val hash = Hash.sha256(file)
-        val ok = hash != null && (model.sha256.isBlank() || hash.equals(model.sha256, ignoreCase = true))
-        History.prefs.update {
-            if (ok) it.copy(verifiedModels = it.verifiedModels + id, corruptModels = it.corruptModels - id)
-            else it.copy(corruptModels = it.corruptModels + id, verifiedModels = it.verifiedModels - id)
-        }
-        ok
     }
 
     /** Periksa semua model Whisper yang terpasang. */
@@ -214,28 +333,60 @@ object ModelManager {
     }
 
     fun cancel() {
-        cancelled = true
-        job?.cancel()
-        _progress.value = _progress.value.copy(active = false, error = UiText.cancelled)
+        cancelEpoch.incrementAndGet()
+        runCatching { activeCall.get()?.cancel() }
+        // Jangan tampilkan error "Dibatalkan" palsu saat tidak ada unduhan.
+        if (_progress.value.active) {
+            _progress.value = _progress.value.copy(active = false, error = UiText.cancelled)
+        }
     }
 
     fun delete(ctx: Context, id: String) {
         // Jangan hapus berkas model saat sesi memakainya (crash native).
         if (SessionGuard.isBusy()) return
+        val appCtx = ctx.applicationContext
+        if (lock.tryLock()) {
+            try {
+                deleteLocked(appCtx, id)
+            } finally {
+                lock.unlock()
+            }
+        } else {
+            // Unduhan/verifikasi sedang berjalan: batalkan, lalu hapus
+            // setelah lock bebas agar tidak balapan dengan penulis berkas.
+            cancel()
+            scope.launch {
+                lock.withLock {
+                    if (!SessionGuard.isBusy()) deleteLocked(appCtx, id)
+                }
+            }
+        }
+    }
+
+    private fun deleteLocked(ctx: Context, id: String) {
         val model = LocalModels.byId(id) ?: return
+        var safOk = true
         if (ModelPaths.isSafMode()) {
-            ModelPaths.deleteSaf(ctx, model.file)
+            safOk = ModelPaths.deleteSaf(ctx, model.file)
         }
         ModelPaths.candidates(ctx).forEach { root ->
             runCatching { File(root, model.file).delete() }
             runCatching { File(root, model.file + ".part").delete() }
         }
-        History.prefs.update {
-            it.copy(verifiedModels = it.verifiedModels - id, corruptModels = it.corruptModels - id)
+        // Status hanya dibersihkan bila penghapusan SAF benar-benar berhasil;
+        // bila gagal, berkas yatim tidak disembunyikan dari status UI.
+        if (safOk) {
+            History.prefs.update {
+                it.copy(
+                    verifiedModels = it.verifiedModels - id,
+                    corruptModels = it.corruptModels - id
+                )
+            }
         }
     }
 
     fun clearMessage() {
+        if (_progress.value.active) return
         _progress.value = _progress.value.copy(done = false, error = null)
     }
 }

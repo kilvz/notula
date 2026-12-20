@@ -41,8 +41,11 @@ object MemoryGuard {
 
     data class LocalChoice(val id: String, val note: String?)
 
+    // Urutan dari model terbesar/paling lambat ke terkecil/tercepat, supaya
+    // downgrade selalu turun ke model yang LEBIH KECIL (termasuk varian Q5
+    // sebelum versi penuh dari ukuran yang sama).
     private val ORDER = listOf(
-        "turbo-q5", "turbo", "medium-q5", "small-q5", "small", "base-q5", "base", "tiny"
+        "turbo", "turbo-q5", "medium-q5", "small", "small-q5", "base", "base-q5", "tiny"
     )
 
     /**
@@ -85,6 +88,16 @@ object MemoryGuard {
     /** Dipertahankan untuk kompatibilitas. */
     fun bestInstalledModel(context: Context, prefs: Prefs): String? =
         resolveLocalModel(context, prefs)?.id
+
+    /** Qwen (±940 MB + buffer) muat hanya bila RAM cukup termasuk fitur aktif. */
+    fun canRunQwen(context: Context, prefs: Prefs): Boolean {
+        val info = info(context)
+        // Fitur tambahan ikut memakan RAM saat sesi berjalan.
+        val extra = (if (prefs.speakerId) 300L else 0L) +
+            (if (prefs.soundDetection) 150L else 0L) +
+            (if (prefs.denoise) 300L else 0L)
+        return info.availMb >= (2200L + extra) && info.totalMb >= (5500L + extra / 2)
+    }
 
     fun summary(context: Context): String {
         val i = info(context)

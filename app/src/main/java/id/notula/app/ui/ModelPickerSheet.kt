@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -47,14 +48,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.notula.app.core.Engine
-import id.notula.app.core.History
 import id.notula.app.stt.ApiModel
 import id.notula.app.stt.ModelCatalog
 import id.notula.app.ui.theme.Amber
-import id.notula.app.ui.theme.Coral
 import id.notula.app.ui.theme.Line
 import id.notula.app.ui.theme.Mint
 import id.notula.app.ui.theme.Surface1
@@ -87,15 +87,15 @@ fun ModelPickerSheet(
     var manual by remember { mutableStateOf("") }
     var reload by remember { mutableStateOf(0) }
 
-    LaunchedEffect(reload) {
+    LaunchedEffect(engine, apiKey, baseUrl, reload) {
         loading = true
         error = null
         val result = ModelCatalog.fetch(engine, apiKey, baseUrl)
         result.onSuccess { list ->
-            models = list.ifEmpty { ModelCatalog.fallback(engine) }
+            models = list.ifEmpty { ModelCatalog.fallback(engine) }.distinctBy { it.id }
         }.onFailure { e ->
             error = e.message ?: UiStrings.s086
-            models = ModelCatalog.fallback(engine)
+            models = ModelCatalog.fallback(engine).distinctBy { it.id }
         }
         loading = false
     }
@@ -156,7 +156,7 @@ fun ModelPickerSheet(
                             Spacer(Modifier.width(8.dp))
                             Column {
                                 Text(UiStrings.s166, color = Amber, fontSize = 11.5.sp)
-                                Text(error ?: "", color = TextLow, fontSize = 10.sp, maxLines = 1)
+                                Text(error ?: "", color = TextLow, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         Spacer(Modifier.height(10.dp))
@@ -169,7 +169,7 @@ fun ModelPickerSheet(
                         verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         items(models, key = { it.id }) { model ->
-                            ModelRow(model = model, engine = engine, selected = model.id == current) {
+                            ModelRow(model = model, selected = model.id == current) {
                                 onSelect(model.id)
                                 onDismiss()
                             }
@@ -183,12 +183,18 @@ fun ModelPickerSheet(
                         value = manual,
                         onValueChange = { manual = it },
                         label = { Text(UiStrings.s013, fontSize = 11.5.sp) },
-                        placeholder = { Text(current.ifBlank { "whisper-1" }, fontSize = 12.sp) },
+                        placeholder = { Text(current.ifBlank { engine.defaultModel.ifBlank { UiStrings.s013 } }, fontSize = 12.sp) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.None,
                             imeAction = ImeAction.Done
                         ),
+                        keyboardActions = KeyboardActions(onDone = {
+                            if (manual.isNotBlank()) {
+                                onSelect(manual.trim())
+                                onDismiss()
+                            }
+                        }),
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(13.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -209,7 +215,7 @@ fun ModelPickerSheet(
                                             onSelect(manual.trim())
                                             onDismiss()
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        .padding(horizontal = 10.dp, vertical = 14.dp)
                                 )
                             }
                         }
@@ -223,7 +229,7 @@ fun ModelPickerSheet(
 }
 
 @Composable
-private fun ModelRow(model: ApiModel, engine: Engine, selected: Boolean, onClick: () -> Unit) {
+private fun ModelRow(model: ApiModel, selected: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()

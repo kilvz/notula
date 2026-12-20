@@ -5,15 +5,20 @@ import android.content.Context
 import id.notula.app.core.History
 import id.notula.app.core.LocalModels
 import id.notula.app.core.MemoryGuard
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Setelah model terbaik diunduh, uji kecepatannya. Kalau terlalu lambat untuk
@@ -40,100 +45,153 @@ object LocalAutoTuner {
     val state: StateFlow<State> = _state.asStateFlow()
 
     @Volatile private var cancelled = false
+    @Volatile private var job: Job? = null
 
-    /** Urutan kualitas: terbaik → paling ringan. */
+    /** Guard atomik check-then-act: hanya satu tuning yang boleh jalan. */
+    private val active = AtomicBoolean(false)
+
+    /**
+     * Urutan kualitas: terbaik → paling ringan. Selaras dengan
+     * MemoryGuard.ORDER (8 model) agar rekomendasi "turbo"/"small"/"base"
+     * tidak melompat naik ke turbo-q5.
+     */
     private val ORDER = listOf(
-        "turbo-q5", "medium-q5", "small-q5", "base-q5", "tiny"
+        "turbo-q5", "turbo", "medium-q5", "small-q5", "small", "base-q5", "base", "tiny"
     )
 
     fun cancel() {
         cancelled = true
+        if (active.get()) ModelManager.cancel()
+        job?.cancel()
+        if (_state.value.running) {
+            _state.value = _state.value.copy(message = UiText.cancelled, error = null)
+        }
     }
 
     fun reset() {
+        if (active.get()) {
+            cancelled = true
+            ModelManager.cancel()
+            job?.cancel()
+        }
         _state.value = State()
     }
 
     fun start(context: Context) {
-        if (_state.value.running) return
+        val appCtx = context.applicationContext
+        if (!active.compareAndSet(false, true)) return
+        // Cek SAF SEBELUM running=true: benchmark memakai path berkas
+        // langsung, dan state running tidak boleh terkunci selamanya.
+        if (id.notula.app.core.ModelPaths.isSafMode()) {
+            active.set(false)
+            _state.value = State(
+                error = "Uji model tidak tersedia untuk folder pilihan (SAF)."
+            )
+            return
+        }
         cancelled = false
         _state.value = State(running = true, message = UiText.preparingModelTest)
-        scope.launch { run(context) }
+        job = scope.launch { run(appCtx) }
+    }
+
+    private suspend fun checkCancelled() {
+        if (cancelled) throw CancellationException("LocalAutoTuner dibatalkan")
+        currentCoroutineContext().ensureActive()
     }
 
     private suspend fun run(context: Context) {
-        // Benchmark memakai path berkas langsung; lewati bila model ada di folder SAF.
-        if (id.notula.app.core.ModelPaths.isSafMode()) return
-        val prefs = History.prefs.prefs
-        val preExisting = LocalModels.ALL.filter { ModelManager.isInstalled(context, it.id) }
-            .map { it.id }
-            .toSet()
-
-        val startId = LocalModels.recommended(context).id
-        val startIndex = ORDER.indexOf(startId).coerceAtLeast(0)
-        val candidates = ORDER.drop(startIndex)
-
-        val sample = LocalBench.sample(context)
-        var chosenId: String? = null
-        var chosenMs = Long.MAX_VALUE
-        var chosenWasAuto = false
-
         try {
+            val preExisting = LocalModels.ALL
+                .filter { ModelManager.isInstalled(context, it.id) }
+                .map { it.id }
+                .toSet()
+
+            val startId = LocalModels.recommended(context).id
+            val startIndex = ORDER.indexOf(startId)
+            val candidates = if (startIndex >= 0) ORDER.drop(startIndex) else emptyList()
+
+            val sample = LocalBench.sample(context)
+            var chosenId: String? = null
+            var chosenMs = Long.MAX_VALUE
+            var chosenWasAuto = false
+
             for (id in candidates) {
-                if (cancelled) break
+                checkCancelled()
                 val model = LocalModels.byId(id) ?: continue
+
+                // Model yang ditolak pengguna tidak diunduh ulang, dan RAM
+                // dicek SEBELUM mengunduh ratusan MB yang tidak akan muat.
+                if (History.prefs.prefs.rejectedModels.contains(id)) continue
+                if (!MemoryGuard.canLoad(context, id)) {
+                    _state.value = _state.value.copy(
+                        message = UiText.modelDoesntFit(model.title),
+                        modelId = id,
+                        error = null
+                    )
+                    continue
+                }
 
                 if (!ModelManager.isInstalled(context, id)) {
                     _state.value = _state.value.copy(
                         message = UiText.downloadingModelNamed(model.title, model.sizeMb),
-                        modelId = id
+                        modelId = id,
+                        error = null
                     )
                     if (!ModelManager.downloadNow(context, id)) {
+                        checkCancelled()
                         _state.value = _state.value.copy(
                             error = UiText.downloadNamedFailed(model.title)
                         )
                         continue
                     }
                 }
+                checkCancelled()
 
-                if (!MemoryGuard.canLoad(context, id)) {
+                _state.value = _state.value.copy(
+                    message = UiText.testingSpeed(model.title),
+                    modelId = id,
+                    error = null
+                )
+                val ms = measure(context, id, sample)
+                checkCancelled()
+                if (ms == null) {
                     _state.value = _state.value.copy(
-                        message = UiText.modelDoesntFit(model.title)
+                        message = UiText.modelTestFailedSkipped(model.title),
+                        error = null
                     )
                     if (id !in preExisting) ModelManager.delete(context, id)
                     continue
                 }
-                _state.value = _state.value.copy(
-                    message = UiText.testingSpeed(model.title),
-                    modelId = id
-                )
-                val ms = measure(context, id, sample)
-                if (ms == null) {
-                    _state.value = _state.value.copy(message = UiText.modelTestFailedSkipped(model.title))
-                    if (id !in preExisting) ModelManager.delete(context, id)
-                    continue
-                }
 
-                // simpan kandidat tercepat; buang kandidat sebelumnya bila bukan milik pengguna
-                if (chosenId != null && chosenWasAuto && chosenId != id) {
-                    ModelManager.delete(context, chosenId)
+                // Simpan kandidat TERCEPAT: kandidat baru yang lebih lambat
+                // (mis. CPU throttling) tidak menimpa yang sudah lebih cepat.
+                if (chosenId == null || ms < chosenMs) {
+                    if (chosenId != null && chosenWasAuto && chosenId != id) {
+                        ModelManager.delete(context, chosenId)
+                    }
+                    chosenId = id
+                    chosenMs = ms
+                    chosenWasAuto = id !in preExisting
                 }
-                chosenId = id
-                chosenMs = ms
-                chosenWasAuto = id !in preExisting
 
                 _state.value = _state.value.copy(
                     message = UiText.secondsPerChunk(model.title, seconds(ms)),
                     modelId = id,
-                    testedMs = ms
+                    testedMs = ms,
+                    error = null
                 )
 
                 if (ms <= TARGET_MS) break
                 _state.value = _state.value.copy(
                     message = UiText.modelTooSlow(model.title, seconds(ms)),
-                    modelId = id
+                    modelId = id,
+                    error = null
                 )
             }
+
+            // Pembatalan tidak boleh menimpa prefs, menghapus model, atau
+            // menandai selesai — berhenti bersih di sini.
+            checkCancelled()
 
             val chosen = chosenId
             if (chosen == null) {
@@ -165,23 +223,33 @@ object LocalAutoTuner {
                 modelId = chosen,
                 message = UiText.localModelChosen(chosenTitle, seconds(chosenMs))
             )
-        } catch (t: Throwable) {
-            _state.value = State(error = t.message ?: UiText.modelTestFailed)
+        } catch (e: CancellationException) {
+            _state.value = State()
+            throw e
+        } catch (e: Exception) {
+            _state.value = if (cancelled) State()
+            else State(error = e.message ?: UiText.modelTestFailed)
+        } finally {
+            active.set(false)
+            job = null
         }
     }
 
     /** Ukur satu inferensi (setelah pemanasan) memakai sampel uji bawaan. */
     private suspend fun measure(context: Context, id: String, sample: ShortArray): Long? =
         withContext(Dispatchers.Default) {
-            val path = LocalModels.fileFor(context, id)?.absolutePath ?: return@withContext null
+            val path = LocalModels.fileFor(context, id)?.absolutePath
+                ?: return@withContext null
             val engine = WhisperLocalEngine(path, language = "id", label = id)
-            return@withContext try {
+            try {
                 engine.transcribe(sample, 16000) // pemanasan + muat model
-                val t0 = System.currentTimeMillis()
+                val t0 = System.nanoTime()
                 val text = engine.transcribe(sample, 16000)
-                val elapsed = System.currentTimeMillis() - t0
+                val elapsed = (System.nanoTime() - t0) / 1_000_000
                 if (text.isBlank()) null else elapsed
-            } catch (t: Throwable) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 null
             } finally {
                 engine.close()

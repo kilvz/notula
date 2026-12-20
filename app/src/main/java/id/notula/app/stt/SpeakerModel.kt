@@ -1,8 +1,19 @@
 package id.notula.app.stt
 
-import id.notula.app.core.UiText
 import android.content.Context
+import id.notula.app.core.ModelHttpException
 import id.notula.app.core.ModelPaths
+import id.notula.app.core.SessionGuard
+import id.notula.app.core.UiStrings
+import id.notula.app.core.UiText
+import id.notula.app.core.downloadModelPart
+import id.notula.app.core.replaceModelFile
+import id.notula.app.util.Hash
+import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -11,10 +22,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import okhttp3.Call
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.io.File
-import java.util.concurrent.TimeUnit
 
 /**
  * Model speaker embedding (3D-Speaker CAM++ 16k) untuk mengenali suara siapa.
@@ -44,7 +53,10 @@ object SpeakerModel {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _progress = MutableStateFlow(Progress())
     val progress: StateFlow<Progress> = _progress.asStateFlow()
-    private var job: Job? = null
+    @Volatile private var job: Job? = null
+    /** Naik setiap download/cancel; run lama tidak boleh menimpa progres baru. */
+    private val generation = AtomicInteger(0)
+    private val activeCall = AtomicReference<Call?>(null)
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -69,73 +81,153 @@ object SpeakerModel {
         }
 
     fun download(ctx: Context) {
-        if (job?.isActive == true) return
-        if (id.notula.app.core.SessionGuard.isBusy()) {
-            _progress.value = Progress(active = false, error = id.notula.app.core.UiStrings.s366)
+        if (SessionGuard.isBusy()) {
+            _progress.value = Progress(active = false, error = UiStrings.s366)
             return
         }
-        job = scope.launch { run(ctx.applicationContext) }
+        val prev = job
+        if (prev?.isActive == true && _progress.value.active) return
+        val gen = generation.incrementAndGet()
+        val appCtx = ctx.applicationContext
+        job = scope.launch {
+            // Unduhan lama yang sedang dibatalkan harus benar-benar berhenti
+            // dulu (blocking I/O) sebelum run baru menyentuh .part yang sama.
+            prev?.join()
+            if (gen == generation.get()) run(appCtx, gen)
+        }
     }
 
     fun cancel() {
+        generation.incrementAndGet()
+        runCatching { activeCall.get()?.cancel() }
         job?.cancel()
-        _progress.value = Progress()
+        if (_progress.value.active) {
+            _progress.value = Progress()
+        }
     }
 
-    private fun run(ctx: Context) {
+    private fun emit(gen: Int, progress: Progress) {
+        if (gen == generation.get()) _progress.value = progress
+    }
+
+    private fun run(ctx: Context, gen: Int) {
+        fun cancelled() = gen != generation.get()
         val target = ModelPaths.target(ctx, REL)
         val part = File(target.absolutePath + ".part")
-        runCatching {
+        try {
             target.parentFile?.mkdirs()
-            val have = if (part.exists()) part.length() else 0L
-            _progress.value = Progress(active = true, downloaded = have, total = 0)
-            val req = Request.Builder().url(URL)
-                .apply { if (have > 0) header("Range", "bytes=$have-") }
-                .build()
-            client.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) error(UiText.httpDownloadFailed(res.code))
-                val body = res.body ?: error(UiText.emptyResponse)
-                val append = have > 0 && res.code == 206
-                val start = if (append) have else 0L
-                if (!append && part.exists()) part.delete()
-                val total = if (body.contentLength() > 0) start + body.contentLength() else 0L
-                java.io.FileOutputStream(part, append).use { out ->
-                    body.byteStream().use { input ->
-                        val buf = ByteArray(256 * 1024)
-                        var read: Int
-                        var sum = 0L
-                        while (input.read(buf).also { read = it } > 0) {
-                            out.write(buf, 0, read)
-                            sum += read
-                            _progress.value = Progress(
-                                active = true, downloaded = start + sum, total = total
-                            )
-                        }
+            // Sudah utuh? Verifikasi hash, bukan hanya ukuran. Di mode SAF
+            // berkas lokal yang utuh tetap harus disalin ke folder pilihan.
+            val localValid = target.isFile && target.length() == EXPECTED_SIZE &&
+                ModelPaths.fileMatchesSha(target, EXPECTED_SHA256)
+            if (localValid) {
+                if (ModelPaths.isSafMode() &&
+                    ModelPaths.safLength(ctx, REL) != EXPECTED_SIZE
+                ) {
+                    if (!ModelPaths.copyToSaf(ctx, REL, target)) {
+                        error(UiText.copyToFolderFailed)
                     }
+                    runCatching { target.delete() }
                 }
+                emit(
+                    gen,
+                    Progress(
+                        active = false,
+                        downloaded = EXPECTED_SIZE, total = EXPECTED_SIZE,
+                        done = true
+                    )
+                )
+                return
             }
-            if (part.length() != EXPECTED_SIZE) {
-                part.delete()
-                error(UiText.downloadIncomplete(part.length(), EXPECTED_SIZE))
+            if (ModelPaths.isSafMode() && ModelPaths.safLength(ctx, REL) == EXPECTED_SIZE) {
+                val doc = ModelPaths.safDocument(ctx, REL)
+                val hash = doc?.let { ModelPaths.safSha256(ctx, it) }
+                if (hash != null && hash.equals(EXPECTED_SHA256, ignoreCase = true)) {
+                    emit(
+                        gen,
+                        Progress(
+                            active = false,
+                            downloaded = EXPECTED_SIZE, total = EXPECTED_SIZE,
+                            done = true
+                        )
+                    )
+                    return
+                }
+                // Hash tidak cocok / tidak terbaca: unduh ulang dan timpa SAF.
             }
-            val hash = id.notula.app.util.Hash.sha256(part)
+            // Cek ruang di volume tujuan nyata (staging target).
+            val have = if (part.isFile) part.length().coerceAtMost(EXPECTED_SIZE) else 0L
+            val need = EXPECTED_SIZE - have
+            val free = (target.parentFile ?: ctx.filesDir).usableSpace
+            if (need > 0 && free > 0 && free < need) {
+                error(UiText.notEnoughStorageMb(need / 1024 / 1024))
+            }
+            emit(gen, Progress(active = true, downloaded = have, total = EXPECTED_SIZE))
+            try {
+                downloadModelPart(
+                    client, URL, part, EXPECTED_SIZE,
+                    isCancelled = { cancelled() },
+                    activeCall = activeCall
+                ) { downloadedInFile ->
+                    emit(
+                        gen,
+                        Progress(
+                            active = true,
+                            downloaded = downloadedInFile, total = EXPECTED_SIZE
+                        )
+                    )
+                }
+            } catch (e: ModelHttpException) {
+                error(UiText.httpDownloadFailed(e.code))
+            }
+            if (cancelled()) throw CancellationException("cancelled")
+            val got = if (part.isFile) part.length() else 0L
+            if (got != EXPECTED_SIZE) {
+                if (got > EXPECTED_SIZE) runCatching { part.delete() }
+                // got < expected: .part dipertahankan untuk resume. Ukuran
+                // dibaca SEBELUM berkas apa pun dihapus.
+                error(UiText.downloadIncomplete(got, EXPECTED_SIZE))
+            }
+            val hash = Hash.sha256(part)
+            if (hash == null) error(UiText.speakerDownloadFailed)
             if (!hash.equals(EXPECTED_SHA256, ignoreCase = true)) {
-                part.delete()
+                runCatching { part.delete() }
                 error(UiText.speakerChecksumMismatch)
             }
-            if (target.exists()) target.delete()
-            if (!part.renameTo(target)) error(UiText.saveModelFailed)
+            if (!replaceModelFile(part, target)) error(UiText.saveModelFailed)
+            ModelPaths.rememberVerified(target, EXPECTED_SHA256)
             if (ModelPaths.isSafMode()) {
                 if (!ModelPaths.copyToSaf(ctx, REL, target)) {
                     error(UiText.copyToFolderFailed)
                 }
-                target.delete()
+                runCatching { target.delete() }
             }
-            _progress.value = Progress(
-                active = false, downloaded = target.length(), total = target.length(), done = true
+            // Ukuran akhir dari konstanta resmi, bukan target.length()
+            // setelah staging dihapus di mode SAF (dulu menghasilkan 0/0).
+            emit(
+                gen,
+                Progress(
+                    active = false,
+                    downloaded = EXPECTED_SIZE, total = EXPECTED_SIZE,
+                    done = true
+                )
             )
-        }.onFailure { t ->
-            _progress.value = Progress(active = false, error = t.message ?: UiText.speakerDownloadFailed)
+        } catch (t: CancellationException) {
+            emit(gen, Progress())
+        } catch (t: Throwable) {
+            if (cancelled()) {
+                emit(gen, Progress())
+            } else {
+                emit(
+                    gen,
+                    Progress(
+                        active = false,
+                        error = t.message ?: UiText.speakerDownloadFailed
+                    )
+                )
+            }
+        } finally {
+            if (gen == generation.get()) job = null
         }
     }
 }

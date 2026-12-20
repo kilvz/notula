@@ -52,29 +52,33 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.notula.app.core.History
-import id.notula.app.core.CaptureStatus
 import id.notula.app.core.Session
-import id.notula.app.core.SessionBus
 import id.notula.app.core.TranscriptLine
 import id.notula.app.stt.SpeakerActions
 import id.notula.app.ui.theme.Coral
 import id.notula.app.ui.theme.Line
 import id.notula.app.ui.theme.Mint
 import id.notula.app.ui.theme.Surface1
-import id.notula.app.ui.theme.Surface2
 import id.notula.app.ui.theme.TextHigh
 import id.notula.app.ui.theme.TextLow
 import id.notula.app.ui.theme.TextMid
 import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
 import id.notula.app.util.Fmt
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import id.notula.app.core.UiStrings
 
+@Suppress("UNUSED_PARAMETER") // onBack dipertahankan: API publik dipanggil AppRoot (tab bar menangani navigasi).
 @Composable
 fun HistoryScreen(onBack: () -> Unit) {
     val sessions by History.store.sessions.collectAsStateWithLifecycle()
-    var selected by remember { mutableStateOf<Session?>(null) }
+    // Simpan id saja agar detail selalu sinkron dengan daftar sessions terbaru.
+    var selectedId by remember { mutableStateOf<String?>(null) }
+    val selected = sessions.firstOrNull { it.id == selectedId }
+    // Scope milik layar (bukan sheet): penghapusan tidak mati saat sheet ditutup.
+    val deleteScope = rememberCoroutineScope()
 
     Column(
         Modifier
@@ -89,7 +93,7 @@ fun HistoryScreen(onBack: () -> Unit) {
         ) {
             Text(UiStrings.s252, color = TextHigh, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
-            Text("${sessions.size} sesi", color = TextLow, fontSize = 12.sp)
+            Text(if (UiStrings.isEnglish) "${sessions.size} sessions" else "${sessions.size} sesi", color = TextLow, fontSize = 12.sp)
         }
 
         if (sessions.isEmpty()) {
@@ -126,7 +130,7 @@ fun HistoryScreen(onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(sessions, key = { it.id }) { s ->
-                    SessionCard(s) { selected = s }
+                    SessionCard(s) { selectedId = s.id }
                 }
             }
         }
@@ -135,8 +139,13 @@ fun HistoryScreen(onBack: () -> Unit) {
     selected?.let { session ->
         SessionDetail(
             session = session,
-            onDismiss = { selected = null },
-            onUpdated = { selected = it }
+            onDismiss = { selectedId = null },
+            onUpdated = { selectedId = it.id },
+            onDelete = { id ->
+                // NonCancellable: delete tetap selesai walau sheet/layar ditutup.
+                deleteScope.launch { withContext(NonCancellable) { History.store.delete(id) } }
+                selectedId = null
+            }
         )
     }
 }
@@ -160,7 +169,7 @@ private fun SessionCard(session: Session, onClick: () -> Unit) {
         }
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${session.lines.size} baris", color = VioletSoft, fontSize = 11.sp)
+            Text(if (UiStrings.isEnglish) "${session.lines.size} lines" else "${session.lines.size} baris", color = VioletSoft, fontSize = 11.sp)
             Text(" · ", color = TextLow, fontSize = 11.sp)
             Text(Fmt.duration(duration), color = TextLow, fontSize = 11.sp)
             Spacer(Modifier.weight(1f))
@@ -183,8 +192,10 @@ private fun SessionCard(session: Session, onClick: () -> Unit) {
 private fun SessionDetail(
     session: Session,
     onDismiss: () -> Unit,
-    onUpdated: (Session) -> Unit = {}
+    onUpdated: (Session) -> Unit = {},
+    onDelete: (String) -> Unit = {}
 ) {
+    val prefs by History.prefs.state.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
@@ -200,7 +211,8 @@ private fun SessionDetail(
         Column(Modifier.padding(horizontal = 16.dp)) {
             Text(Fmt.fullStamp(session.startedAt), color = TextHigh, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Text(
-                "${session.lines.size} baris · ${Fmt.duration(session.endedAt - session.startedAt)}",
+                (if (UiStrings.isEnglish) "${session.lines.size} lines" else "${session.lines.size} baris") +
+                    " · ${Fmt.duration((session.endedAt - session.startedAt).coerceAtLeast(0))}",
                 color = TextLow, fontSize = 11.5.sp
             )
             Spacer(Modifier.height(12.dp))
@@ -212,16 +224,21 @@ private fun SessionDetail(
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_SUBJECT, UiText.transcriptSubject(Fmt.fullStamp(session.startedAt)))
-                        putExtra(Intent.EXTRA_TEXT, session.plainText)
+                        // Batas aman Binder: teks sangat besar dipotong agar tidak
+                        // TransactionTooLargeException (belum ada FileProvider di app).
+                        putExtra(
+                            Intent.EXTRA_TEXT,
+                            if (session.plainText.length > 100_000)
+                                session.plainText.take(100_000) + "\u2026"
+                            else session.plainText
+                        )
                     }
-                    ctx.startActivity(Intent.createChooser(send, UiStrings.s019))
+                    runCatching { ctx.startActivity(Intent.createChooser(send, UiStrings.s019)) }
                 }
                 ActionPill(UiStrings.s099, Icons.Rounded.Delete, Coral) {
-                    scope.launch {
-                        History.store.delete(session.id)
-                        if (SessionBus.status.value == CaptureStatus.IDLE) SessionBus.clearLines()
-                    }
-                    onDismiss()
+                    // Jangan sentuh SessionBus: menghapus riwayat lama tidak boleh
+                    // mengosongkan transkrip yang sedang tampil di layar Live.
+                    onDelete(session.id)
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -246,8 +263,8 @@ private fun SessionDetail(
                             Text(
                                 line.text,
                                 color = TextMid,
-                                fontSize = (History.prefs.prefs.fontSize * 0.8f).sp,
-                                fontFamily = Fonts.family(History.prefs.prefs.fontId),
+                                fontSize = (prefs.fontSize.coerceIn(10f, 40f) * 0.8f).sp,
+                                fontFamily = Fonts.family(prefs.fontId),
                                 fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
                                 modifier = Modifier.weight(1f)
                             )
@@ -280,9 +297,9 @@ private fun SessionDetail(
                             Text(
                                 line.text,
                                 color = TextHigh,
-                                fontSize = History.prefs.prefs.fontSize.sp,
-                                fontFamily = Fonts.family(History.prefs.prefs.fontId),
-                                lineHeight = (History.prefs.prefs.fontSize * History.prefs.prefs.lineHeight).sp,
+                                fontSize = prefs.fontSize.coerceIn(10f, 40f).sp,
+                                fontFamily = Fonts.family(prefs.fontId),
+                                lineHeight = (prefs.fontSize.coerceIn(10f, 40f) * prefs.lineHeight.coerceIn(1f, 2f)).sp,
                                 modifier = Modifier.padding(bottom = 2.dp)
                             )
                         }
@@ -321,6 +338,7 @@ private fun ActionPill(
             .clip(RoundedCornerShape(11.dp))
             .background(tone.copy(alpha = 0.10f))
             .border(1.dp, tone.copy(alpha = 0.28f), RoundedCornerShape(11.dp))
+            .heightIn(min = 48.dp)
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically

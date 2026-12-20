@@ -6,6 +6,19 @@ object Changelog {
 
     val entries = listOf(
         Entry(
+            "1.60", listOf(
+                "Bug fixes and stability improvements"
+            )
+        ),
+        Entry(
+            "1.58", listOf(
+                "API keys are only stored encrypted; session history is encrypted, written atomically with a backup, and protected by a lock",
+                "Downloads can be cancelled/resumed safely with SHA-256 verification, HTTP 416 handling, and space checks",
+                "Safer custom server URL validation (HTTPS), Gemini API keys via header, and update links restricted to official GitHub hosts",
+                "Capture/overlay foreground services, crash logging, local model ordering, API error handling, and many crash/leak fixes across the app"
+            )
+        ),
+        Entry(
             "1.57", listOf(
                 "Filtered common speech-recognition hallucinations such as \"system\" appearing as a transcript line on noisy or silent audio"
             )

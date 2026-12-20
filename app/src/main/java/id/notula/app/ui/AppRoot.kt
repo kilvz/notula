@@ -8,12 +8,13 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,10 +41,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -56,6 +58,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.notula.app.NotulaApp
 import id.notula.app.capture.Tracker
 import id.notula.app.core.CaptureMode
 import id.notula.app.core.CaptureStatus
@@ -72,11 +75,9 @@ import id.notula.app.stt.ModelManager
 import id.notula.app.stt.QwenManager
 import id.notula.app.update.UpdateChecker
 import id.notula.app.ui.theme.Line
-import id.notula.app.ui.theme.Mint
 import id.notula.app.ui.theme.Surface1
 import id.notula.app.ui.theme.TextHigh
 import id.notula.app.ui.theme.TextLow
-import id.notula.app.ui.theme.TextMid
 import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
 import kotlinx.coroutines.Dispatchers
@@ -96,12 +97,14 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     val status by SessionBus.status.collectAsStateWithLifecycle()
     val modelProgress by ModelManager.progress.collectAsStateWithLifecycle()
 
-    var tab by remember { mutableStateOf(TAB_LIVE) }
+    var tab by rememberSaveable { mutableStateOf(TAB_LIVE) }
     var settingsScrollRequest by remember { mutableStateOf(0) }
-    var showApps by remember { mutableStateOf(false) }
-    var showFont by remember { mutableStateOf(false) }
-    var showOverlay by remember { mutableStateOf(false) }
-    var pendingStart by remember { mutableStateOf(false) }
+    var showApps by rememberSaveable { mutableStateOf(false) }
+    var showFont by rememberSaveable { mutableStateOf(false) }
+    var showOverlay by rememberSaveable { mutableStateOf(false) }
+    var pendingStart by rememberSaveable { mutableStateOf(false) }
+    var pendingOverlayAutoStart by rememberSaveable { mutableStateOf(false) }
+    var starting by remember { mutableStateOf(false) }
     val overlayActive by OverlayState.active.collectAsStateWithLifecycle()
     var overlayPermitted by remember { mutableStateOf(Settings.canDrawOverlays(ctx)) }
     var permTick by remember { mutableStateOf(0) }
@@ -122,13 +125,23 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         return list.toTypedArray()
     }
 
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    fun toast(msg: String) {
+        scope.launch { snackbar.showSnackbar(msg) }
+    }
+
+    // Hanya dari aksi eksplisit pengguna (tombol izin / wizard), TIDAK otomatis
+    // di ON_RESUME: penolakan permanen membuat dialog muncul lagi tiap resume.
     fun requestMissingPermissions() {
         val missing = missingPermissions()
         if (missing.isEmpty()) return
         val now = System.currentTimeMillis()
         if (now - lastPermRequest < 1500) return
         lastPermRequest = now
-        fixPermLauncher.launch(missing)
+        runCatching { fixPermLauncher.launch(missing) }
+            .onFailure { toast(it.message ?: UiStrings.s122) }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -137,12 +150,12 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             if (event == Lifecycle.Event.ON_RESUME) {
                 overlayPermitted = Settings.canDrawOverlays(ctx)
                 permTick++
-                // Selama wizard pertama jalan, izin diminta dari langkah Izinnya.
-                if (History.prefs.prefs.onboardingDone) requestMissingPermissions()
-                if (id.notula.app.core.ModelPaths.isPublicActive()) {
-                    kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-                        runCatching { id.notula.app.core.ModelPaths.migrateToPublic(ctx) }
-                    }
+                // Migrasi model ke folder publik: sekali saja per sesi (guard
+                // AtomicBoolean bersama di NotulaApp, jadi tidak balapan dengan
+                // migrasi saat startup), di scope komposisi yang terkelola.
+                val appCtx = ctx.applicationContext
+                scope.launch(Dispatchers.IO) {
+                    NotulaApp.migrateToPublicOnce(appCtx)
                 }
             }
         }
@@ -150,28 +163,29 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-
-    fun toast(msg: String) {
-        scope.launch { snackbar.showSnackbar(msg) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            History.store.load()
+            Tracker.setEnabled(Tracker.isServiceEnabled(ctx.applicationContext))
+        }
     }
 
-    LaunchedEffect(Unit) {
-        History.store.load()
-        Tracker.setEnabled(Tracker.isServiceEnabled(ctx))
-        if (!id.notula.app.BuildConfig.PLAY && prefs.onboardingDone) {
-            val version = runCatching {
+    // Cek update GitHub: hanya build non-Play, dan dievaluasi ulang saat
+    // onboarding selesai (bukan hanya komposisi pertama).
+    LaunchedEffect(prefs.onboardingDone) {
+        if (id.notula.app.BuildConfig.PLAY || !prefs.onboardingDone) return@LaunchedEffect
+        val version = withContext(Dispatchers.IO) {
+            runCatching {
                 ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
-            }.getOrNull() ?: "1.0"
-            UpdateChecker.check(version).onSuccess { info ->
-                if (info != null) toast(UiText.updateAvailable(info.version))
-            }
+            }.getOrNull()
+        } ?: "1.0"
+        UpdateChecker.check(version).onSuccess { info ->
+            if (info != null) toast(UiText.updateAvailable(info.version))
         }
     }
 
     // Unduh model sesuai profil perangkat (tanpa uji kecepatan yang lama).
-    LaunchedEffect(prefs.autoDownloadLocal, prefs.storageChoice, prefs.storageTreeUri) {
+    LaunchedEffect(prefs.autoDownloadLocal, prefs.storageChoice, prefs.storageTreeUri, prefs.onboardingDone) {
         if (!prefs.autoDownloadLocal) return@LaunchedEffect
         if (!prefs.onboardingDone) return@LaunchedEffect
         if (ModelManager.progress.value.active) return@LaunchedEffect
@@ -187,9 +201,13 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 return@LaunchedEffect
             }
         }
-        if (LocalModels.ALL.any { ModelManager.isInstalled(ctx, it.id) }) return@LaunchedEffect
+        val anyInstalled = withContext(Dispatchers.IO) {
+            LocalModels.ALL.any { ModelManager.isInstalled(ctx, it.id) }
+        }
+        if (anyInstalled) return@LaunchedEffect
         if (!isUnmetered(ctx)) return@LaunchedEffect
-        ModelManager.download(ctx, LocalModels.recommended(ctx).id)
+        val recommendedId = withContext(Dispatchers.IO) { LocalModels.recommended(ctx).id }
+        ModelManager.download(ctx, recommendedId)
     }
 
     LaunchedEffect(prefs.keepScreenOn, status) {
@@ -244,6 +262,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         }
     }
 
+    // I/O berkas/SAF di dalamnya: hanya panggil dari Dispatchers.IO.
     fun engineReady(engine: Engine = prefs.engine): Boolean = when (engine) {
         Engine.LOCAL -> History.prefs.modelPath(Engine.LOCAL) != null
         Engine.QWEN -> QwenManager.isInstalled(ctx)
@@ -256,16 +275,24 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         ActivityResultContracts.StartActivityForResult()
     ) {
         overlayPermitted = Settings.canDrawOverlays(ctx)
+        val autoStart = pendingOverlayAutoStart
+        pendingOverlayAutoStart = false
         if (overlayPermitted) {
             History.prefs.update { it.copy(overlayEnabled = true) }
             OverlayService.start(ctx)
+            if (autoStart && SessionBus.status.value == CaptureStatus.IDLE) {
+                pendingStart = true
+            }
         } else {
             toast(UiStrings.s123)
         }
     }
 
-    fun toggleOverlay() {
+    // autoStart=true hanya dari layar Live (tombol overlay = mulai merekam).
+    // Dari Settings, menyalakan overlay tidak boleh ikut memulai rekaman.
+    fun toggleOverlay(autoStart: Boolean = false) {
         if (OverlayState.active.value) {
+            pendingOverlayAutoStart = false
             History.prefs.update { it.copy(overlayEnabled = false) }
             OverlayService.stop(ctx)
             return
@@ -274,10 +301,11 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             overlayPermitted = true
             History.prefs.update { it.copy(overlayEnabled = true) }
             OverlayService.start(ctx)
-            if (SessionBus.status.value == CaptureStatus.IDLE) {
+            if (autoStart && SessionBus.status.value == CaptureStatus.IDLE) {
                 pendingStart = true
             }
         } else {
+            pendingOverlayAutoStart = autoStart
             runCatching {
                 overlayLauncher.launch(
                     Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName))
@@ -292,20 +320,6 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         }
     }
 
-    val notifLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { }
-
-    LaunchedEffect(Unit) {
-        if (!prefs.onboardingDone) return@LaunchedEffect
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
-
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
@@ -314,37 +328,57 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     }
 
     fun start() {
+        if (starting) return
+        starting = true
+        val prefsSnapshot = prefs
         FileJob.clear()
-        // Fallback: online → lokal → Android built-in. Hanya berhenti bila tidak ada
-        // mesin yang benar-benar siap.
-        val choice = EngineResolver.resolve(ctx, prefs)
-        if (choice.engine == prefs.engine && !engineReady(choice.engine)) {
-            tab = TAB_SETTINGS
-            toast(
-                when (prefs.engine) {
-                    Engine.LOCAL -> UiStrings.s323
-                    Engine.QWEN -> UiStrings.s322
-                    else -> UiText.fillApiKeyFirst(UiText.engineTitle(prefs.engine))
+        scope.launch {
+            try {
+                // Fallback: online → lokal → Android built-in. Hanya berhenti bila
+                // tidak ada mesin yang benar-benar siap. Resolusi + cek kesiapan
+                // menyentuh berkas/SAF, jadi di IO, bukan main thread.
+                val (choice, ready) = withContext(Dispatchers.IO) {
+                    val resolved = EngineResolver.resolve(ctx, prefsSnapshot)
+                    resolved to engineReady(resolved.engine)
                 }
-            )
-            return
+                if (choice.engine == prefsSnapshot.engine && !ready) {
+                    tab = TAB_SETTINGS
+                    toast(
+                        when (prefsSnapshot.engine) {
+                            Engine.LOCAL -> UiStrings.s323
+                            Engine.QWEN -> UiStrings.s322
+                            else -> UiText.fillApiKeyFirst(UiText.engineTitle(prefsSnapshot.engine))
+                        }
+                    )
+                    return@launch
+                }
+                choice.message?.let { toast(it) }
+                // Mesin hasil fallback juga bisa ANDROID (bukan hanya pilihan
+                // pengguna); mode audio perangkat tidak didukung mesin itu.
+                if (choice.engine == Engine.ANDROID && prefsSnapshot.mode != CaptureMode.MIC) {
+                    toast(UiStrings.s076)
+                    tab = TAB_SETTINGS
+                    return@launch
+                }
+                val toAsk = mutableListOf<String>()
+                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    toAsk += Manifest.permission.RECORD_AUDIO
+                }
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    toAsk += Manifest.permission.POST_NOTIFICATIONS
+                }
+                if (toAsk.isEmpty()) {
+                    launchCapture()
+                } else {
+                    runCatching { permissionLauncher.launch(toAsk.toTypedArray()) }
+                        .onFailure { toast(it.message ?: UiStrings.s122) }
+                }
+            } finally {
+                starting = false
+            }
         }
-        choice.message?.let { toast(it) }
-        if (prefs.engine == Engine.ANDROID && prefs.mode != CaptureMode.MIC) {
-            toast(UiStrings.s076)
-            tab = TAB_SETTINGS
-            return
-        }
-        val toAsk = mutableListOf<String>()
-        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            toAsk += Manifest.permission.RECORD_AUDIO
-        }
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            toAsk += Manifest.permission.POST_NOTIFICATIONS
-        }
-        if (toAsk.isEmpty()) launchCapture() else permissionLauncher.launch(toAsk.toTypedArray())
     }
 
     LaunchedEffect(pendingStart) {
@@ -373,7 +407,13 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             toast(UiStrings.s365)
             return
         }
-        importLauncher.launch(arrayOf("audio/*"))
+        runCatching { importLauncher.launch(arrayOf("audio/*")) }
+            .onFailure {
+                toast(
+                    if (UiStrings.isEnglish) "Can't open file picker: ${it.message}"
+                    else "Tidak bisa membuka pemilih berkas: ${it.message}"
+                )
+            }
     }
 
 
@@ -382,19 +422,80 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val ok = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val dir = File(ctx.filesDir, "models").apply { mkdirs() }
-                    val target = File(dir, "custom-${System.currentTimeMillis()}.bin")
-                    ctx.contentResolver.openInputStream(uri)?.use { input ->
-                        target.outputStream().use { out -> input.copyTo(out) }
+                    val stamp = System.currentTimeMillis()
+                    val tmp = File(dir, "custom-$stamp.bin.tmp")
+                    val target = File(dir, "custom-$stamp.bin")
+                    var committed = false
+                    try {
+                        // Cek ruang bebas dulu bila ukuran sumber diketahui.
+                        val sourceSize = runCatching {
+                            ctx.contentResolver.query(
+                                uri,
+                                arrayOf(android.provider.OpenableColumns.SIZE),
+                                null, null, null
+                            )?.use { c ->
+                                val idx = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                                if (idx >= 0 && c.moveToFirst() && !c.isNull(idx)) c.getLong(idx) else -1L
+                            } ?: -1L
+                        }.getOrDefault(-1L)
+                        val free = StatFs(dir.absolutePath).availableBytes
+                        if (sourceSize > 0 && free < sourceSize) {
+                            error(
+                                if (UiStrings.isEnglish) "Not enough free storage for this model"
+                                else "Ruang penyimpanan tidak cukup untuk model ini"
+                            )
+                        }
+                        val input = ctx.contentResolver.openInputStream(uri)
+                            ?: error(UiStrings.s087)
+                        input.use { stream ->
+                            tmp.outputStream().use { out -> stream.copyTo(out) }
+                        }
+                        if (tmp.length() < 1_000_000) error(UiStrings.s045)
+                        // Header GGML (whisper.cpp, termasuk varian ggjt dan
+                        // urutan byte little-endian) atau GGUF.
+                        val header = ByteArray(4)
+                        val read = tmp.inputStream().use { it.read(header) }
+                        val magic = if (read == 4) String(header, Charsets.US_ASCII) else ""
+                        if (magic !in setOf("GGUF", "ggml", "lmgg", "ggjt", "tjgg")) {
+                            error(
+                                if (UiStrings.isEnglish) "Not a GGML/GGUF model file"
+                                else "Bukan berkas model GGML/GGUF"
+                            )
+                        }
+                        if (!tmp.renameTo(target)) error(UiStrings.s087)
+                        committed = true
+                        // Bersihkan model kustom lama + sisa .tmp impor gagal.
+                        dir.listFiles()?.forEach { old ->
+                            if (old != target &&
+                                (old.name.startsWith("custom-") &&
+                                    (old.name.endsWith(".bin") || old.name.endsWith(".bin.tmp")))
+                            ) {
+                                old.delete()
+                            }
+                        }
+                        History.prefs.update {
+                            it.copy(
+                                customModelPath = target.absolutePath,
+                                localModelId = "custom",
+                                autoModel = false,
+                                engine = Engine.LOCAL
+                            )
+                        }
+                    } catch (e: Exception) {
+                        tmp.delete()
+                        if (!committed) target.delete()
+                        throw e
                     }
-                    if (target.length() < 1_000_000) error(UiStrings.s045)
-                    History.prefs.update { it.copy(customModelPath = target.absolutePath, localModelId = "custom", autoModel = false, engine = Engine.LOCAL) }
-                    true
-                }.getOrElse { false }
+                }
             }
-            toast(if (ok) UiStrings.s195 else UiStrings.s087)
+            result.onSuccess { toast(UiStrings.s195) }
+                .onFailure { e ->
+                    val detail = e.message?.takeIf { it.isNotBlank() }
+                    toast(if (detail == null) UiStrings.s087 else "${UiStrings.s087}: $detail")
+                }
         }
     }
 
@@ -403,7 +504,13 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             toast(UiStrings.s107)
             return
         }
-        modelImportLauncher.launch(arrayOf("*/*"))
+        runCatching { modelImportLauncher.launch(arrayOf("*/*")) }
+            .onFailure {
+                toast(
+                    if (UiStrings.isEnglish) "Can't open file picker: ${it.message}"
+                    else "Tidak bisa membuka pemilih berkas: ${it.message}"
+                )
+            }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -432,7 +539,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                         onOpenApps = { showApps = true },
                         onOpenFont = { showFont = true },
                         onImportFile = { importAudio() },
-                        onToggleOverlay = { toggleOverlay() },
+                        onToggleOverlay = { toggleOverlay(autoStart = true) },
                         overlayActive = overlayActive,
                         onRequestPermissions = { requestMissingPermissions() },
                         permTick = permTick,
@@ -485,12 +592,6 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     }
 }
 
-private fun hasNetwork(context: android.content.Context): Boolean = runCatching {
-    val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
-    val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-    caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-}.getOrDefault(false)
-
 private fun isUnmetered(context: android.content.Context): Boolean = runCatching {
     val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
     val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
@@ -523,7 +624,7 @@ private fun BottomNav(current: Int, onSelect: (Int) -> Unit) {
                     .weight(1f)
                     .clip(RoundedCornerShape(15.dp))
                     .background(if (active) Violet.copy(alpha = 0.18f) else Color.Transparent)
-                    .clickable { onSelect(index) }
+                    .selectable(selected = active, role = Role.Tab) { onSelect(index) }
                     .padding(vertical = 10.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically

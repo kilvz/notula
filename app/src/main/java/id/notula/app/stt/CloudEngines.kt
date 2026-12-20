@@ -5,6 +5,7 @@ import id.notula.app.core.SessionBus
 import id.notula.app.util.AudioUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -23,6 +24,19 @@ internal object Http {
             .readTimeout(90, TimeUnit.SECONDS)
             .writeTimeout(90, TimeUnit.SECONDS)
             .build()
+    }
+
+    /**
+     * Endpoint kustom wajib HTTPS. Cleartext HTTP hanya diizinkan untuk
+     * loopback (localhost/127.0.0.1) yang memang dikecualikan di
+     * network_security_config.xml.
+     */
+    fun isAllowedBaseUrl(baseUrl: String): Boolean {
+        val trimmed = baseUrl.trim()
+        if (trimmed.isEmpty()) return false
+        val url = trimmed.toHttpUrlOrNull() ?: return false
+        if (url.scheme == "https") return true
+        return url.scheme == "http" && (url.host == "localhost" || url.host == "127.0.0.1")
     }
 
     fun errorBody(code: Int, body: String): String {
@@ -50,6 +64,7 @@ class OpenAiCompatibleEngine(
 
     override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
         withContext(Dispatchers.IO) {
+            if (!Http.isAllowedBaseUrl(baseUrl)) throw IOException(UiText.customUrlNeedsHttps)
             val wav = AudioUtil.encodeWav(samples, sampleRate)
             val body = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
@@ -121,7 +136,8 @@ class GeminiEngine(
             }
 
             val req = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+                .header("x-goog-api-key", apiKey)
                 .post(payload.toString().toRequestBody("application/json".toMediaType()))
                 .build()
 

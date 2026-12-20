@@ -37,11 +37,21 @@ android {
                 keyPassword = playKeystoreProps.getProperty("keyPassword") ?: ""
             }
         } else if (ciSign) {
+            // Password tidak lagi di-hardcode: sediakan lewat env
+            // CI_KEYSTORE_PASSWORD (atau properti -PciKeystorePassword=...).
+            val ciPass = (project.findProperty("ciKeystorePassword") as String?)
+                ?: System.getenv("CI_KEYSTORE_PASSWORD")
+                ?: ""
+            if (ciPass.isEmpty()) {
+                throw GradleException(
+                    "ciSign=true membutuhkan env CI_KEYSTORE_PASSWORD atau -PciKeystorePassword"
+                )
+            }
             create("release") {
                 storeFile = rootProject.file("ci-keystore.jks")
-                storePassword = "notula-public"
+                storePassword = ciPass
                 keyAlias = "notula"
-                keyPassword = "notula-public"
+                keyPassword = ciPass
             }
         } else if (keystoreProps.getProperty("storeFile") != null) {
             create("release") {
@@ -57,8 +67,8 @@ android {
         applicationId = "id.notula.app"
         minSdk = 26
         targetSdk = if (playBuild) 36 else 34
-        versionCode = 58
-        versionName = "1.57"
+        versionCode = 61
+        versionName = "1.60"
 
         buildConfigField("boolean", "PLAY", playBuild.toString())
         buildConfigField("String", "GITHUB_OWNER", "\"$ghOwner\"")
@@ -99,7 +109,7 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = playBuild
+            isMinifyEnabled = true
             signingConfig = signingConfigs.findByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
@@ -122,7 +132,7 @@ android {
         // lintVital memakai Kotlin bawaan AGP; build Play tetap menjalankannya
         // sebagai laporan (tidak menggagalkan bundle bila tersisa isu lama).
         checkReleaseBuilds = playBuild
-        abortOnError = false
+        abortOnError = true
     }
 
     packaging {

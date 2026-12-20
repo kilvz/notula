@@ -17,6 +17,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Overlay caption yang bertahan di atas aplikasi lain (FGS specialUse,
+         Android 14+). Deklarasi subtype ada di service OverlayService;
+         pengajuan Play Console untuk tipe specialUse tetap diperlukan. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <queries>
         <!-- Daftar aplikasi untuk pemilih sumber suara: hanya aplikasi yang
@@ -72,7 +76,13 @@
 
         <service
             android:name=".overlay.OverlayService"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Floating caption overlay shown over other apps while transcribing" />
+        </service>
+
 
     </application>
 </manifest>

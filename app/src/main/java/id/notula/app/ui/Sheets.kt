@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -25,9 +26,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,7 +33,9 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -51,11 +51,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.notula.app.core.History
 import id.notula.app.core.Prefs
 import id.notula.app.ui.theme.Line
@@ -71,8 +71,14 @@ import id.notula.app.util.toImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import id.notula.app.core.UiStrings
+import id.notula.app.core.UiText
+import java.util.Locale
+import kotlin.math.roundToInt
 
 data class InstalledApp(val pkg: String, val label: String)
+
+/** Cache ikon aplikasi agar decode tidak berulang saat daftar digulir/dibuka lagi. */
+private val appIconCache = android.util.LruCache<String, ImageBitmap>(128)
 
 suspend fun loadInstalledApps(context: android.content.Context): List<InstalledApp> =
     withContext(Dispatchers.IO) {
@@ -90,7 +96,7 @@ suspend fun loadInstalledApps(context: android.content.Context): List<InstalledA
 
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val fromLauncher = runCatching {
-            queryPkgs(launcherIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            queryPkgs(launcherIntent, 0)
         }.getOrDefault(emptyList())
         val fromMain = runCatching {
             queryPkgs(Intent(Intent.ACTION_MAIN), 0)
@@ -120,10 +126,6 @@ suspend fun loadInstalledApps(context: android.content.Context): List<InstalledA
             }.getOrNull()
         }.sortedBy { it.label.lowercase() }
 
-        android.util.Log.d(
-            "NotulaApps",
-            "launcher=${fromLauncher.size} main=${fromMain.size} installed=${fromInstalled.size} final=${apps.size}"
-        )
         apps
     }
 
@@ -132,13 +134,14 @@ suspend fun loadInstalledApps(context: android.content.Context): List<InstalledA
 fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val apps by produceState(initialValue = emptyList<InstalledApp>()) {
+    val apps by produceState<List<InstalledApp>?>(initialValue = null) {
         value = loadInstalledApps(ctx)
     }
     var query by remember { mutableStateOf("") }
     val filtered = remember(apps, query) {
-        if (query.isBlank()) apps
-        else apps.filter { it.label.contains(query, true) || it.pkg.contains(query, true) }
+        val list = apps ?: emptyList()
+        if (query.isBlank()) list
+        else list.filter { it.label.contains(query, true) || it.pkg.contains(query, true) }
     }
 
     ModalBottomSheet(
@@ -172,7 +175,7 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "${prefs.selectedApps.size} dipilih",
+                    UiText.appsSelected(prefs.selectedApps.size, period = false),
                     color = VioletSoft, fontSize = 12.sp, modifier = Modifier.weight(1f)
                 )
                 if (prefs.selectedApps.isNotEmpty()) {
@@ -188,13 +191,48 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
             LazyColumn(
                 Modifier
                     .fillMaxWidth()
-                    .height(420.dp)
+                    .heightIn(max = 420.dp)
                     .navigationBarsPadding()
             ) {
+                if (apps == null) {
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = VioletSoft, trackColor = Surface2, strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(UiText.loadingApps, color = TextLow, fontSize = 12.sp)
+                        }
+                    }
+                } else if (filtered.isEmpty()) {
+                    item {
+                        Text(
+                            UiText.noAppsFound,
+                            color = TextLow, fontSize = 12.sp,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp)
+                        )
+                    }
+                }
                 items(filtered, key = { it.pkg }) { app ->
                     val selected = prefs.selectedApps.contains(app.pkg)
-                    val icon = remember(app.pkg) {
-                        runCatching { ctx.packageManager.getApplicationIcon(app.pkg).toImageBitmap(96) }.getOrNull()
+                    // Decode ikon di IO (bukan main thread) + cache antar-buka sheet.
+                    val icon by produceState<ImageBitmap?>(
+                        initialValue = appIconCache.get(app.pkg),
+                        app.pkg
+                    ) {
+                        if (value == null) {
+                            value = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    ctx.packageManager.getApplicationIcon(app.pkg)
+                                        .toImageBitmap(96)
+                                }.getOrNull()?.also { appIconCache.put(app.pkg, it) }
+                            }
+                        }
                     }
                     Row(
                         Modifier
@@ -202,15 +240,21 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
                             .padding(vertical = 3.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
-                                val next = if (selected) prefs.selectedApps - app.pkg else prefs.selectedApps + app.pkg
-                                History.prefs.update { it.copy(selectedApps = next) }
+                                History.prefs.update {
+                                    it.copy(
+                                        selectedApps = if (app.pkg in it.selectedApps)
+                                            it.selectedApps - app.pkg
+                                        else it.selectedApps + app.pkg
+                                    )
+                                }
                             }
                             .padding(horizontal = 8.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (icon != null) {
+                        val iconBitmap = icon
+                        if (iconBitmap != null) {
                             androidx.compose.foundation.Image(
-                                icon, null,
+                                iconBitmap, null,
                                 modifier = Modifier.size(32.dp).clip(RoundedCornerShape(9.dp))
                             )
                         } else {
@@ -260,10 +304,9 @@ fun FontSheet(prefs: Prefs, onDismiss: () -> Unit) {
                     Text(UiStrings.s307, color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     Text(UiStrings.s229, color = TextLow, fontSize = 11.5.sp)
                 }
-                Icon(
-                    Icons.Rounded.Close, UiStrings.s315, tint = TextMid,
-                    modifier = Modifier.size(20.dp).clickable { onDismiss() }
-                )
+                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Close, UiStrings.s315, tint = TextMid, modifier = Modifier.size(20.dp))
+                }
             }
 
             Spacer(Modifier.height(14.dp))
@@ -280,23 +323,26 @@ fun FontSheet(prefs: Prefs, onDismiss: () -> Unit) {
                     color = TextHigh,
                     fontSize = prefs.fontSize.sp,
                     fontFamily = Fonts.family(prefs.fontId),
-                    fontWeight = FontWeight(prefs.fontWeight),
+                    fontWeight = FontWeight(prefs.fontWeight.coerceIn(100, 900)),
                     letterSpacing = prefs.letterSpacing.sp,
                     lineHeight = (prefs.fontSize * prefs.lineHeight).sp
                 )
             }
 
             Spacer(Modifier.height(14.dp))
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val itemWidth = ((maxWidth - 10.dp) / 2).coerceAtLeast(0.dp)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    maxItemsInEachRow = 2
+                ) {
                 Fonts.choices.forEach { font ->
                     val active = prefs.fontId == font.id
                     Column(
                         Modifier
-                            .fillMaxWidth(0.48f)
+                            .width(itemWidth)
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (active) Violet.copy(alpha = 0.16f) else Surface2.copy(alpha = 0.6f))
                             .border(
@@ -323,6 +369,7 @@ fun FontSheet(prefs: Prefs, onDismiss: () -> Unit) {
                         )
                     }
                 }
+                }
             }
 
             Spacer(Modifier.height(10.dp))
@@ -330,25 +377,25 @@ fun FontSheet(prefs: Prefs, onDismiss: () -> Unit) {
                 label = UiStrings.s318,
                 value = prefs.fontSize,
                 range = 13f..40f,
-                valueText = "${prefs.fontSize.toInt()} sp"
-            ) { v -> History.prefs.update { it.copy(fontSize = v) } }
+                valueText = "${prefs.fontSize.roundToInt()} sp"
+            ) { v -> History.prefs.update { it.copy(fontSize = v.roundToInt().toFloat()) } }
             SliderRow(
                 label = UiStrings.s143,
                 value = prefs.fontWeight.toFloat(),
                 range = 300f..700f,
                 valueText = "${prefs.fontWeight}"
-            ) { v -> History.prefs.update { it.copy(fontWeight = (v / 50).toInt() * 50) } }
+            ) { v -> History.prefs.update { it.copy(fontWeight = ((v / 50f).roundToInt() * 50).coerceIn(300, 700)) } }
             SliderRow(
                 label = UiStrings.s128,
                 value = prefs.letterSpacing,
                 range = -0.5f..2.5f,
-                valueText = String.format("%.1f", prefs.letterSpacing)
+                valueText = String.format(Locale.US, "%.1f", prefs.letterSpacing)
             ) { v -> History.prefs.update { it.copy(letterSpacing = v) } }
             SliderRow(
                 label = UiStrings.s305,
                 value = prefs.lineHeight,
                 range = 1.0f..2.0f,
-                valueText = String.format("%.2f", prefs.lineHeight)
+                valueText = String.format(Locale.US, "%.2f", prefs.lineHeight)
             ) { v -> History.prefs.update { it.copy(lineHeight = v) } }
             Spacer(Modifier.height(20.dp))
             Spacer(Modifier.navigationBarsPadding())

@@ -6,10 +6,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.sqrt
 
@@ -25,39 +29,74 @@ data class VoiceProfile(
         other is VoiceProfile && other.id == id && other.name == name &&
             other.gender == gender && other.samples == samples && other.emb.contentEquals(emb)
 
-    override fun hashCode(): Int = id.hashCode() * 31 + name.hashCode()
+    override fun hashCode(): Int {
+        var h = id.hashCode()
+        h = h * 31 + name.hashCode()
+        h = h * 31 + gender.hashCode()
+        h = h * 31 + samples
+        h = h * 31 + emb.contentHashCode()
+        return h
+    }
 }
 
 /**
  * Daftar profil suara (embedding, bukan rekaman mentah) yang disimpan lokal.
  * Dipakai untuk mencocokkan segmen baru dan untuk "belajar" saat pengguna
  * mengganti nama pembicara pada transkrip.
+ *
+ * Semua operasi read-modify-write dilindungi satu [Mutex] dan persistensi
+ * ditulis atomik (tmp + fsync + rename, dengan salinan .bak), agar panggilan
+ * konkuren atau crash di tengah tulis tidak menghilangkan seluruh profil.
+ * Profil nama-saja (emb kosong, samples 0) sah: tersimpan dan tampil, hanya
+ * tidak bisa dicocokkan sampai ada sampel suara.
  */
-class VoiceStore(private val context: Context) {
+class VoiceStore(context: Context) {
 
-    private val file = File(context.filesDir, "voice_profiles.json")
+    private val file = File(context.applicationContext.filesDir, "voice_profiles.json")
+    private val tmpFile = File(file.parentFile, file.name + ".tmp")
+    private val bakFile = File(file.parentFile, file.name + ".bak")
+
+    private val mutex = Mutex()
 
     private val _profiles = MutableStateFlow<List<VoiceProfile>>(emptyList())
     val profiles: StateFlow<List<VoiceProfile>> = _profiles.asStateFlow()
 
     suspend fun load() = withContext(Dispatchers.IO) {
-        if (!file.exists()) return@withContext
-        runCatching {
-            val arr = JSONArray(file.readText())
+        mutex.withLock {
+            val loaded = parseFile(file) ?: run {
+                if (file.exists()) {
+                    debugLog("VoiceStore") { "voice_profiles.json gagal dibaca, coba .bak" }
+                }
+                parseFile(bakFile)
+            }
+            // Berkas korup TIDAK dihapus dan daftar lama tidak dikosongkan:
+            // penyimpanan berikutnya tidak boleh menghapus riwayat diam-diam.
+            if (loaded != null) _profiles.value = loaded
+        }
+    }
+
+    /** Null bila berkas tidak ada atau gagal parse. */
+    private fun parseFile(f: File): List<VoiceProfile>? {
+        if (!f.exists()) return null
+        return try {
+            val arr = JSONArray(f.readText())
             val list = ArrayList<VoiceProfile>(arr.length())
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                val emb = decodeEmb(o.optString("emb"))
-                if (emb == null || emb.isEmpty()) continue
+                val emb = decodeEmb(o.optString("emb")) ?: FloatArray(0)
                 list += VoiceProfile(
                     id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
                     name = o.optString("name").ifBlank { UiText.unnamed },
-                    gender = o.optString("gender", "?").take(1).uppercase().ifBlank { "?" },
-                    samples = o.optInt("samples", 1).coerceAtLeast(1),
+                    gender = normalizeGender(o.optString("gender", "?")) ?: "?",
+                    samples = if (emb.isEmpty()) 0
+                    else o.optInt("samples", 1).coerceAtLeast(1),
                     emb = emb
                 )
             }
-            _profiles.value = list
+            list
+        } catch (e: Exception) {
+            debugLog("VoiceStore") { "parse ${f.name} gagal: ${e.message}" }
+            null
         }
     }
 
@@ -67,13 +106,14 @@ class VoiceStore(private val context: Context) {
         threshold: Float = MATCH_THRESHOLD,
         genderHint: String? = null
     ): VoiceProfile? {
-        val g = genderHint?.uppercase()?.takeIf { it == "M" || it == "W" }
+        val g = normalizeGender(genderHint)
         return _profiles.value
+            .filter { it.emb.isNotEmpty() }
             .map { it to cosine(emb, it.emb) }
             .filter { (profile, _) ->
-                val pg = profile.gender.uppercase()
+                val pg = normalizeGender(profile.gender)
                 // jangan cocokkan profil pria dengan suara yang jelas wanita (dan sebaliknya)
-                g == null || pg !in listOf("M", "W") || pg == g
+                g == null || pg == null || pg == g
             }
             .filter { it.second >= threshold }
             .maxByOrNull { it.second }
@@ -87,10 +127,14 @@ class VoiceStore(private val context: Context) {
     fun byName(name: String): VoiceProfile? =
         _profiles.value.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
 
+    fun byId(id: String): VoiceProfile? =
+        _profiles.value.firstOrNull { it.id == id }
+
     /**
      * Tambahkan sampel ke profil dengan nama tersebut (atau buat baru).
      * Embedding dirata-rata lalu dinormalisasi agar makin lama makin stabil.
-     * @return profil hasil.
+     * Embedding kosong membuat/memperbarui profil nama-saja.
+     * @return profil hasil, atau null bila nama kosong / embedding tidak valid.
      */
     suspend fun enroll(
         name: String,
@@ -98,48 +142,72 @@ class VoiceStore(private val context: Context) {
         emb: FloatArray
     ): VoiceProfile? = withContext(Dispatchers.IO) {
         val clean = name.trim().take(40)
-        if (clean.isBlank() || emb.isEmpty()) return@withContext null
-        val g = gender.take(1).uppercase().let { if (it in listOf("W", "M")) it else "?" }
+        if (clean.isBlank()) return@withContext null
+        mutex.withLock { enrollLocked(clean, normalizeGender(gender), emb) }
+    }
+
+    /** Harus dipanggil sambil memegang [mutex]. */
+    private fun enrollLocked(clean: String, g: String?, emb: FloatArray?): VoiceProfile? {
+        if (emb != null && emb.isNotEmpty() && emb.any { !it.isFinite() }) return null
+        val validEmb = emb?.takeIf { it.isNotEmpty() }
         val existing = byName(clean)
-        val updated = if (existing != null && emb.size == existing.emb.size) {
-            val n = (existing.samples + 1).coerceAtMost(12)
-            val merged = FloatArray(existing.emb.size)
-            val wOld = (existing.samples.coerceAtMost(12) - 1).coerceAtLeast(1).toFloat()
-            for (i in merged.indices) {
-                merged[i] = (existing.emb[i] * wOld + emb[i]) / (wOld + 1f)
+        val updated = when {
+            existing != null && validEmb != null &&
+                existing.emb.isNotEmpty() && validEmb.size == existing.emb.size -> {
+                val unit = normalize(validEmb!!.copyOf())
+                val wOld = existing.samples.coerceIn(1, 12).toFloat()
+                val merged = FloatArray(existing.emb.size) { i ->
+                    (existing.emb[i] * wOld + unit[i]) / (wOld + 1f)
+                }
+                existing.copy(
+                    name = clean,
+                    gender = g ?: existing.gender,
+                    samples = (existing.samples + 1).coerceAtMost(12),
+                    emb = normalize(merged)
+                )
             }
-            existing.copy(
+            existing != null && validEmb != null -> {
+                // Profil nama-saja atau dimensi embedding berubah (model
+                // diganti): mulai centroid baru dari sampel ini.
+                existing.copy(
+                    name = clean,
+                    gender = g ?: existing.gender,
+                    samples = 1,
+                    emb = normalize(validEmb!!.copyOf())
+                )
+            }
+            existing != null -> existing.copy(
                 name = clean,
-                gender = if (g != "?") g else existing.gender,
-                samples = n,
-                emb = normalize(merged)
+                gender = g ?: existing.gender
             )
-        } else if (existing != null) {
-            // dimensi embedding berubah (model diganti): mulai centroid baru, jangan crash
-            existing.copy(
-                name = clean,
-                gender = if (g != "?") g else existing.gender,
-                samples = 1,
-                emb = normalize(emb.copyOf())
-            )
-        } else {
-            VoiceProfile(
+            validEmb != null -> VoiceProfile(
                 id = UUID.randomUUID().toString(),
                 name = clean,
-                gender = g,
+                gender = g ?: "?",
                 samples = 1,
-                emb = normalize(emb.copyOf())
+                emb = normalize(validEmb!!.copyOf())
+            )
+            else -> VoiceProfile(
+                id = UUID.randomUUID().toString(),
+                name = clean,
+                gender = g ?: "?",
+                samples = 0,
+                emb = FloatArray(0)
             )
         }
-        val list = _profiles.value.filterNot { it.id == updated.id } + updated
-        _profiles.value = list
-        persist()
-        updated
+        _profiles.value = if (existing != null) {
+            _profiles.value.map { if (it.id == updated.id) updated else it }
+        } else {
+            _profiles.value + updated
+        }
+        persistLocked()
+        return updated
     }
 
     /**
      * Simpan nama dari transkrip: perbarui profil yang sudah dikenali (id),
-     * atau daftarkan sampel baru. Menghindari profil ganda saat mengganti nama.
+     * atau daftarkan sampel baru. Menghindari profil duplikat saat mengganti
+     * nama. Tanpa embedding: profil nama-saja dibuat/diperbarui.
      */
     suspend fun save(
         profileId: String?,
@@ -149,103 +217,153 @@ class VoiceStore(private val context: Context) {
     ): VoiceProfile? {
         val clean = name.trim().take(40)
         if (clean.isBlank()) return null
-        val existing = profileId?.let { id -> _profiles.value.firstOrNull { it.id == id } }
-        val nameOwner = byName(clean)
-        if (existing != null && nameOwner != null && nameOwner.id != existing.id) {
-            // Nama yang dipilih sudah dipakai profil LAIN: gabungkan sampel ini ke
-            // profil pemilik nama, jangan buat profil duplikat dan jangan ubah profil lama.
-            return emb?.let { enroll(clean, gender, it) } ?: nameOwner
-        }
-        if (existing != null) {
-            return withContext(Dispatchers.IO) {
-                val sameDim = emb != null && emb.size == existing.emb.size
-                val merged = when {
-                    sameDim -> {
-                        val w = existing.samples.coerceAtMost(12).toFloat()
-                        val avg = FloatArray(existing.emb.size) { i ->
-                            (existing.emb[i] * w + emb[i]) / (w + 1f)
-                        }
-                        normalize(avg)
+        val g = normalizeGender(gender)
+        val validEmb = emb?.takeIf { it.isNotEmpty() && it.all { v -> v.isFinite() } }
+        return withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val existing = profileId?.let { byId(it) }
+                val nameOwner = byName(clean)
+                when {
+                    existing != null && nameOwner != null && nameOwner.id != existing.id -> {
+                        // Nama sudah dipakai profil LAIN: gabungkan sampel ini
+                        // ke pemilik nama, jangan buat duplikat. Penggabungan
+                        // profil lama ke pemilik nama dilakukan pemanggil
+                        // (SpeakerActions) lewat rename().
+                        enrollLocked(clean, g, validEmb) ?: nameOwner
                     }
-                    emb != null -> normalize(emb.copyOf())
-                    else -> existing.emb
+                    existing != null -> {
+                        val sameDim = validEmb != null &&
+                            existing.emb.isNotEmpty() && validEmb.size == existing.emb.size
+                        val merged = when {
+                            sameDim -> {
+                                val unit = normalize(validEmb!!.copyOf())
+                                val w = existing.samples.coerceIn(1, 12).toFloat()
+                                normalize(FloatArray(existing.emb.size) { i ->
+                                    (existing.emb[i] * w + unit[i]) / (w + 1f)
+                                })
+                            }
+                            validEmb != null -> normalize(validEmb!!.copyOf())
+                            else -> existing.emb
+                        }
+                        val updated = existing.copy(
+                            name = clean,
+                            gender = g ?: existing.gender,
+                            samples = when {
+                                sameDim -> (existing.samples + 1).coerceAtMost(12)
+                                validEmb != null -> 1
+                                else -> existing.samples
+                            },
+                            emb = merged
+                        )
+                        _profiles.value =
+                            _profiles.value.map { if (it.id == updated.id) updated else it }
+                        persistLocked()
+                        updated
+                    }
+                    else -> enrollLocked(clean, g, validEmb)
                 }
-                val updated = existing.copy(
-                    name = clean,
-                    gender = if (gender.take(1).uppercase() in listOf("W", "M")) gender.uppercase()
-                    else existing.gender,
-                    samples = when {
-                        sameDim -> (existing.samples + 1).coerceAtMost(12)
-                        emb != null -> 1
-                        else -> existing.samples
-                    },
-                    emb = merged
-                )
-                _profiles.value = _profiles.value.map { if (it.id == updated.id) updated else it }
-                persist()
-                updated
             }
         }
-        return emb?.let { enroll(clean, gender, it) }
-            ?: withContext(Dispatchers.IO) {
-                // tanpa sampel: cukup buat profil nama (tidak bisa dicocokkan)
-                enroll(clean, gender, FloatArray(0))
-            }
     }
 
     suspend fun rename(id: String, name: String) = withContext(Dispatchers.IO) {
         val clean = name.trim().take(40)
         if (clean.isBlank()) return@withContext
-        val source = _profiles.value.firstOrNull { it.id == id } ?: return@withContext
-        val target = byName(clean)
-        if (target != null && target.id != id) {
-            // gabungkan centroid sumber ke profil pemilik nama, lalu hapus sumber
-            val mergedEmb = if (target.emb.size == source.emb.size) {
-                val wT = target.samples.coerceAtMost(12).toFloat()
-                val wS = source.samples.coerceAtMost(12).toFloat()
-                normalize(FloatArray(target.emb.size) { i ->
-                    (target.emb[i] * wT + source.emb[i] * wS) / (wT + wS)
-                })
-            } else target.emb
-            val merged = target.copy(
-                gender = if (target.gender == "?" && source.gender != "?") source.gender else target.gender,
-                samples = (target.samples + source.samples).coerceAtMost(12),
-                emb = mergedEmb
-            )
-            _profiles.value = _profiles.value.filterNot { it.id == id }
-                .map { if (it.id == merged.id) merged else it }
-            ClusterNames.remove(id)
-        } else {
-            _profiles.value = _profiles.value.map { if (it.id == id) it.copy(name = clean) else it }
+        mutex.withLock {
+            val source = byId(id) ?: return@withLock
+            val target = byName(clean)
+            if (target != null && target.id != id) {
+                // Gabungkan centroid sumber ke profil pemilik nama, lalu
+                // hapus sumber. Beda dimensi / sumber nama-saja: centroid
+                // target dipertahankan dan samples TIDAK ikut naik.
+                val sameDim = target.emb.isNotEmpty() && source.emb.isNotEmpty() &&
+                    target.emb.size == source.emb.size
+                val merged = when {
+                    sameDim -> {
+                        val wT = target.samples.coerceIn(1, 12).toFloat()
+                        val wS = source.samples.coerceIn(1, 12).toFloat()
+                        target.copy(
+                            emb = normalize(FloatArray(target.emb.size) { i ->
+                                (target.emb[i] * wT + source.emb[i] * wS) / (wT + wS)
+                            }),
+                            samples = (target.samples + source.samples).coerceAtMost(12)
+                        )
+                    }
+                    target.emb.isEmpty() && source.emb.isNotEmpty() ->
+                        target.copy(emb = source.emb, samples = source.samples)
+                    else -> target
+                }.copy(
+                    gender = normalizeGender(target.gender)
+                        ?: normalizeGender(source.gender) ?: "?"
+                )
+                _profiles.value = _profiles.value.filterNot { it.id == id }
+                    .map { if (it.id == merged.id) merged else it }
+                ClusterNames.remove(id)
+            } else {
+                _profiles.value =
+                    _profiles.value.map { if (it.id == id) it.copy(name = clean) else it }
+            }
+            persistLocked()
         }
-        persist()
     }
 
     suspend fun delete(id: String) = withContext(Dispatchers.IO) {
-        _profiles.value = _profiles.value.filterNot { it.id == id }
-        ClusterNames.remove(id)
-        persist()
+        mutex.withLock {
+            _profiles.value = _profiles.value.filterNot { it.id == id }
+            ClusterNames.remove(id)
+            persistLocked()
+        }
     }
 
     suspend fun clear() = withContext(Dispatchers.IO) {
-        _profiles.value = emptyList()
-        runCatching { file.delete() }
+        mutex.withLock {
+            _profiles.value = emptyList()
+            ClusterNames.clear()
+            // .bak/.tmp ikut dihapus agar load berikutnya tidak menghidupkan
+            // kembali profil yang sudah dibersihkan.
+            try { file.delete() } catch (e: Exception) { /* abaikan */ }
+            try { tmpFile.delete() } catch (e: Exception) { /* abaikan */ }
+            try { bakFile.delete() } catch (e: Exception) { /* abaikan */ }
+        }
     }
 
-    private fun persist() {
-        runCatching {
+    /** Harus dipanggil sambil memegang [mutex]. Tulis atomik + .bak. */
+    private fun persistLocked() {
+        try {
             val arr = JSONArray()
             _profiles.value.forEach { p ->
                 arr.put(
                     JSONObject()
                         .put("id", p.id)
                         .put("name", p.name)
-                        .put("gender", p.gender)
+                        .put("gender", normalizeGender(p.gender) ?: "?")
                         .put("samples", p.samples)
                         .put("emb", encodeEmb(p.emb))
                 )
             }
-            file.writeText(arr.toString())
+            FileOutputStream(tmpFile).use { out ->
+                out.write(arr.toString().toByteArray(Charsets.UTF_8))
+                out.flush()
+                out.fd.sync()
+            }
+            if (file.exists()) {
+                try {
+                    file.inputStream().use { input ->
+                        FileOutputStream(bakFile).use { input.copyTo(it) }
+                    }
+                } catch (e: Exception) {
+                    debugLog("VoiceStore") { "salin .bak gagal: ${e.message}" }
+                }
+            }
+            if (!tmpFile.renameTo(file)) {
+                // Fallback beda-filesystem/rename ditolak: salin lalu hapus tmp.
+                tmpFile.inputStream().use { input ->
+                    FileOutputStream(file).use { input.copyTo(it) }
+                }
+                tmpFile.delete()
+            }
+        } catch (e: Exception) {
+            debugLog("VoiceStore") { "persist gagal: ${e.message}" }
         }
     }
 
@@ -253,7 +371,19 @@ class VoiceStore(private val context: Context) {
         const val MATCH_THRESHOLD = 0.55f
         private const val SAME_LINE_THRESHOLD = 0.48f
 
-        fun label(gender: String?): String? = when (gender?.uppercase()) {
+        /**
+         * Normalisasi gender ke "M"/"W", atau null bila tidak dikenal.
+         * Menerima "M"/"W"/"F", "pria"/"male"/"laki-laki",
+         * "wanita"/"female"/"perempuan" (tidak peka huruf besar/kecil).
+         */
+        fun normalizeGender(raw: String?): String? =
+            when (raw?.trim()?.lowercase(Locale.ROOT)) {
+                "m", "male", "pria", "laki-laki", "laki" -> "M"
+                "w", "f", "female", "wanita", "perempuan" -> "W"
+                else -> null
+            }
+
+        fun label(gender: String?): String? = when (normalizeGender(gender)) {
             "W" -> UiText.voiceFemale
             "M" -> UiText.voiceMale
             else -> null
@@ -262,32 +392,37 @@ class VoiceStore(private val context: Context) {
         fun cosine(a: FloatArray, b: FloatArray): Float {
             // dimensi berbeda = ruang embedding berbeda; jangan bandingkan sebagian
             if (a.isEmpty() || b.isEmpty() || a.size != b.size) return 0f
-            val n = a.size
             var dot = 0f
             var na = 0f
             var nb = 0f
-            for (i in 0 until n) {
+            for (i in a.indices) {
+                if (!a[i].isFinite() || !b[i].isFinite()) return 0f
                 dot += a[i] * b[i]
                 na += a[i] * a[i]
                 nb += b[i] * b[i]
             }
-            if (na <= 0f || nb <= 0f) return 0f
-            return dot / (sqrt(na) * sqrt(nb))
+            if (na <= 0f || nb <= 0f || !na.isFinite() || !nb.isFinite()) return 0f
+            val r = dot / (sqrt(na) * sqrt(nb))
+            return if (r.isFinite()) r.coerceIn(-1f, 1f) else 0f
         }
 
         /** Dot product untuk dua vektor yang SUDAH dinormalisasi (= cosine cepat). */
         fun dotUnit(a: FloatArray, b: FloatArray): Float {
             if (a.isEmpty() || a.size != b.size) return 0f
             var d = 0f
-            for (i in a.indices) d += a[i] * b[i]
-            return d
+            for (i in a.indices) {
+                if (!a[i].isFinite() || !b[i].isFinite()) return 0f
+                d += a[i] * b[i]
+            }
+            return if (d.isFinite()) d.coerceIn(-1f, 1f) else 0f
         }
 
         fun normalize(v: FloatArray): FloatArray {
+            if (v.any { !it.isFinite() }) return FloatArray(v.size)
             var sum = 0f
             for (x in v) sum += x * x
             val len = sqrt(sum)
-            if (len <= 0f) return v
+            if (len <= 0f || !len.isFinite()) return FloatArray(v.size)
             for (i in v.indices) v[i] /= len
             return v
         }
@@ -303,7 +438,8 @@ class VoiceStore(private val context: Context) {
         fun encodeEmb(v: FloatArray): String {
             val bytes = ByteArray(v.size)
             for (i in v.indices) {
-                val q = (v[i].coerceIn(-1f, 1f) * 127f).toInt().coerceIn(-127, 127)
+                val x = if (v[i].isFinite()) v[i] else 0f
+                val q = (x.coerceIn(-1f, 1f) * 127f).toInt().coerceIn(-127, 127)
                 bytes[i] = q.toByte()
             }
             return android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
@@ -311,12 +447,14 @@ class VoiceStore(private val context: Context) {
 
         fun decodeEmb(s: String?): FloatArray? {
             if (s.isNullOrBlank()) return null
-            return runCatching {
+            return try {
                 val bytes = android.util.Base64.decode(s, android.util.Base64.NO_WRAP)
                 val out = FloatArray(bytes.size)
                 for (i in out.indices) out[i] = bytes[i] / 127f
                 out
-            }.getOrNull()
+            } catch (e: Exception) {
+                null
+            }
         }
     }
 }

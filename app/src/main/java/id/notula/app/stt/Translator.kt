@@ -6,21 +6,22 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
 import id.notula.app.core.Prefs
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONArray
-import java.util.concurrent.TimeUnit
-import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Terjemahan on-device memakai Google ML Kit:
- * gratis, tanpa API key, dan offline setelah model bahasa diunduh sekali (±30 MB).
+ * Terjemahan: Google Translate online (tanpa API key) bila engine
+ * auto/google, lalu fallback ke ML Kit on-device (offline) sesuai pilihan.
  */
 object Translator {
 
@@ -30,7 +31,7 @@ object Translator {
             .build()
     )
 
-    private val cache = HashMap<String, com.google.mlkit.nl.translate.Translator>()
+    private val cache = ConcurrentHashMap<String, com.google.mlkit.nl.translate.Translator>()
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -107,7 +108,7 @@ object Translator {
         if (source == target) return text
 
         val key = "$source>$target"
-        val translator = cache.getOrPut(key) {
+        val translator = cache.computeIfAbsent(key) {
             Translation.getClient(
                 TranslatorOptions.Builder()
                     .setSourceLanguage(source)

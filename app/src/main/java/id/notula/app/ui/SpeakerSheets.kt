@@ -44,7 +44,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,6 +78,9 @@ import id.notula.app.ui.theme.TextMid
 import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import id.notula.app.core.UiStrings
@@ -188,12 +190,19 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
     var pendingGender by remember { mutableStateOf<String?>(null) }
     var pendingName by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var rev by remember { mutableIntStateOf(0) }
 
+    // Konsumsi flag done: toast hanya pada transisi selesai saat sheet
+    // terbuka, bukan tiap sheet dibuka ulang setelah unduhan lama selesai.
+    var doneToastShown by remember { mutableStateOf(progress.done) }
     androidx.compose.runtime.LaunchedEffect(progress.done) {
         if (progress.done) {
             installed = SpeakerModel.installed(ctx)
-            Toast.makeText(ctx, UiStrings.s199, Toast.LENGTH_SHORT).show()
+            if (!doneToastShown) {
+                doneToastShown = true
+                Toast.makeText(ctx, UiStrings.s199, Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            doneToastShown = false
         }
     }
 
@@ -243,7 +252,6 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
             var sumSq = 0.0
             for (v in pcm) sumSq += v.toDouble() * v
             val rms = kotlin.math.sqrt(sumSq / pcm.size.coerceAtLeast(1))
-            android.util.Log.d("SpeakerSheet", "record rms=$rms")
             if (rms < 0.004) {
                 Toast.makeText(
                     ctx,
@@ -414,7 +422,6 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                                         if (ok) {
                                             pendingEmb = null
                                             pendingName = ""
-                                            rev++
                                         }
                                         Toast.makeText(
                                             ctx,
@@ -427,11 +434,11 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         )
                         Text(
                             UiStrings.s320,
-                            color = TextMid, fontSize = 12.sp,
+                            color = if (busy || recording) TextLow else TextMid, fontSize = 12.sp,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(Surface1)
-                                .clickable {
+                                .clickable(enabled = !busy && !recording) {
                                     pendingEmb = null
                                     startRecording()
                                 }
@@ -464,7 +471,6 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         ProfileRow(p) {
                             scope.launch {
                                 runCatching { History.voices.delete(p.id) }
-                                rev++
                             }
                         }
                     }
@@ -515,7 +521,7 @@ private fun ProfileRow(p: VoiceProfile, onDelete: () -> Unit) {
             Text(
                 listOfNotNull(
                     VoiceStore.label(p.gender),
-                    "${p.samples} sampel"
+                    UiText.samplesCount(p.samples)
                 ).joinToString(" · "),
                 color = TextLow, fontSize = 10.5.sp
             )
@@ -558,17 +564,26 @@ private suspend fun recordSample(seconds: Int): FloatArray? = withContext(Dispat
     val total = rate * seconds
     val out = ShortArray(total)
     var off = 0
-    runCatching {
-        rec.startRecording()
-        while (off < total) {
-            val n = rec.read(out, off, minOf(min, total - off))
-            if (n <= 0) break
-            off += n
-        }
+    // Sheet ditutup -> coroutine dibatalkan -> stop() membuka read() yang
+    // blocking, loop berhenti, mic tidak terus merekam di latar.
+    val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+        if (cause != null) runCatching { rec.stop() }
     }
-    runCatching { rec.stop() }
-    runCatching { rec.release() }
-    if (off < rate / 2) return@withContext null
+    try {
+        runCatching {
+            rec.startRecording()
+            while (off < total && isActive) {
+                val n = rec.read(out, off, minOf(min, total - off))
+                if (n <= 0) break
+                off += n
+            }
+        }
+    } finally {
+        cancelHandle?.dispose()
+        runCatching { rec.stop() }
+        runCatching { rec.release() }
+    }
+    if (!isActive || off < rate / 2) return@withContext null
     val f = FloatArray(off)
     for (i in 0 until off) f[i] = out[i] / 32768f
     f

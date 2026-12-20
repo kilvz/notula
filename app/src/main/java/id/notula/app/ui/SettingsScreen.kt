@@ -58,7 +58,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +77,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.notula.app.capture.Tracker
 import id.notula.app.capture.UsageTracker
@@ -85,7 +90,10 @@ import id.notula.app.BuildConfig
 import id.notula.app.update.UpdateChecker
 import id.notula.app.update.UpdateState
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 import id.notula.app.core.DeviceDetect
 import id.notula.app.core.Diagnostics
 import id.notula.app.util.Fmt
@@ -96,10 +104,6 @@ import id.notula.app.core.MemoryGuard
 import id.notula.app.core.Prefs
 import id.notula.app.core.SessionBus
 import id.notula.app.core.ModelPaths
-import id.notula.app.stt.LocalAutoTuner
-import id.notula.app.stt.LocalBench
-import id.notula.app.stt.ModelManager
-import id.notula.app.stt.QwenManager
 import id.notula.app.stt.DenoiseModel
 import id.notula.app.stt.SpeakerModel
 import id.notula.app.ui.theme.Amber
@@ -133,15 +137,10 @@ fun SettingsScreen(
     onRequestPermissions: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
-    val modelProgress by ModelManager.progress.collectAsStateWithLifecycle()
-    val bench by LocalBench.state.collectAsStateWithLifecycle()
-    val tuner by LocalAutoTuner.state.collectAsStateWithLifecycle()
-    val qwen by QwenManager.progress.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     val a11yEnabled by Tracker.enabled.collectAsStateWithLifecycle()
     var confirmReset by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
-    var deleteRequest by remember { mutableStateOf<LocalModels.Model?>(null) }
-    var modelsRev by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var showSpeakers by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
     var enginesExpanded by remember { mutableStateOf(false) }
@@ -150,17 +149,42 @@ fun SettingsScreen(
     val clipboard = LocalClipboardManager.current
     val speakerProgress by SpeakerModel.progress.collectAsStateWithLifecycle()
     val denoiseProgress by DenoiseModel.progress.collectAsStateWithLifecycle()
-    val captureStatus by SessionBus.status.collectAsStateWithLifecycle()
-    val fileJobState by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
     val voiceCount by History.voices.profiles.collectAsStateWithLifecycle()
 
-    val a11yOn = a11yEnabled || remember { Tracker.isServiceEnabled(ctx) }
+    // Status izin (storage/tracker/dll.) disegarkan tiap kembali ke layar ini,
+    // mis. setelah memberi izin di Pengaturan sistem.
+    var permRev by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) permRev++
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    val a11yOn = a11yEnabled || remember(permRev) { Tracker.isServiceEnabled(ctx) }
+
+    // Cek terpasang = I/O disk/SAF: di IO, hanya ulang saat model/status
+    // unduhan/lokasi penyimpanan berubah (bukan tiap recomposition/progres).
+    val denoiseInstalledState by produceState(
+        initialValue = false,
+        prefs.denoiseModel, denoiseProgress.done, prefs.storageChoice, prefs.storageTreeUri
+    ) {
+        value = withContext(Dispatchers.IO) { DenoiseModel.installed(ctx, prefs.denoiseModel) }
+    }
+    val speakerInstalledState by produceState(
+        initialValue = false,
+        speakerProgress.done, prefs.storageChoice, prefs.storageTreeUri
+    ) {
+        value = withContext(Dispatchers.IO) { SpeakerModel.installed(ctx) }
+    }
 
     val listState = rememberLazyListState()
     LaunchedEffect(scrollRequest) {
-        // 0 header, 1 mesin, 2 konfigurasi mesin, 3 kartu Bahasa audio
+        // 0 header, 1 mesin, 2 konfigurasi mesin, 3 bahasa aplikasi, 4 bahasa audio
         if (scrollRequest > 0) {
-            runCatching { listState.animateScrollToItem(3) }
+            runCatching { listState.animateScrollToItem(4) }
         }
     }
 
@@ -218,18 +242,27 @@ fun SettingsScreen(
                         onSelect = {
                             if (!enginesExpanded) {
                                 enginesExpanded = true
+                            } else if (id.notula.app.core.SessionGuard.isBusy()) {
+                                Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
                             } else if (engine == Engine.LOCAL) {
                                 val current = prefs.localModelId
-                                val currentOk = LocalModels.isInstalled(ctx, current)
-                                val fallback = if (currentOk) current else {
-                                    val rec = LocalModels.recommended(ctx).id
-                                    if (LocalModels.isInstalled(ctx, rec)) rec
-                                    else LocalModels.ALL.firstOrNull {
-                                        LocalModels.isInstalled(ctx, it.id)
-                                    }?.id ?: current
-                                }
-                                History.prefs.update { it.copy(engine = engine, localModelId = fallback) }
                                 enginesExpanded = false
+                                scope.launch {
+                                    val fallback = withContext(Dispatchers.IO) {
+                                        if (LocalModels.isInstalled(ctx, current)) current else {
+                                            val rec = LocalModels.recommended(ctx).id
+                                            if (LocalModels.isInstalled(ctx, rec)) rec
+                                            else LocalModels.ALL.firstOrNull {
+                                                LocalModels.isInstalled(ctx, it.id)
+                                            }?.id ?: current
+                                        }
+                                    }
+                                    if (!id.notula.app.core.SessionGuard.isBusy()) {
+                                        History.prefs.update {
+                                            it.copy(engine = engine, localModelId = fallback)
+                                        }
+                                    }
+                                }
                             } else {
                                 History.prefs.update { it.copy(engine = engine) }
                                 enginesExpanded = false
@@ -255,22 +288,26 @@ fun SettingsScreen(
                     subtitle = when {
                         engine == Engine.GROQ ->
                             UiStrings.s240
-                        engine == Engine.QWEN ->
-                            UiText.qwenExperimentalNote
                         engine.needsKey ->
                             UiStrings.s055
                         else -> UiStrings.s194
                     }
                 ) {
                     if (engine == Engine.CUSTOM) {
+                        val urlError = customBaseUrlError(prefs.customBaseUrl)
                         OutlinedTextField(
                             value = prefs.customBaseUrl,
                             onValueChange = { v -> History.prefs.update { it.copy(customBaseUrl = v) } },
                             label = { Text("Base URL", fontSize = 12.sp) },
                             placeholder = { Text(UiText.customUrlPlaceholder, fontSize = 12.sp) },
                             singleLine = true,
+                            isError = urlError != null,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        if (urlError != null) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(urlError, color = Coral, fontSize = 10.5.sp)
+                        }
                         Spacer(Modifier.height(10.dp))
                     }
                     if (engine.needsKey) {
@@ -323,13 +360,6 @@ fun SettingsScreen(
                             Spacer(Modifier.width(6.dp))
                             Text(UiText.getApiKeyAt(UiText.engineTitle(engine)), color = VioletSoft, fontSize = 12.sp)
                         }
-                    }
-                    if (engine == Engine.LOCAL) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            UiText.activeModelNote(prefs.localModelId),
-                            color = TextLow, fontSize = 11.5.sp
-                        )
                     }
                 }
             }
@@ -542,11 +572,7 @@ fun SettingsScreen(
                 ModeChips(
                     selected = prefs.mode,
                     onSelect = { m ->
-                        val busy = captureStatus == id.notula.app.core.CaptureStatus.RUNNING ||
-                            captureStatus == id.notula.app.core.CaptureStatus.STARTING ||
-                            captureStatus == id.notula.app.core.CaptureStatus.STOPPING ||
-                            fileJobState.active
-                        if (busy) {
+                        if (id.notula.app.core.SessionGuard.isBusy()) {
                             Toast.makeText(
                                 ctx,
                                 UiStrings.s105,
@@ -601,7 +627,9 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.ArrowOutward, null, tint = TextLow, modifier = Modifier.size(15.dp))
                     }
                     Spacer(Modifier.height(10.dp))
-                    val detectOn = if (BuildConfig.PLAY) UsageTracker.hasAccess(ctx) else a11yOn
+                    val detectOn = remember(permRev, a11yOn) {
+                        if (BuildConfig.PLAY) UsageTracker.hasAccess(ctx) else a11yOn
+                    }
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -671,9 +699,12 @@ fun SettingsScreen(
                 val notifOk = Build.VERSION.SDK_INT < 33 ||
                     ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
                     PackageManager.PERMISSION_GRANTED
-                val overlayOk = AndroidSettings.canDrawOverlays(ctx)
-                val storageOk = remember { ModelPaths.isPublicActive() }
-                val a11yOk = Tracker.isServiceEnabled(ctx)
+                val overlayOk = remember(permRev) { AndroidSettings.canDrawOverlays(ctx) }
+                val storageOk = remember(permRev) { ModelPaths.isPublicActive() }
+                val a11yOk = remember(permRev) { Tracker.isServiceEnabled(ctx) }
+                val usageOk = remember(permRev) {
+                    if (BuildConfig.PLAY) UsageTracker.hasAccess(ctx) else false
+                }
 
                 PermissionRow(
                     title = UiText.microphone,
@@ -715,7 +746,7 @@ fun SettingsScreen(
                 )
                 if (BuildConfig.PLAY) PermissionRow(
                     title = UiStrings.s065,
-                    granted = UsageTracker.hasAccess(ctx),
+                    granted = usageOk,
                     onAction = {
                         runCatching {
                             ctx.startActivity(Intent(AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS))
@@ -803,9 +834,15 @@ fun SettingsScreen(
                 subtitle = UiText.denoiseSubtitle,
                 accent = Mint
             ) {
-                // Dibaca di dalam lambda agar recomposition saat unduhan selesai
-                // (denoiseProgress berubah) ikut menghitung ulang status terpasang.
-                val denoiseInstalled = DenoiseModel.installed(ctx, denoiseModel)
+                val denoiseInstalled = denoiseInstalledState
+                val denoiseDownloadingThis = denoiseProgress.active &&
+                    denoiseProgress.modelId == denoiseModel
+                val denoiseDownloadingOther = denoiseProgress.active &&
+                    denoiseProgress.modelId.isNotBlank() &&
+                    denoiseProgress.modelId != denoiseModel
+                val denoiseError = denoiseProgress.error?.takeIf {
+                    denoiseProgress.modelId.isBlank() || denoiseProgress.modelId == denoiseModel
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -854,7 +891,11 @@ fun SettingsScreen(
                                 )
                                 .clickable {
                                     if (prefs.denoiseModel != spec.id) {
-                                        History.prefs.update { it.copy(denoiseModel = spec.id) }
+                                        if (id.notula.app.core.SessionGuard.isBusy()) {
+                                            Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            History.prefs.update { it.copy(denoiseModel = spec.id) }
+                                        }
                                     }
                                 }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -880,9 +921,13 @@ fun SettingsScreen(
                         .clip(RoundedCornerShape(12.dp))
                         .background(Surface2.copy(alpha = 0.6f))
                         .clickable {
-                            if (denoiseInstalled) return@clickable
+                            // Batal selalu bisa diklik, walau model terpilih sudah
+                            // terpasang dan yang diunduh model lain.
                             if (denoiseProgress.active) DenoiseModel.cancel()
-                            else DenoiseModel.download(ctx, denoiseModel)
+                            else if (denoiseInstalled) return@clickable
+                            else if (id.notula.app.core.SessionGuard.isBusy()) {
+                                Toast.makeText(ctx, UiStrings.s366, Toast.LENGTH_SHORT).show()
+                            } else DenoiseModel.download(ctx, denoiseModel)
                         }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -892,13 +937,18 @@ fun SettingsScreen(
                     Column(Modifier.weight(1f)) {
                         Text(
                             when {
-                                denoiseProgress.active && denoiseProgress.extracting -> UiText.extractingModel
-                                denoiseProgress.active -> UiText.downloadingModel((denoiseProgress.fraction * 100).toInt())
-                                denoiseProgress.error != null -> denoiseProgress.error ?: UiText.downloadFailed
+                                denoiseDownloadingThis && denoiseProgress.extracting ->
+                                    UiText.extractingModel
+                                denoiseDownloadingThis ->
+                                    UiText.downloadingModel((denoiseProgress.fraction * 100).toInt())
+                                denoiseDownloadingOther ->
+                                    UiText.downloadingModel((denoiseProgress.fraction * 100).toInt()) +
+                                        " · " + DenoiseModel.spec(denoiseProgress.modelId).label
+                                denoiseError != null -> denoiseError
                                 denoiseInstalled -> UiText.denoiseModelReady(denoiseSpec.label)
                                 else -> UiText.denoiseDownloadLabel(denoiseSpec.label)
                             },
-                            color = if (denoiseProgress.error != null) Coral else TextHigh,
+                            color = if (denoiseError != null && !denoiseProgress.active) Coral else TextHigh,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -920,7 +970,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    if (!denoiseInstalled) {
+                    if (denoiseProgress.active || !denoiseInstalled) {
                         Spacer(Modifier.width(8.dp))
                         Text(
                             if (denoiseProgress.active) UiText.cancel else UiText.downloadAction,
@@ -933,7 +983,7 @@ fun SettingsScreen(
 
         // ------------------------------------------------------ speaker
         item {
-            val installed = SpeakerModel.installed(ctx)
+            val installed = speakerInstalledState
             SectionCard(
                 title = UiStrings.s218,
                 subtitle = UiText.speakerSectionSubtitle,
@@ -1076,7 +1126,8 @@ fun SettingsScreen(
                         Text(UiStrings.s015, color = TextHigh, fontSize = 12.5.sp)
                         Text(
                             "${Fonts.choices.firstOrNull { it.id == prefs.overlayFontId }?.title ?: "Inter"} · " +
-                                "${prefs.overlayFontSize.toInt()} sp · ${prefs.overlayLines} baris",
+                                "${prefs.overlayFontSize.toInt()} sp · ${prefs.overlayLines} " +
+                                if (UiStrings.isEnglish) "lines" else "baris",
                             color = TextLow, fontSize = 10.5.sp
                         )
                     }
@@ -1137,13 +1188,13 @@ fun SettingsScreen(
                     label = UiStrings.s127,
                     value = prefs.letterSpacing,
                     range = -0.5f..2.5f,
-                    valueText = String.format("%.1f", prefs.letterSpacing)
+                    valueText = String.format(Locale.US, "%.1f", prefs.letterSpacing)
                 ) { v -> History.prefs.update { it.copy(letterSpacing = v) } }
                 SliderRow(
                     label = UiStrings.s305,
                     value = prefs.lineHeight,
                     range = 1.0f..2.0f,
-                    valueText = String.format("%.2f", prefs.lineHeight)
+                    valueText = String.format(Locale.US, "%.2f", prefs.lineHeight)
                 ) { v -> History.prefs.update { it.copy(lineHeight = v) } }
                 Spacer(Modifier.height(4.dp))
                 ToggleRow(
@@ -1253,17 +1304,18 @@ fun SettingsScreen(
                     "Notula ${appVersion(ctx)} · Whisper.cpp + sherpa-onnx + Compose",
                     color = TextLow, fontSize = 10.sp
                 )
+                if (!BuildConfig.PLAY) {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     UiText.starGithubNote,
                     color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier
                         .clickable {
-                            runCatching {
-                                ctx.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kilvz/notula/stargazers"))
-                                )
-                            }
+                            openGithubUrl(
+                                ctx,
+                                "https://github.com/${BuildConfig.GITHUB_OWNER}/" +
+                                    "${BuildConfig.GITHUB_REPO}/stargazers"
+                            )
                         }
                         .padding(vertical = 4.dp)
                 )
@@ -1273,14 +1325,15 @@ fun SettingsScreen(
                     color = TextLow, fontSize = 11.sp,
                     modifier = Modifier
                         .clickable {
-                            runCatching {
-                                ctx.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kilvz/notula/issues"))
-                                )
-                            }
+                            openGithubUrl(
+                                ctx,
+                                "https://github.com/${BuildConfig.GITHUB_OWNER}/" +
+                                    "${BuildConfig.GITHUB_REPO}/issues"
+                            )
                         }
                         .padding(vertical = 4.dp)
                 )
+                }
                 Spacer(Modifier.height(8.dp))
                 Text(
                     UiStrings.s156,
@@ -1341,7 +1394,6 @@ fun SettingsScreen(
                 Spacer(Modifier.height(12.dp))
                 DividerLine()
                 Spacer(Modifier.height(10.dp))
-                val scope = rememberCoroutineScope()
                 val update by UpdateState.available.collectAsStateWithLifecycle()
                 val checking by UpdateState.checking.collectAsStateWithLifecycle()
                 val updateMsg by UpdateState.message.collectAsStateWithLifecycle()
@@ -1374,11 +1426,7 @@ fun SettingsScreen(
                             .background(Violet.copy(alpha = 0.12f))
                             .clickable {
                                 val url = info.apkUrl ?: info.pageUrl
-                                if (!url.isNullOrBlank()) {
-                                    runCatching {
-                                        ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
-                                    }
-                                }
+                                if (!url.isNullOrBlank()) openGithubUrl(ctx, url)
                             }
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1406,39 +1454,6 @@ fun SettingsScreen(
             current = prefs.modelOf(engine),
             onSelect = { History.prefs.setModel(engine, it) },
             onDismiss = { showModelPicker = false }
-        )
-    }
-
-    deleteRequest?.let { target ->
-        AlertDialog(
-            onDismissRequest = { deleteRequest = null },
-            title = { Text(UiStrings.s364.format(target.title)) },
-            text = {
-                Text(UiStrings.s359.format(target.sizeMb))
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    ModelManager.delete(ctx, target.id)
-                    if (prefs.localModelId == target.id || prefs.bestModelId == target.id) {
-                        val next = LocalModels.ALL.firstOrNull {
-                            it.id != target.id && ModelManager.isInstalled(ctx, it.id)
-                        }?.id
-                        History.prefs.update {
-                            it.copy(
-                                localModelId = next ?: it.localModelId,
-                                bestModelId = if (it.bestModelId == target.id) null else it.bestModelId,
-                                autoModel = false
-                            )
-                        }
-                    }
-                    deleteRequest = null
-                    modelsRev++
-                }) { Text(UiStrings.s099, color = Coral) }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteRequest = null }) { Text(UiStrings.s029) }
-            },
-            containerColor = Surface1
         )
     }
 
@@ -1489,6 +1504,34 @@ fun SettingsScreen(
             containerColor = Surface1
         )
     }
+}
+
+
+/** URL kustom wajib https; http hanya untuk loopback lokal. Null = valid/kosong. */
+private fun customBaseUrlError(raw: String): String? {
+    val url = raw.trim()
+    if (url.isEmpty()) return null
+    val uri = runCatching { Uri.parse(url) }.getOrNull()
+    val host = uri?.host?.lowercase(Locale.US)
+    val ok = uri != null && !host.isNullOrBlank() && when (uri.scheme?.lowercase(Locale.US)) {
+        "https" -> true
+        "http" -> host == "localhost" || host == "127.0.0.1" || host == "::1"
+        else -> false
+    }
+    if (ok) return null
+    return if (UiStrings.isEnglish) {
+        "Use an https:// URL (http:// only for localhost / 127.0.0.1)."
+    } else {
+        "Gunakan URL https:// (http:// hanya untuk localhost / 127.0.0.1)."
+    }
+}
+
+/** Buka URL eksternal hanya bila https dan host-nya github.com. */
+private fun openGithubUrl(ctx: android.content.Context, url: String) {
+    val uri = runCatching { Uri.parse(url.trim()) }.getOrNull() ?: return
+    if (!uri.scheme.equals("https", ignoreCase = true)) return
+    if (!uri.host.equals("github.com", ignoreCase = true)) return
+    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
 }
 
 private fun appVersion(context: android.content.Context): String = runCatching {

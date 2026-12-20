@@ -4,8 +4,10 @@ import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
 import android.content.Context
 import android.provider.Settings
+import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 import id.notula.app.core.SourceApp
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,15 +25,27 @@ class AppDetectService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val pkg = event?.packageName?.toString() ?: return
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
+        // Panel notifikasi / keyboard bukan aplikasi sumber suara.
+        if (pkg == "com.android.systemui" || pkg.endsWith(".inputmethod") ||
+            pkg.contains("inputmethod")
+        ) return
         Tracker.setForeground(this, pkg)
     }
 
     override fun onInterrupt() = Unit
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        Tracker.setEnabled(false)
+        Tracker.clear()
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
         Tracker.setEnabled(false)
+        Tracker.clear()
         super.onDestroy()
     }
 }
@@ -44,29 +58,37 @@ object Tracker {
     private val _enabled = MutableStateFlow(false)
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
-    @Volatile private var currentPkg: String? = null
-    @Volatile private var lastResolved: SourceApp? = null
+    /** Satu referensi atomik: pkg+label selalu sepasang, tanpa race dua field. */
+    private val resolved = AtomicReference<SourceApp?>(null)
 
     fun setEnabled(v: Boolean) { _enabled.value = v }
 
+    fun clear() {
+        resolved.set(null)
+        _foreground.value = null
+    }
+
     fun setForeground(context: Context, pkg: String) {
-        if (pkg == currentPkg) {
-            _foreground.value = lastResolved
-            return
+        resolved.get()?.let {
+            if (it.pkg == pkg) {
+                _foreground.value = it
+                return
+            }
         }
-        currentPkg = pkg
+        // Label dari cache paket bila ada; lookup PackageManager hanya sekali
+        // per paket (hasilnya tersimpan di referensi atomik di atas).
         val label = runCatching {
             val pm = context.packageManager
             pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
         }.getOrDefault(pkg)
         val app = SourceApp(pkg, label)
-        lastResolved = app
+        resolved.set(app)
         _foreground.value = app
     }
 
-    fun current(): SourceApp? = lastResolved
+    fun current(): SourceApp? = resolved.get()
 
-    fun currentPackage(): String? = currentPkg
+    fun currentPackage(): String? = resolved.get()?.pkg
 
     fun isServiceEnabled(context: Context): Boolean {
         val expected = ComponentName(context, AppDetectService::class.java)

@@ -10,9 +10,9 @@ class TranscriptCleanerTest {
         assertEquals("", TranscriptCleaner.clean("System."))
         assertEquals("", TranscriptCleaner.clean(" system "))
         assertEquals("", TranscriptCleaner.clean("SYSTEM SYSTEM"))
-        assertEquals("", TranscriptCleaner.clean("Thank you."))
         assertEquals("", TranscriptCleaner.clean("Thanks for watching!"))
-        assertEquals("", TranscriptCleaner.clean("Terima kasih."))
+        assertEquals("", TranscriptCleaner.clean("Thank you for watching"))
+        assertEquals("", TranscriptCleaner.clean("Please subscribe"))
         assertEquals("", TranscriptCleaner.clean("[BLANK_AUDIO]"))
         assertEquals("", TranscriptCleaner.clean("(silence)"))
         assertEquals("", TranscriptCleaner.clean("[MUSIC]"))
@@ -21,10 +21,13 @@ class TranscriptCleanerTest {
     }
 
     @Test
-    fun keepsRealSpeechMentions() {
+    fun keepsRealSpeechAndPolitePhrases() {
         assertEquals("Pak, kak kamu bisa mendengar saya.", TranscriptCleaner.clean("Pak, kak kamu bisa mendengar saya."))
         assertEquals("the system works", TranscriptCleaner.clean("the system works"))
         assertEquals("Hei, apa kabar?", TranscriptCleaner.clean("Hei, apa kabar?"))
+        // Sapaan pendek yang sah tidak boleh dibuang tanpa sinyal energi/confidence.
+        assertEquals("Thank you.", TranscriptCleaner.clean("Thank you."))
+        assertEquals("Terima kasih.", TranscriptCleaner.clean("Terima kasih."))
         // marker di tengah kalimat dibuang, sisa teks dipertahankan
         assertEquals("halo semua", TranscriptCleaner.clean("halo [MUSIC] semua"))
     }

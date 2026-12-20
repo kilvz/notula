@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Subtitles
@@ -45,7 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
@@ -56,13 +54,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.widget.Toast
 import androidx.compose.ui.draw.alpha
-import id.notula.app.BuildConfig
 import id.notula.app.capture.Tracker
 import id.notula.app.core.CaptureMode
 import id.notula.app.core.CaptureStatus
@@ -72,14 +71,12 @@ import id.notula.app.core.Prefs
 import id.notula.app.core.SessionBus
 import id.notula.app.core.TranscriptLine
 import id.notula.app.stt.SpeakerActions
-import id.notula.app.service.CaptureService
 import id.notula.app.ui.theme.Amber
 import id.notula.app.ui.theme.Coral
 import id.notula.app.ui.theme.Ink
 import id.notula.app.ui.theme.Line
 import id.notula.app.ui.theme.Mint
 import id.notula.app.ui.theme.Surface1
-import id.notula.app.ui.theme.Surface2
 import id.notula.app.ui.theme.TextHigh
 import id.notula.app.ui.theme.TextLow
 import id.notula.app.ui.theme.TextMid
@@ -87,8 +84,13 @@ import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
 import id.notula.app.util.Fmt
 import id.notula.app.util.toImageBitmap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import id.notula.app.core.UiStrings
+
+/** Cache ikon aplikasi bersama antarbaris transkrip. */
+private val appIconCache = android.util.LruCache<String, ImageBitmap>(64)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -127,27 +129,50 @@ fun LiveScreen(
     val fileBusy = fileJob.active
     val recording = running && !fileBusy
     // Pemeriksaan model menyentuh penyimpanan (di varian Play: query SAF +
-    // listFiles). Dulu ini dievaluasi pada SETIAP recomposition sehingga
-    // layar tersendat saat merekam. Cache sampai pilihan model/penyimpanan berubah.
-    val modelReady = remember(
-        prefs.engine, prefs.localModelId, prefs.storageChoice, prefs.storageTreeUri
+    // listFiles): jalankan di IO dan segarkan saat unduhan selesai / impor /
+    // pilihan penyimpanan berubah, bukan cache remember yang basi.
+    val modelProgress by id.notula.app.stt.ModelManager.progress.collectAsStateWithLifecycle()
+    val qwenProgress by id.notula.app.stt.QwenManager.progress.collectAsStateWithLifecycle()
+    val modelReady by produceState(
+        initialValue = prefs.engine != Engine.LOCAL,
+        prefs.engine, prefs.localModelId, prefs.storageChoice, prefs.storageTreeUri,
+        prefs.customModelPath, modelProgress.done, modelProgress.active
     ) {
-        prefs.engine != Engine.LOCAL || History.prefs.modelPath(Engine.LOCAL) != null
+        value = withContext(Dispatchers.IO) {
+            prefs.engine != Engine.LOCAL || History.prefs.modelPath(Engine.LOCAL) != null
+        }
     }
     val micGranted = remember(permTick) {
         androidx.core.content.ContextCompat.checkSelfPermission(
             ctx, android.Manifest.permission.RECORD_AUDIO
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
     }
-    val engineReady = remember(prefs.engine, modelReady, prefs.customBaseUrl, prefs.keys) {
-        when {
-            prefs.engine == Engine.LOCAL -> modelReady
-            prefs.engine == Engine.QWEN -> id.notula.app.stt.QwenManager.isInstalled(ctx)
-            prefs.engine == Engine.ANDROID -> true
-            prefs.engine == Engine.CUSTOM ->
-                prefs.customBaseUrl.isNotBlank() && prefs.keyOf(Engine.CUSTOM).isNotBlank()
-            else -> prefs.keyOf(prefs.engine).isNotBlank()
+    val engineReady by produceState(
+        initialValue = true,
+        prefs.engine, modelReady, prefs.customBaseUrl, prefs.keys,
+        prefs.storageChoice, prefs.storageTreeUri, prefs.customModelPath,
+        qwenProgress.done, qwenProgress.active
+    ) {
+        value = withContext(Dispatchers.IO) {
+            when {
+                prefs.engine == Engine.LOCAL -> modelReady
+                prefs.engine == Engine.QWEN -> id.notula.app.stt.QwenManager.isInstalled(ctx)
+                prefs.engine == Engine.ANDROID -> true
+                prefs.engine == Engine.CUSTOM ->
+                    prefs.customBaseUrl.isNotBlank() && prefs.keyOf(Engine.CUSTOM).isNotBlank()
+                else -> prefs.keyOf(prefs.engine).isNotBlank()
+            }
         }
+    }
+    // Ukuran Qwen terpasang juga I/O SAF: jangan baca di badan composable.
+    val qwenInstalledMb by produceState(
+        initialValue = 0L,
+        prefs.engine, engineReady, prefs.storageChoice, prefs.storageTreeUri,
+        qwenProgress.done, qwenProgress.active, qwenProgress.downloaded
+    ) {
+        value = if (prefs.engine == Engine.QWEN) withContext(Dispatchers.IO) {
+            id.notula.app.stt.QwenManager.installedBytes(ctx) / 1024 / 1024
+        } else 0L
     }
 
     LaunchedEffect(lines.size) {
@@ -262,7 +287,7 @@ fun LiveScreen(
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 9.dp)
                 )
                 IconChip(
-                    text = if (prefs.language == "auto") "Auto" else prefs.language.uppercase(),
+                    text = if (prefs.language == "auto") (if (UiStrings.isEnglish) "Auto" else "Otomatis") else prefs.language.uppercase(),
                     icon = Icons.Rounded.GraphicEq,
                     tone = Mint,
                     onClick = onOpenLanguage,
@@ -311,7 +336,7 @@ fun LiveScreen(
             }
             if (!engineReady) {
                 if (prefs.engine == Engine.QWEN) {
-                    val mb = id.notula.app.stt.QwenManager.installedBytes(ctx) / 1024 / 1024
+                    val mb = qwenInstalledMb
                     InfoBanner(
                         title = UiStrings.s193,
                         body = if (mb > 0)
@@ -410,8 +435,7 @@ fun LiveScreen(
                     fileDone = fileJob.done,
                     fileTotal = fileJob.total,
                     mode = prefs.mode,
-                    statusText = statusText,
-                    onOpenApps = onOpenApps
+                    statusText = statusText
                 )
             } else {
                 LazyColumn(
@@ -423,11 +447,19 @@ fun LiveScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(lines, key = { it.id }) { line ->
-                        val icon = remember(line.source?.pkg) {
-                            line.source?.pkg?.takeIf { it.isNotBlank() }?.let { pkg ->
-                                runCatching {
-                                    ctx.packageManager.getApplicationIcon(pkg).toImageBitmap()
-                                }.getOrNull()
+                        // Ikon app: cache bersama + muat async di IO, bukan IPC
+                        // PackageManager di main thread per baris.
+                        val pkg = line.source?.pkg?.takeIf { it.isNotBlank() }
+                        val icon by produceState<ImageBitmap?>(
+                            initialValue = pkg?.let { appIconCache.get(it) },
+                            pkg
+                        ) {
+                            value = pkg?.let { p ->
+                                appIconCache.get(p) ?: withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        ctx.packageManager.getApplicationIcon(p).toImageBitmap()
+                                    }.getOrNull()?.also { appIconCache.put(p, it) }
+                                }
                             }
                         }
                         TranscriptRow(
@@ -486,7 +518,7 @@ fun LiveScreen(
                         ) {
                             androidx.compose.material3.CircularProgressIndicator(
                                 progress = {
-                                    if (fileJob.total > 0) fileJob.done.toFloat() / fileJob.total else 0.15f
+                                    if (fileJob.total > 0) (fileJob.done.toFloat() / fileJob.total).coerceIn(0f, 1f) else 0.15f
                                 },
                                 modifier = Modifier.size(88.dp),
                                 color = VioletSoft,
@@ -494,7 +526,7 @@ fun LiveScreen(
                                 strokeWidth = 3.dp
                             )
                             Text(
-                                if (fileJob.total > 0) "${(fileJob.done * 100 / fileJob.total)}%"
+                                if (fileJob.total > 0) "${(fileJob.done * 100 / fileJob.total).coerceIn(0, 100)}%"
                                 else "…",
                                 color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold
                             )
@@ -506,7 +538,7 @@ fun LiveScreen(
                         }
                     }
                 }
-                QuickAction("Apps", Icons.Rounded.Apps, UiStrings.s011, onOpenApps)
+                QuickAction(UiStrings.s011, Icons.Rounded.Apps, UiStrings.s011, onOpenApps)
             }
 
             Text(
@@ -521,6 +553,7 @@ fun LiveScreen(
                 color = if (interim.isNotBlank()) TextHigh else TextLow,
                 fontSize = 11.5.sp,
                 maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -549,9 +582,16 @@ fun LiveScreen(
             text = { Text(UiStrings.s153) },
             confirmButton = {
                 TextButton(onClick = {
-                    SessionBus.clearLines()
-                    History.store.clearAllSync()
-                    confirmClear = false
+                    if (id.notula.app.core.SessionGuard.isBusy()) {
+                        // Jangan hapus riwayat saat rekaman/FileJob aktif.
+                        Toast.makeText(ctx, UiStrings.s105, Toast.LENGTH_SHORT).show()
+                    } else {
+                        confirmClear = false
+                        scope.launch {
+                            withContext(Dispatchers.IO) { History.store.clearAllSync() }
+                            SessionBus.clearLines()
+                        }
+                    }
                 }) { Text(UiStrings.s099, color = Coral) }
             },
             dismissButton = {
@@ -574,7 +614,7 @@ private fun QuickAction(label: String, icon: androidx.compose.ui.graphics.vector
     ) {
         Icon(icon, hint, tint = TextMid, modifier = Modifier.size(19.dp))
         Spacer(Modifier.height(4.dp))
-        Text(label, color = TextLow, fontSize = 10.5.sp, maxLines = 1)
+        Text(label, color = TextLow, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -585,8 +625,7 @@ private fun EmptyTranscript(
     fileDone: Int,
     fileTotal: Int,
     mode: CaptureMode,
-    statusText: String,
-    onOpenApps: () -> Unit
+    statusText: String
 ) {
     Column(
         Modifier
@@ -643,9 +682,9 @@ private fun EmptyTranscript(
 
 fun languageLabel(code: String): String = when (code) {
     "auto" -> UiStrings.s212
-    "id" -> "Indonesia"
+    "id" -> if (UiStrings.isEnglish) "Indonesian" else "Indonesia"
     "en" -> UiStrings.s115
-    "ms" -> "Melayu"
+    "ms" -> if (UiStrings.isEnglish) "Malay" else "Melayu"
     "ar" -> UiStrings.s012
     "zh" -> UiStrings.s163
     "ja" -> UiStrings.s131

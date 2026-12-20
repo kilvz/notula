@@ -14,6 +14,11 @@ import id.notula.app.ui.theme.NotulaTheme
 
 class MainActivity : ComponentActivity() {
 
+    override fun onStart() {
+        super.onStart()
+        OverlayState.appVisible.value = true
+    }
+
     override fun onResume() {
         super.onResume()
         OverlayState.appVisible.value = true
@@ -21,9 +26,11 @@ class MainActivity : ComponentActivity() {
         id.notula.app.core.UiStrings.refreshLocale()
     }
 
-    override fun onPause() {
+    // onStop, bukan onPause: saat multi-window/dialog izin, activity paused
+    // tapi masih terlihat — bubble overlay tidak boleh muncul menutupinya.
+    override fun onStop() {
         OverlayState.appVisible.value = false
-        super.onPause()
+        super.onStop()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
