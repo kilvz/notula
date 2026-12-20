@@ -29,9 +29,6 @@ object TranscriptCleaner {
         RegexOption.IGNORE_CASE
     )
 
-    private val REPEATED_SYSTEM =
-        Regex("^(?:(?:system|sistem)[\\s.,!?]*){2,}$", RegexOption.IGNORE_CASE)
-
     private val SPECIAL_TOKEN = Regex("<\\|[^|]*\\|>")
     private val WHITESPACE = Regex("\\s+")
     private val MUSIC_EDGE = Regex("^[♪♫\\s]+|[♪♫\\s]+$")
@@ -40,18 +37,17 @@ object TranscriptCleaner {
     fun clean(raw: String): String {
         var t = raw.trim()
         if (t.isEmpty()) return ""
-        // Token khusus template model (mis. <|im_start|>) dibuang lebih dulu.
+        // Token khusus template model, marker, dan emoji musik tepi dibuang
+        // lebih dulu sebelum pemeriksaan halusinasi.
         t = t.replace(SPECIAL_TOKEN, " ").replace(MARKER, " ")
+            .replace(MUSIC_EDGE, " ")
             .replace(WHITESPACE, " ").trim()
         if (t.isEmpty()) return ""
 
         val norm = normalize(t)
-        if (norm in EXACT_HALLUCINATIONS || REPEATED_SYSTEM.matches(t)) return ""
-        // Buang juga marker/emoji musik di tepi (♪ ... ♪) yang kadang keluar
-        // saat model mendengar nada/derau berirama.
-        t = t.replace(MUSIC_EDGE, "").trim()
-        if (t.isEmpty()) return ""
-        if (normalize(t) in EXACT_HALLUCINATIONS) return ""
+        if (norm.isEmpty() || norm in EXACT_HALLUCINATIONS) return ""
+        val words = norm.split(' ')
+        if (words.size >= 2 && words.all { it == "system" || it == "sistem" }) return ""
         return t
     }
 

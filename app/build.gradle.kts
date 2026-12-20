@@ -23,7 +23,7 @@ val playKeystoreProps = Properties().apply {
 
 android {
     namespace = "id.notula.app"
-    compileSdk = if (playBuild) 36 else 34
+    compileSdk = 36
     ndkVersion = "27.3.13750724"
 
     signingConfigs {

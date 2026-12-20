@@ -1,5 +1,8 @@
 package id.notula.app.stt
 
+import java.util.ArrayDeque
+import kotlin.math.exp
+
 /** Segmenter berbasis energi (VAD) sederhana namun tahan bising. */
 class VadSegmenter(
     sampleRate: Int = 16000,
@@ -9,20 +12,18 @@ class VadSegmenter(
 ) {
     private val rate = sampleRate.coerceAtLeast(1)
 
-    // Aritmetika Long agar sampleRate/maxSegmentMs besar tidak overflow Int.
     private val capacity: Int =
         (rate.toLong() * (maxSegmentMs.coerceAtLeast(0).toLong() + 1500L) / 1000L)
             .coerceIn(1L, (Int.MAX_VALUE - 8).toLong()).toInt()
     private val silenceSamples = silenceMs.coerceAtLeast(0).toLong() * rate / 1000L
     private val minSpeechSamples = minSpeechMs.coerceAtLeast(0).toLong() * rate / 1000L
 
-    private var buf = ShortArray(capacity)
+    private val buf = ShortArray(capacity)
     private var len = 0
+    private val ready = ArrayDeque<ShortArray>()
 
     private var noiseFloor = 0.006f
 
-    // Durasi dihitung dalam sampel, bukan ms terpotong: chunk < 16 sampel
-    // pada 16 kHz dulu menghasilkan ms == 0 dan ucapan tidak pernah terhitung.
     private var silenceRunSamples = 0L
     @Volatile private var speechSamples = 0L
 
@@ -30,28 +31,50 @@ class VadSegmenter(
     var level: Float = 0f
         private set
 
-    /** Level mentah potongan terakhir (0..1) tanpa penghalusan, untuk waveform. */
     @Volatile
     var instantLevel: Float = 0f
         private set
 
     val isSpeaking: Boolean get() = speechSamples > 0
 
+    /** Reset penuh (sesi baru): buffer, meter, dan noiseFloor. */
     fun reset() {
+        resetSegment()
+        noiseFloor = 0.006f
+        ready.clear()
+    }
+
+    private fun resetSegment() {
         len = 0
         silenceRunSamples = 0
         speechSamples = 0
-        // Buffer yang sempat membesar tidak ditahan selamanya.
-        if (buf.size > capacity) buf = ShortArray(capacity)
+        level = 0f
+        instantLevel = 0f
     }
 
     /** Masukkan potongan PCM 16 kHz (boleh beberapa ms). Kembalikan segmen selesai. */
     fun push(chunk: ShortArray): ShortArray? {
         if (chunk.isEmpty()) return null
+        var i = 0
+        while (i < chunk.size) {
+            val remainingCap = capacity - len
+            val take = minOf(chunk.size - i, remainingCap.coerceAtLeast(1))
+            val piece = if (i == 0 && take == chunk.size) chunk else chunk.copyOfRange(i, i + take)
+            pushPiece(piece)?.let { ready.addLast(it) }
+            i += take
+            if (len >= capacity) finish()?.let { ready.addLast(it) }
+        }
+        return if (ready.isEmpty()) null else ready.removeFirst()
+    }
+
+    private fun pushPiece(chunk: ShortArray): ShortArray? {
+        if (chunk.isEmpty()) return null
         val rms = id.notula.app.util.AudioUtil.rms(chunk)
         val norm = (rms * 3.4f).coerceIn(0f, 1f)
         instantLevel = norm
-        level = (level * 0.72f + norm * 0.28f).coerceIn(0f, 1f)
+        val dt = (chunk.size.toFloat() / rate).coerceIn(0.005f, 0.25f)
+        val alpha = (1f - exp(-dt / 0.05f)).coerceIn(0.02f, 0.6f)
+        level = (level * (1f - alpha) + norm * alpha).coerceIn(0f, 1f)
 
         val threshold = (noiseFloor * 2.8f).coerceAtLeast(0.009f)
         val voiced = rms > threshold
@@ -66,9 +89,13 @@ class VadSegmenter(
             silenceRunSamples += chunk.size
             if (silenceRunSamples >= silenceSamples) return finish()
         } else {
-            // noiseFloor hanya belajar dari keheningan di luar segmen;
-            // awal ucapan keras tidak lagi menaikkan ambang derau.
-            noiseFloor = (noiseFloor * 0.96f + rms * 0.04f).coerceIn(0.0015f, 0.06f)
+            // Adaptasi noiseFloor mengikuti durasi chunk; naik lambat, turun cepat.
+            val aNoise = (1f - exp(-dt / 0.12f)).coerceIn(0.01f, 0.35f)
+            noiseFloor = if (rms < noiseFloor) {
+                (noiseFloor * (1f - aNoise * 2f) + rms * (aNoise * 2f))
+            } else {
+                (noiseFloor * (1f - aNoise) + rms * aNoise)
+            }.coerceIn(0.0015f, 0.05f)
         }
 
         if (len >= capacity) return finish()
@@ -77,18 +104,17 @@ class VadSegmenter(
 
     /** Akhiri segmen yang sedang berjalan (mis. saat akhir file). */
     fun flush(): ShortArray? {
-        if (speechSamples < minSpeechSamples || len == 0) { reset(); return null }
+        if (ready.isNotEmpty()) return ready.removeFirst()
+        if (speechSamples < minSpeechSamples || len == 0) {
+            resetSegment()
+            return null
+        }
         return finish()
     }
 
     private fun append(chunk: ShortArray) {
-        // Tidak pernah melewati capacity: chunk raksasa dipotong, segmen
-        // kemudian diselesaikan oleh pemanggil (len >= capacity).
         val take = minOf(chunk.size, capacity - len).coerceAtLeast(0)
         if (take == 0) return
-        if (len + take > buf.size) {
-            buf = buf.copyOf(minOf(capacity, maxOf((buf.size * 1.5).toInt(), len + take)))
-        }
         System.arraycopy(chunk, 0, buf, len, take)
         len += take
     }
@@ -96,7 +122,7 @@ class VadSegmenter(
     private fun finish(): ShortArray? {
         val hadSpeech = speechSamples >= minSpeechSamples
         val out = if (hadSpeech && len > 0) buf.copyOf(len) else null
-        reset()
+        resetSegment()
         return out
     }
 }

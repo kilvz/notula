@@ -135,7 +135,7 @@ class OverlayService : Service() {
         }
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         prefs = History.prefs.prefs
-        panelWidthPx = if (prefs.overlayWidth in dp(200)..(resources.displayMetrics.widthPixels - dp(24)))
+        panelWidthPx = if (prefs.overlayWidth in dp(200)..maxPanelWidthPx())
             prefs.overlayWidth else dp(300)
         panelHeightPx = if (prefs.overlayHeight > dp(70)) prefs.overlayHeight else 0
 
@@ -149,9 +149,8 @@ class OverlayService : Service() {
 
         scope.launch {
             combine(
-                SessionBus.lines, SessionBus.interim,
-                SessionBus.statusText, SessionBus.status
-            ) { a, b, c, d -> listOf(a, b, c, d) }
+                SessionBus.lines, SessionBus.interim, SessionBus.status
+            ) { a, b, c -> listOf(a, b, c) }
                 .collect { runCatching { render() } }
         }
         scope.launch {
@@ -166,7 +165,7 @@ class OverlayService : Service() {
                     p.overlayFontId, p.overlayFontSize, p.overlayFontWeight,
                     p.overlayTextColor, p.overlayCenter, p.overlayBgColor,
                     p.overlayBgAlpha, p.overlayBubbleAlpha, p.overlayLines,
-                    p.overlayWidth, p.overlayHeight
+                    p.overlayWidth, p.overlayHeight, p.overlayShowTime
                 ).joinToString("|")
                 if (key != lastStyleKey) {
                     lastStyleKey = key
@@ -179,6 +178,11 @@ class OverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "stop") {
             History.prefs.update { it.copy(overlayEnabled = false) }
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (root == null) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -231,11 +235,21 @@ class OverlayService : Service() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        // Rotasi: jepit posisi ke layar baru agar bubble tidak hilang.
+        // Rotasi: jepit posisi DAN ukuran panel ke layar baru.
+        val metrics = resources.displayMetrics
+        if (panelWidthPx > maxPanelWidthPx()) panelWidthPx = maxPanelWidthPx()
+        val maxH = (metrics.heightPixels - dp(72)).coerceAtLeast(dp(72))
+        if (panelHeightPx > maxH) panelHeightPx = maxH
+        (panel?.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            lp.width = panelWidthPx
+            if (panelHeightPx > 0) lp.height = panelHeightPx
+            panel?.layoutParams = lp
+        }
         val p = params ?: return
         clampPosition(p)
         runCatching { wm.updateViewLayout(root, p) }
         layoutPanel()
+        render()
     }
 
     private fun clampPosition(p: WindowManager.LayoutParams) {
@@ -608,7 +622,7 @@ class OverlayService : Service() {
                     val minW = dp(200)
                     val minH = dp(72)
                     // jangan sampai panel (dan grip) keluar layar
-                    val maxW = (metrics.widthPixels - p.x - dp(10)).coerceAtLeast(minW)
+                    val maxW = (metrics.widthPixels - p.x - dp(24)).coerceAtLeast(minW)
                     val maxH = (metrics.heightPixels - p.y - dp(58)).coerceAtLeast(minH)
                     val w = (startW + dx).toInt().coerceIn(minW, maxW)
                     val h = (startH + dy).toInt().coerceIn(minH, maxH)
@@ -620,7 +634,7 @@ class OverlayService : Service() {
                     layoutPanel()
                     true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_UP -> {
                     v.parent?.requestDisallowInterceptTouchEvent(false)
                     if (moved) {
                         History.prefs.update {
@@ -636,6 +650,16 @@ class OverlayService : Service() {
                         }
                         lastTapAt = now
                     }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                    if (moved) {
+                        History.prefs.update {
+                            it.copy(overlayWidth = panelWidthPx, overlayHeight = panelHeightPx)
+                        }
+                    }
+                    layoutPanel()
                     true
                 }
                 else -> false
@@ -753,9 +777,9 @@ class OverlayService : Service() {
     private fun applyStyle() {
         val caption = captionView ?: return
         // Ukuran dari Pengaturan diterapkan ke overlay yang sedang terbuka.
-        if (prefs.overlayWidth in dp(200)..(resources.displayMetrics.widthPixels - dp(24))) {
-            panelWidthPx = prefs.overlayWidth
-        }
+        panelWidthPx = if (prefs.overlayWidth in dp(200)..maxPanelWidthPx()) {
+            prefs.overlayWidth
+        } else dp(300)
         panelHeightPx = if (prefs.overlayHeight > dp(70)) prefs.overlayHeight else 0
         (panel?.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
             lp.width = panelWidthPx
@@ -800,7 +824,7 @@ class OverlayService : Service() {
                 CaptureStatus.RUNNING -> id.notula.app.core.UiStrings.s169
                 CaptureStatus.STARTING -> id.notula.app.core.UiStrings.s173
                 CaptureStatus.STOPPING -> id.notula.app.core.UiStrings.s367
-                CaptureStatus.ERROR -> UiText.overlayFailed
+                CaptureStatus.ERROR -> SessionBus.statusText.value.ifBlank { UiText.overlayFailed }
                 else -> UiText.overlayTapRec
             }
             afterCaptionLayout(stickToBottom = false, toTop = true)
@@ -872,10 +896,7 @@ class OverlayService : Service() {
             return
         }
         val p = History.prefs.prefs
-        val choice = EngineResolver.resolve(this, p)
-        if (p.mode != CaptureMode.MIC || choice.engine == Engine.ANDROID &&
-            p.mode != CaptureMode.MIC
-        ) {
+        if (p.mode != CaptureMode.MIC) {
             // Audio aplikasi butuh prompt MediaProjection dari aplikasi.
             Toast.makeText(this, UiText.overlayOpenForAudioPermission, Toast.LENGTH_SHORT).show()
             runCatching {
@@ -898,10 +919,9 @@ class OverlayService : Service() {
             }
             return
         }
-        runCatching { CaptureService.start(this) }
-            .onFailure {
-                Toast.makeText(this, UiText.overlayFailed, Toast.LENGTH_SHORT).show()
-            }
+        CaptureService.start(this).onFailure {
+            Toast.makeText(this, UiText.overlayFailed, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun overlayType(): Int =
@@ -911,6 +931,9 @@ class OverlayService : Service() {
             @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun maxPanelWidthPx(): Int =
+        (resources.displayMetrics.widthPixels - dp(24)).coerceAtLeast(dp(200))
 
     override fun onDestroy() {
         OverlayState.active.value = false

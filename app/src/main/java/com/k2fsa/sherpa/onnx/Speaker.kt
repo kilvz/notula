@@ -17,7 +17,8 @@ class SpeakerEmbeddingExtractor(
     assetManager: AssetManager? = null,
     config: SpeakerEmbeddingExtractorConfig,
 ) {
-    private var ptr: Long
+    @Volatile private var ptr: Long
+    private val lock = Any()
 
     init {
         ptr = if (assetManager != null) {
@@ -30,23 +31,29 @@ class SpeakerEmbeddingExtractor(
         }
     }
 
+    private fun handle(): Long = ptr.also {
+        check(it != 0L) { "SpeakerEmbeddingExtractor already released" }
+    }
+
+    @Synchronized
     protected fun finalize() {
-        if (ptr != 0L) {
-            delete(ptr)
+        val p = ptr
+        if (p != 0L) {
             ptr = 0
+            delete(p)
         }
     }
 
     fun release() = finalize()
 
     fun createStream(): OnlineStream {
-        val p = createStream(ptr)
+        val p = createStream(handle())
         return OnlineStream(p)
     }
 
-    fun isReady(stream: OnlineStream) = isReady(ptr, stream.ptr)
-    fun compute(stream: OnlineStream) = compute(ptr, stream.ptr)
-    fun dim() = dim(ptr)
+    fun isReady(stream: OnlineStream) = synchronized(lock) { isReady(handle(), stream.ptr) }
+    fun compute(stream: OnlineStream) = synchronized(lock) { compute(handle(), stream.ptr) }
+    fun dim() = synchronized(lock) { dim(handle()) }
 
     private external fun newFromAsset(
         assetManager: AssetManager,

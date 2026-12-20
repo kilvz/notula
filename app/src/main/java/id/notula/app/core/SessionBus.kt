@@ -52,16 +52,39 @@ object SessionBus {
     private val _fallbackNote = MutableStateFlow<String?>(null)
     val fallbackNote: StateFlow<String?> = _fallbackNote.asStateFlow()
 
-    fun start(engineLabel: String, fallbackNote: String? = null) {
+    private val startLock = Any()
+
+    private fun startLocked(engineLabel: String, fallbackNote: String?) {
         _fallbackNote.value = fallbackNote
         _lines.update { emptyList() }
         _interim.value = ""
+        _amplitude.value = 0f
+        clearWave()
+        _sourceApp.value = null
         _status.value = CaptureStatus.STARTING
         _statusText.value = UiText.preparingEngine
         _startedAt.value = System.currentTimeMillis()
         _elapsedMs.value = 0
         _engineLabel.value = engineLabel
     }
+
+    fun start(engineLabel: String, fallbackNote: String? = null) {
+        synchronized(startLock) { startLocked(engineLabel, fallbackNote) }
+    }
+
+    /** Klaim sesi baru secara atomik; false bila sesi lain sedang berjalan. */
+    fun tryStart(engineLabel: String, fallbackNote: String? = null): Boolean =
+        synchronized(startLock) {
+            val st = _status.value
+            if (st == CaptureStatus.RUNNING || st == CaptureStatus.STARTING || st == CaptureStatus.STOPPING) {
+                false
+            } else {
+                startLocked(engineLabel, fallbackNote)
+                true
+            }
+        }
+
+    fun setEngineLabel(engineLabel: String) { _engineLabel.value = engineLabel }
 
     fun running(status: String = UiStrings.s169) {
         _status.value = CaptureStatus.RUNNING
@@ -114,13 +137,14 @@ object SessionBus {
      * berarti, supaya waveform tidak memicu recomposition 50x per detik.
      */
     fun offerAmplitude(v: Float) {
+        val safe = if (v.isFinite()) v.coerceIn(0f, 1f) else 0f
         synchronized(ampLock) {
             val now = android.os.SystemClock.elapsedRealtime()
             val dt = (now - lastAmpAt).coerceIn(1L, 200L)
             lastAmpAt = now
             val decay = (1f - dt / 700f).coerceIn(0.80f, 0.995f)
             val cur = _amplitude.value
-            val next = maxOf(v.coerceIn(0f, 1f), cur * decay)
+            val next = maxOf(safe, cur * decay)
             val sinceEmit = now - lastAmpEmitAt
             if (sinceEmit < 50L && kotlin.math.abs(next - cur) < 0.02f) return
             lastAmpEmitAt = now
@@ -132,8 +156,9 @@ object SessionBus {
 
     /** Simpan satu level audio mentah (0..1) untuk waveform. Dipanggil ~50x/detik. */
     fun pushWave(v: Float) {
+        val safe = if (v.isFinite()) v.coerceIn(0f, 1f) else 0f
         synchronized(waveLock) {
-            waveRing[(waveCount % waveRing.size).toInt()] = v.coerceIn(0f, 1f)
+            waveRing[(waveCount % waveRing.size).toInt()] = safe
             waveCount++
             waveLastNs = System.nanoTime()
         }
@@ -158,26 +183,27 @@ object SessionBus {
                 out.fill(0f)
                 return
             }
-            val frac = ((nowNs - waveLastNs).coerceAtLeast(0L) / waveIntervalNs.toFloat())
-                .coerceIn(0f, 1f)
-            val end = waveCount - 1 + frac
-            val step = 1.6f
+            val frac = ((nowNs - waveLastNs).coerceAtLeast(0L) / waveIntervalNs.toDouble())
+                .coerceIn(0.0, 1.0)
+            val end = (waveCount - 1).toDouble() + frac
+            val step = 1.6
             for (i in 0 until n) {
                 val pos = end - (n - 1 - i) * step
-                val i0 = kotlin.math.floor(pos.toDouble()).toLong()
-                val f = (pos - i0).coerceIn(0f, 1f)
+                val i0 = kotlin.math.floor(pos).toLong()
+                val f = (pos - i0).coerceIn(0.0, 1.0)
                 val a = waveSample(i0)
                 val b = waveSample(i0 + 1)
-                out[i] = (a + (b - a) * f).coerceIn(0f, 1f)
+                out[i] = (a + (b - a) * f).toFloat().coerceIn(0f, 1f)
             }
         }
     }
 
     private fun waveSample(index: Long): Float {
-        if (index < 0) return 0f
+        if (index < 0 || waveCount == 0L) return 0f
+        val clamped = index.coerceAtMost(waveCount - 1)
         val oldest = waveCount - waveRing.size
-        if (index < oldest) return 0f
-        return waveRing[(index % waveRing.size).toInt()]
+        if (clamped < oldest) return 0f
+        return waveRing[(clamped % waveRing.size).toInt()]
     }
     fun setElapsed(ms: Long) { _elapsedMs.value = ms }
     fun setSource(app: SourceApp?) { _sourceApp.value = app }
@@ -209,7 +235,10 @@ object SessionBus {
             speakerEmb = speakerEmb,
             speakerProfileId = speakerProfileId
         )
-        _lines.update { it + line }
+        _lines.update { current ->
+            val idx = current.indexOfFirst { it.offsetMs > line.offsetMs }
+            if (idx < 0) current + line else current.toMutableList().apply { add(idx, line) }
+        }
         _interim.value = ""
     }
 
@@ -223,11 +252,25 @@ object SessionBus {
             engine = "bunyi",
             isSound = true
         )
-        _lines.update { it + line }
+        _lines.update { current ->
+            val idx = current.indexOfFirst { it.offsetMs > line.offsetMs }
+            if (idx < 0) current + line else current.toMutableList().apply { add(idx, line) }
+        }
     }
 
     fun setLines(lines: List<TranscriptLine>) {
         _lines.update { lines.sortedBy { l -> l.offsetMs } }
+    }
+
+    /** Transformasi atomik daftar baris; mengembalikan jumlah perubahan. */
+    fun updateLines(transform: (List<TranscriptLine>) -> Pair<List<TranscriptLine>, Int>): Int {
+        var changed = 0
+        _lines.update { current ->
+            val (next, count) = transform(current)
+            changed = count
+            next
+        }
+        return changed
     }
 
     fun clearLines() {

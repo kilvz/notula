@@ -20,7 +20,7 @@ val Coral = Color(0xFFFF7A9A)
 val Amber = Color(0xFFFFC46B)
 val TextHigh = Color(0xFFF4F3FA)
 val TextMid = Color(0xFFA3A2BA)
-val TextLow = Color(0xFF6E6D86)
+val TextLow = Color(0xFF8A89A2)
 val Line = Color(0xFF2A2A3D)
 
 private val scheme = darkColorScheme(
@@ -30,26 +30,43 @@ private val scheme = darkColorScheme(
     onPrimaryContainer = VioletSoft,
     secondary = Mint,
     onSecondary = Color(0xFF06251E),
+    onSecondaryContainer = Ink,
+    secondaryContainer = Mint,
     tertiary = Coral,
+    onTertiary = Ink,
+    tertiaryContainer = Color(0xFF4A2230),
+    onTertiaryContainer = Coral,
     background = Ink,
     onBackground = TextHigh,
     surface = Surface1,
     onSurface = TextHigh,
     surfaceVariant = Surface2,
     onSurfaceVariant = TextMid,
+    surfaceContainerLowest = Ink,
+    surfaceContainerLow = Surface1,
+    surfaceContainer = Surface2,
+    surfaceContainerHigh = Surface3,
+    surfaceContainerHighest = Surface3,
     outline = Line,
     outlineVariant = Color(0xFF1F1F2E),
-    error = Coral
+    error = Coral,
+    onError = Ink,
+    errorContainer = Color(0xFF4A1F2A),
+    onErrorContainer = Coral
 )
+
+private val AppTypography = androidx.compose.material3.Typography().let { base ->
+    base.copy(
+        bodyLarge = base.bodyLarge.copy(fontFamily = FontFamily.Default, fontSize = 16.sp, lineHeight = 24.sp),
+        labelLarge = base.labelLarge.copy(fontFamily = FontFamily.Default, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    )
+}
 
 @Composable
 fun NotulaTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = scheme,
-        typography = MaterialTheme.typography.copy(
-            bodyLarge = TextStyle(fontFamily = FontFamily.Default, fontSize = 16.sp, lineHeight = 24.sp),
-            labelLarge = TextStyle(fontFamily = FontFamily.Default, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        ),
+        typography = AppTypography,
         content = content
     )
 }

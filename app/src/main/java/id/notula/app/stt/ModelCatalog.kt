@@ -2,12 +2,15 @@ package id.notula.app.stt
 
 import id.notula.app.core.UiText
 import id.notula.app.core.Engine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class ApiModel(
@@ -23,42 +26,49 @@ data class ApiModel(
  */
 object ModelCatalog {
 
-    private val client = OkHttpClient.Builder()
+    private val client = Http.client.newBuilder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
     suspend fun fetch(engine: Engine, key: String, baseUrl: String): Result<List<ApiModel>> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                when (engine) {
-                    Engine.OPENAI -> fetchOpenAiCompatible("https://api.openai.com/v1", key)
-                    Engine.GROQ -> fetchOpenAiCompatible("https://api.groq.com/openai/v1", key)
-                    Engine.CUSTOM -> fetchOpenAiCompatible(baseUrl.trimEnd('/'), key)
-                    Engine.GEMINI -> fetchGemini(key)
-                    Engine.DEEPGRAM -> fetchDeepgram(key)
+            try {
+                val k = key.trim()
+                val list = when (engine) {
+                    Engine.OPENAI -> fetchOpenAiCompatible("https://api.openai.com/v1", k)
+                    Engine.GROQ -> fetchOpenAiCompatible("https://api.groq.com/openai/v1", k)
+                    Engine.CUSTOM -> fetchOpenAiCompatible(baseUrl.trim().trimEnd('/'), k)
+                    Engine.GEMINI -> fetchGemini(k)
+                    Engine.DEEPGRAM -> fetchDeepgram(k)
                     Engine.ELEVEN -> elevenModels()
                     else -> emptyList()
                 }.ifEmpty { fallback(engine) }
+                Result.success(list)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Result.failure(t)
             }
         }
 
-    private fun fetchOpenAiCompatible(baseUrl: String, key: String): List<ApiModel> {
-        if (!Http.isAllowedBaseUrl(baseUrl)) return emptyList()
+    private suspend fun fetchOpenAiCompatible(baseUrl: String, key: String): List<ApiModel> {
+        val trimmed = baseUrl.trim().trimEnd('/')
+        if (!Http.isAllowedBaseUrl(trimmed)) throw IOException(UiText.customUrlNeedsHttps)
         val req = Request.Builder()
-            .url("$baseUrl/models")
-            .header("Authorization", "Bearer $key")
+            .url("$trimmed/models")
+            .header("Authorization", "Bearer ${key.trim()}")
             .get()
             .build()
-        client.newCall(req).execute().use { res ->
+        client.newCall(req).await().use { res ->
             val body = res.body?.string().orEmpty()
             if (!res.isSuccessful) error("HTTP ${res.code}: ${body.take(120)}")
             val data = JSONObject(body).optJSONArray("data") ?: return emptyList()
-            val ids = ArrayList<String>()
+            val ids = LinkedHashSet<String>()
             for (i in 0 until data.length()) {
                 val id = data.optJSONObject(i)?.optString("id").orEmpty()
                 if (id.isBlank()) continue
-                val lower = id.lowercase()
+                val lower = id.lowercase(Locale.ROOT)
                 if (lower.contains("transcribe") || lower.contains("whisper")) ids += id
             }
             return ids.map { it.toApiModel() }
@@ -66,46 +76,68 @@ object ModelCatalog {
         }
     }
 
-    private fun fetchGemini(key: String): List<ApiModel> {
-        val req = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100")
-            .header("x-goog-api-key", key)
-            .get()
-            .build()
-        client.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) error("HTTP ${res.code}: ${body.take(120)}")
-            val arr = JSONObject(body).optJSONArray("models") ?: return emptyList()
-            val out = ArrayList<ApiModel>()
-            for (i in 0 until arr.length()) {
-                val m = arr.optJSONObject(i) ?: continue
-                val name = m.optString("name").removePrefix("models/")
-                val methods = m.optJSONArray("supportedGenerationMethods") ?: continue
-                val canGenerate = (0 until methods.length()).any {
-                    methods.optString(it).equals("generateContent", true)
+    private suspend fun fetchGemini(key: String): List<ApiModel> {
+        val out = ArrayList<ApiModel>()
+        var pageToken: String? = null
+        var page = 0
+        do {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models".toHttpUrlOrNull()!!
+                .newBuilder()
+                .addQueryParameter("pageSize", "100")
+                .apply { pageToken?.let { addQueryParameter("pageToken", it) } }
+                .build()
+            val req = Request.Builder()
+                .url(url)
+                .header("x-goog-api-key", key.trim())
+                .get()
+                .build()
+            val next: String?
+            client.newCall(req).await().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful) error("HTTP ${res.code}: ${body.take(120)}")
+                val root = JSONObject(body)
+                val arr = root.optJSONArray("models") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    val name = m.optString("name").removePrefix("models/")
+                    val methods = m.optJSONArray("supportedGenerationMethods") ?: continue
+                    val canGenerate = (0 until methods.length()).any {
+                        methods.optString(it).equals("generateContent", true)
+                    }
+                    if (!canGenerate) continue
+                    // Hanya model audio-capable Gemini; gemma/embedding/imagen/tts
+                    // menolak inline_data audio dan merusak transkripsi.
+                    if (!name.startsWith("gemini")) continue
+                    val lower = name.lowercase(Locale.ROOT)
+                    if (lower.contains("embedding") || lower.contains("imagen") ||
+                        lower.contains("veo") || lower.contains("tts") ||
+                        lower.contains("aqa")
+                    ) continue
+                    out += ApiModel(
+                        id = name,
+                        free = false,
+                        recommended = name == "gemini-3-flash-preview" ||
+                            (name.contains("flash") && name.contains("3")),
+                        note = ""
+                    )
                 }
-                if (!canGenerate) continue
-                if (!(name.startsWith("gemini") || name.startsWith("gemma"))) continue
-                out += ApiModel(
-                    id = name,
-                    free = true,
-                    recommended = name == "gemini-3-flash-preview" ||
-                        (name.contains("flash") && name.contains("3")),
-                    note = UiText.geminiFreeNote
-                )
+                next = root.optString("nextPageToken").takeIf { it.isNotBlank() }
             }
-            // yang paling baru & cepat di atas
-            return out.sortedWith(compareByDescending<ApiModel> { it.recommended }.thenByDescending { it.id })
-        }
+            pageToken = next
+            page++
+        } while (pageToken != null && page < 5)
+        // yang paling baru & cepat di atas
+        return out.distinctBy { it.id }
+            .sortedWith(compareByDescending<ApiModel> { it.recommended }.thenByDescending { it.id })
     }
 
-    private fun fetchDeepgram(key: String): List<ApiModel> {
+    private suspend fun fetchDeepgram(key: String): List<ApiModel> {
         val req = Request.Builder()
             .url("https://api.deepgram.com/v1/models")
-            .header("Authorization", "Token $key")
+            .header("Authorization", "Token ${key.trim()}")
             .get()
             .build()
-        client.newCall(req).execute().use { res ->
+        client.newCall(req).await().use { res ->
             val body = res.body?.string().orEmpty()
             if (!res.isSuccessful) error("HTTP ${res.code}: ${body.take(120)}")
             val root = JSONObject(body)
@@ -121,7 +153,8 @@ object ModelCatalog {
                     note = UiText.noteCredit200
                 )
             }
-            return out.sortedWith(compareByDescending<ApiModel> { it.recommended }.thenBy { it.id })
+            return out.distinctBy { it.id }
+                .sortedWith(compareByDescending<ApiModel> { it.recommended }.thenBy { it.id })
         }
     }
 
@@ -158,7 +191,7 @@ object ModelCatalog {
     }
 
     private fun String.toApiModel(): ApiModel {
-        val lower = lowercase()
+        val lower = lowercase(Locale.ROOT)
         val note = when {
             lower.contains("turbo") -> UiText.noteFastEfficient
             lower.contains("mini") -> UiText.noteEconomical

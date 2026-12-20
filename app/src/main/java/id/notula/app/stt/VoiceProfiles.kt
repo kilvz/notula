@@ -1,6 +1,7 @@
 package id.notula.app.stt
 
 import id.notula.app.core.UiText
+import id.notula.app.core.replaceModelFile
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +16,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** Satu profil suara yang sudah didaftarkan pengguna. */
@@ -57,21 +59,46 @@ class VoiceStore(context: Context) {
     private val bakFile = File(file.parentFile, file.name + ".bak")
 
     private val mutex = Mutex()
+    private var loaded = false
+    private var preserveCorrupt = false
 
     private val _profiles = MutableStateFlow<List<VoiceProfile>>(emptyList())
     val profiles: StateFlow<List<VoiceProfile>> = _profiles.asStateFlow()
 
     suspend fun load() = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            val loaded = parseFile(file) ?: run {
-                if (file.exists()) {
-                    debugLog("VoiceStore") { "voice_profiles.json gagal dibaca, coba .bak" }
-                }
-                parseFile(bakFile)
+        mutex.withLock { ensureLoadedLocked() }
+    }
+
+    /** Muat sekali; juga dipanggil sebelum mutasi agar load() yang belum
+     *  selesai tidak pernah menimpa profil tersimpan dengan daftar kosong. */
+    private fun ensureLoadedLocked() {
+        if (loaded) return
+        loaded = true
+        val main = parseFile(file)
+        val list = main ?: run {
+            if (file.exists()) {
+                debugLog("VoiceStore") { "voice_profiles.json gagal dibaca, coba .bak" }
             }
-            // Berkas korup TIDAK dihapus dan daftar lama tidak dikosongkan:
-            // penyimpanan berikutnya tidak boleh menghapus riwayat diam-diam.
-            if (loaded != null) _profiles.value = loaded
+            parseFile(bakFile)
+        }
+        if (list != null) {
+            _profiles.value = list
+        } else if (file.exists() || bakFile.exists()) {
+            // Keduanya ada tapi rusak: jangan timpa; simpan salinan .corrupt
+            // sebelum penulisan berikutnya.
+            preserveCorrupt = true
+        }
+    }
+
+    private fun preserveCorruptLocked() {
+        if (!preserveCorrupt) return
+        preserveCorrupt = false
+        val stamp = System.currentTimeMillis()
+        file.takeIf { it.exists() }?.let { f ->
+            runCatching { f.copyTo(File(file.parentFile, "${file.name}.corrupt-$stamp"), overwrite = true) }
+        }
+        bakFile.takeIf { it.exists() }?.let { f ->
+            runCatching { f.copyTo(File(file.parentFile, "${bakFile.name}.corrupt-$stamp"), overwrite = true) }
         }
     }
 
@@ -82,8 +109,9 @@ class VoiceStore(context: Context) {
             val arr = JSONArray(f.readText())
             val list = ArrayList<VoiceProfile>(arr.length())
             for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val emb = decodeEmb(o.optString("emb")) ?: FloatArray(0)
+                val o = arr.optJSONObject(i) ?: continue
+                val rawEmb = decodeEmb(o.optString("emb")) ?: FloatArray(0)
+                val emb = if (rawEmb.isEmpty() || rawEmb.all { it == 0f }) FloatArray(0) else rawEmb
                 list += VoiceProfile(
                     id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
                     name = o.optString("name").ifBlank { UiText.unnamed },
@@ -107,17 +135,20 @@ class VoiceStore(context: Context) {
         genderHint: String? = null
     ): VoiceProfile? {
         val g = normalizeGender(genderHint)
-        return _profiles.value
-            .filter { it.emb.isNotEmpty() }
-            .map { it to cosine(emb, it.emb) }
-            .filter { (profile, _) ->
-                val pg = normalizeGender(profile.gender)
-                // jangan cocokkan profil pria dengan suara yang jelas wanita (dan sebaliknya)
-                g == null || pg == null || pg == g
+        var best: VoiceProfile? = null
+        var bestScore = threshold
+        for (profile in _profiles.value) {
+            if (profile.emb.isEmpty()) continue
+            val pg = normalizeGender(profile.gender)
+            // jangan cocokkan profil pria dengan suara yang jelas wanita (dan sebaliknya)
+            if (g != null && pg != null && pg != g) continue
+            val score = cosine(emb, profile.emb)
+            if (score >= bestScore && (best == null || score > bestScore)) {
+                bestScore = score
+                best = profile
             }
-            .filter { it.second >= threshold }
-            .maxByOrNull { it.second }
-            ?.first
+        }
+        return best
     }
 
     /** Skor profil terbaik untuk embedding (diagnostik/pencocokan lembut). */
@@ -143,13 +174,22 @@ class VoiceStore(context: Context) {
     ): VoiceProfile? = withContext(Dispatchers.IO) {
         val clean = name.trim().take(40)
         if (clean.isBlank()) return@withContext null
-        mutex.withLock { enrollLocked(clean, normalizeGender(gender), emb) }
+        mutex.withLock {
+            ensureLoadedLocked()
+            enrollLocked(clean, normalizeGender(gender), emb)
+        }
     }
 
     /** Harus dipanggil sambil memegang [mutex]. */
+    private fun validEmbedding(emb: FloatArray?): FloatArray? {
+        if (emb == null || emb.isEmpty() || emb.any { !it.isFinite() }) return null
+        val unit = normalize(emb.copyOf())
+        if (unit.all { it == 0f }) return null
+        return emb
+    }
+
     private fun enrollLocked(clean: String, g: String?, emb: FloatArray?): VoiceProfile? {
-        if (emb != null && emb.isNotEmpty() && emb.any { !it.isFinite() }) return null
-        val validEmb = emb?.takeIf { it.isNotEmpty() }
+        val validEmb = validEmbedding(emb)
         val existing = byName(clean)
         val updated = when {
             existing != null && validEmb != null &&
@@ -218,9 +258,10 @@ class VoiceStore(context: Context) {
         val clean = name.trim().take(40)
         if (clean.isBlank()) return null
         val g = normalizeGender(gender)
-        val validEmb = emb?.takeIf { it.isNotEmpty() && it.all { v -> v.isFinite() } }
+        val validEmb = validEmbedding(emb)
         return withContext(Dispatchers.IO) {
             mutex.withLock {
+                ensureLoadedLocked()
                 val existing = profileId?.let { byId(it) }
                 val nameOwner = byName(clean)
                 when {
@@ -270,6 +311,7 @@ class VoiceStore(context: Context) {
         val clean = name.trim().take(40)
         if (clean.isBlank()) return@withContext
         mutex.withLock {
+            ensureLoadedLocked()
             val source = byId(id) ?: return@withLock
             val target = byName(clean)
             if (target != null && target.id != id) {
@@ -309,6 +351,7 @@ class VoiceStore(context: Context) {
 
     suspend fun delete(id: String) = withContext(Dispatchers.IO) {
         mutex.withLock {
+            ensureLoadedLocked()
             _profiles.value = _profiles.value.filterNot { it.id == id }
             ClusterNames.remove(id)
             persistLocked()
@@ -317,6 +360,8 @@ class VoiceStore(context: Context) {
 
     suspend fun clear() = withContext(Dispatchers.IO) {
         mutex.withLock {
+            loaded = true
+            preserveCorrupt = false
             _profiles.value = emptyList()
             ClusterNames.clear()
             // .bak/.tmp ikut dihapus agar load berikutnya tidak menghidupkan
@@ -330,6 +375,7 @@ class VoiceStore(context: Context) {
     /** Harus dipanggil sambil memegang [mutex]. Tulis atomik + .bak. */
     private fun persistLocked() {
         try {
+            preserveCorruptLocked()
             val arr = JSONArray()
             _profiles.value.forEach { p ->
                 arr.put(
@@ -348,19 +394,21 @@ class VoiceStore(context: Context) {
             }
             if (file.exists()) {
                 try {
+                    val bakTmp = File(file.parentFile, bakFile.name + ".tmp")
                     file.inputStream().use { input ->
-                        FileOutputStream(bakFile).use { input.copyTo(it) }
+                        FileOutputStream(bakTmp).use { out ->
+                            input.copyTo(out)
+                            out.flush()
+                            runCatching { out.fd.sync() }
+                        }
                     }
+                    replaceModelFile(bakTmp, bakFile)
                 } catch (e: Exception) {
                     debugLog("VoiceStore") { "salin .bak gagal: ${e.message}" }
                 }
             }
-            if (!tmpFile.renameTo(file)) {
-                // Fallback beda-filesystem/rename ditolak: salin lalu hapus tmp.
-                tmpFile.inputStream().use { input ->
-                    FileOutputStream(file).use { input.copyTo(it) }
-                }
-                tmpFile.delete()
+            if (!replaceModelFile(tmpFile, file)) {
+                error("replace voice_profiles gagal")
             }
         } catch (e: Exception) {
             debugLog("VoiceStore") { "persist gagal: ${e.message}" }
@@ -439,7 +487,7 @@ class VoiceStore(context: Context) {
             val bytes = ByteArray(v.size)
             for (i in v.indices) {
                 val x = if (v[i].isFinite()) v[i] else 0f
-                val q = (x.coerceIn(-1f, 1f) * 127f).toInt().coerceIn(-127, 127)
+                val q = (x.coerceIn(-1f, 1f) * 127f).roundToInt().coerceIn(-127, 127)
                 bytes[i] = q.toByte()
             }
             return android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
@@ -451,7 +499,7 @@ class VoiceStore(context: Context) {
                 val bytes = android.util.Base64.decode(s, android.util.Base64.NO_WRAP)
                 val out = FloatArray(bytes.size)
                 for (i in out.indices) out[i] = bytes[i] / 127f
-                out
+                normalize(out)
             } catch (e: Exception) {
                 null
             }

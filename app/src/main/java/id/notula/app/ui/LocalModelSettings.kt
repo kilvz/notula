@@ -78,6 +78,7 @@ import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import id.notula.app.core.UiStrings
@@ -116,12 +117,20 @@ fun LocalModelsCard(
     // ditemukan terpasang di folder SAF (bukan model lain).
     suspend fun cancelDownloadIfAdopted(found: Int) {
         if (found <= 0) return
-        val downloadingId = progress.modelId
-        if (!progress.active || downloadingId.isBlank()) return
+        val live = ModelManager.progress.value
+        val downloadingId = live.modelId
+        if (!live.active || downloadingId.isBlank()) return
         val adopted = withContext(Dispatchers.IO) {
             runCatching { ModelManager.isInstalled(ctx, downloadingId) }.getOrDefault(false)
         }
         if (adopted) runCatching { ModelManager.cancel() }
+        val qlive = QwenManager.progress.value
+        if (qlive.active && withContext(Dispatchers.IO) {
+                runCatching { QwenManager.isInstalled(ctx) }.getOrDefault(false)
+            }
+        ) {
+            runCatching { QwenManager.cancel() }
+        }
     }
     val safFolderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -325,7 +334,11 @@ fun LocalModelsCard(
                     ?: UiText.storageSafRowSubtitle,
                 selected = prefs.storageChoice == "saf"
             ) {
-                guarded { safFolderLauncher.launch(null) }
+                guarded {
+                    runCatching { safFolderLauncher.launch(null) }.onFailure {
+                        Toast.makeText(ctx, it.message ?: UiText.safAccessLost, Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
             if (prefs.storageChoice == "saf") {
                 val accessOk = uiState.safAccessOk
@@ -520,7 +533,7 @@ fun LocalModelsCard(
                         }
                     }
                     Text(UiText.localModelNote(m.id), color = TextLow, fontSize = 11.sp)
-                    if (corrupt) {
+                    if (corrupt && !downloading) {
                         Text(UiStrings.s062, color = Coral, fontSize = 10.sp)
                     } else if (verified && installed) {
                         Text(UiStrings.s343, color = Mint, fontSize = 9.5.sp)
@@ -554,6 +567,16 @@ fun LocalModelsCard(
 
                 Spacer(Modifier.width(12.dp))
                 when {
+                    downloading -> Text(
+                        UiStrings.s029,
+                        color = Coral,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable { ModelManager.cancel() }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
                     corrupt -> Text(
                         UiStrings.s327,
                         color = Amber,
@@ -574,16 +597,6 @@ fun LocalModelsCard(
                             .clip(RoundedCornerShape(9.dp))
                             .background(Amber.copy(alpha = 0.12f))
                             .clickable { guarded { onDownloadModel(m.id) } }
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                    )
-                    downloading -> Text(
-                        UiStrings.s029,
-                        color = Coral,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
-                            .clickable { ModelManager.cancel() }
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     )
                     installed -> Text(
@@ -806,31 +819,31 @@ fun LocalModelsCard(
                     } else {
                         deleteRequest = null
                         scope.launch {
-                            // Prefs hanya diubah bila berkas benar-benar terhapus
-                            // (delete() bisa early-return, mis. sesi mulai berjalan).
-                            val deleted = withContext(Dispatchers.IO) {
-                                ModelManager.delete(ctx, target.id)
-                                !ModelManager.isInstalled(ctx, target.id)
-                            }
-                            if (deleted) {
-                                val next = withContext(Dispatchers.IO) {
-                                    LocalModels.ALL.firstOrNull {
-                                        it.id != target.id && ModelManager.isInstalled(ctx, it.id)
-                                    }?.id
+                            withContext(NonCancellable) {
+                                val deleted = withContext(Dispatchers.IO) {
+                                    ModelManager.delete(ctx, target.id)
+                                    !ModelManager.isInstalled(ctx, target.id)
                                 }
-                                History.prefs.update {
-                                    it.copy(
-                                        localModelId = if (it.localModelId == target.id) {
-                                            next ?: recommended.id
-                                        } else it.localModelId,
-                                        bestModelId = if (it.bestModelId == target.id) {
-                                            null
-                                        } else it.bestModelId,
-                                        autoModel = if (
-                                            it.localModelId == target.id ||
-                                            it.bestModelId == target.id
-                                        ) false else it.autoModel
-                                    )
+                                if (deleted) {
+                                    val next = withContext(Dispatchers.IO) {
+                                        LocalModels.ALL.firstOrNull {
+                                            it.id != target.id && ModelManager.isInstalled(ctx, it.id)
+                                        }?.id
+                                    }
+                                    History.prefs.update {
+                                        it.copy(
+                                            localModelId = if (it.localModelId == target.id) {
+                                                next ?: recommended.id
+                                            } else it.localModelId,
+                                            bestModelId = if (it.bestModelId == target.id) {
+                                                null
+                                            } else it.bestModelId,
+                                            autoModel = if (
+                                                it.localModelId == target.id ||
+                                                it.bestModelId == target.id
+                                            ) false else it.autoModel
+                                        )
+                                    }
                                 }
                             }
                             modelsRev++
@@ -857,12 +870,16 @@ fun LocalModelsCard(
                     } else {
                         confirmQwenDelete = false
                         scope.launch {
-                            val deleted = withContext(Dispatchers.IO) {
-                                QwenManager.delete(ctx)
-                                !QwenManager.isInstalled(ctx)
-                            }
-                            if (deleted && prefs.engine == Engine.QWEN) {
-                                History.prefs.update { it.copy(engine = Engine.LOCAL) }
+                            withContext(NonCancellable) {
+                                val deleted = withContext(Dispatchers.IO) {
+                                    QwenManager.delete(ctx)
+                                    !QwenManager.isInstalled(ctx)
+                                }
+                                if (deleted) {
+                                    History.prefs.update {
+                                        if (it.engine == Engine.QWEN) it.copy(engine = Engine.LOCAL) else it
+                                    }
+                                }
                             }
                             modelsRev++
                         }

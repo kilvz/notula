@@ -38,7 +38,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import android.os.Build
+import android.widget.Toast
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,7 +80,7 @@ import id.notula.app.core.UiStrings
 fun HistoryScreen(onBack: () -> Unit) {
     val sessions by History.store.sessions.collectAsStateWithLifecycle()
     // Simpan id saja agar detail selalu sinkron dengan daftar sessions terbaru.
-    var selectedId by remember { mutableStateOf<String?>(null) }
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     val selected = sessions.firstOrNull { it.id == selectedId }
     // Scope milik layar (bukan sheet): penghapusan tidak mati saat sheet ditutup.
     val deleteScope = rememberCoroutineScope()
@@ -201,6 +206,7 @@ private fun SessionDetail(
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var renameLine by remember { mutableStateOf<TranscriptLine?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -218,7 +224,23 @@ private fun SessionDetail(
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ActionPill(UiStrings.s256, Icons.Rounded.ContentCopy, VioletSoft) {
-                    clipboard.setText(AnnotatedString(session.plainText))
+                    val full = session.plainText
+                    val clipped = full.length > 100_000
+                    val text = if (clipped) full.take(100_000) + "\u2026" else full
+                    runCatching { clipboard.setText(AnnotatedString(text)) }
+                        .onSuccess {
+                            if (Build.VERSION.SDK_INT < 33 || clipped) {
+                                val msg = if (clipped) {
+                                    if (UiStrings.isEnglish) "Copied (truncated)" else "Disalin (dipotong)"
+                                } else {
+                                    if (UiStrings.isEnglish) "Copied" else "Disalin"
+                                }
+                                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .onFailure {
+                            Toast.makeText(ctx, if (UiStrings.isEnglish) "Copy failed" else "Gagal menyalin", Toast.LENGTH_SHORT).show()
+                        }
                 }
                 ActionPill(UiStrings.s018, Icons.Rounded.Share, Mint) {
                     val send = Intent(Intent.ACTION_SEND).apply {
@@ -236,9 +258,7 @@ private fun SessionDetail(
                     runCatching { ctx.startActivity(Intent.createChooser(send, UiStrings.s019)) }
                 }
                 ActionPill(UiStrings.s099, Icons.Rounded.Delete, Coral) {
-                    // Jangan sentuh SessionBus: menghapus riwayat lama tidak boleh
-                    // mengosongkan transkrip yang sedang tampil di layar Live.
-                    onDelete(session.id)
+                    confirmDelete = true
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -319,9 +339,34 @@ private fun SessionDetail(
             onConfirm = { name ->
                 renameLine = null
                 scope.launch {
-                    runCatching { onUpdated(SpeakerActions.applySession(session, line, name)) }
+                    withContext(NonCancellable) {
+                        runCatching { onUpdated(SpeakerActions.applySession(session, line, name)) }
+                    }
                 }
             }
+        )
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(UiStrings.s099) },
+            text = {
+                Text(if (UiStrings.isEnglish) "This saved session will be permanently deleted."
+                else "Sesi tersimpan ini akan dihapus permanen.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    // Jangan sentuh SessionBus: menghapus riwayat lama tidak boleh
+                    // mengosongkan transkrip yang sedang tampil di layar Live.
+                    onDelete(session.id)
+                }) { Text(UiStrings.s099, color = Coral) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text(UiStrings.s029) }
+            },
+            containerColor = Surface1
         )
     }
 }

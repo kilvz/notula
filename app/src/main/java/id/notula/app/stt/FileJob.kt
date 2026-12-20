@@ -1,7 +1,9 @@
 package id.notula.app.stt
 
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 import id.notula.app.core.UiStrings
@@ -35,7 +37,7 @@ object FileJob {
         val error: String? = null
     )
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
@@ -43,6 +45,7 @@ object FileJob {
     private val running = AtomicBoolean(false)
 
     @Volatile private var cancelled = false
+    @Volatile private var job: Job? = null
 
     /** Penanda pembatalan oleh pengguna di tahap pra-pemrosesan mana pun. */
     private class JobCancelled : Exception()
@@ -52,7 +55,10 @@ object FileJob {
     }
 
     fun cancel() {
-        if (running.get()) cancelled = true
+        if (running.get()) {
+            cancelled = true
+            job?.cancel()
+        }
     }
 
     private fun checkCancelled() {
@@ -63,13 +69,9 @@ object FileJob {
         if (!running.compareAndSet(false, true)) return
         // Jangan tahan Activity Context di singleton selama pemrosesan panjang.
         val appCtx = context.applicationContext
-        // Dua engine native sekaligus (rekaman live + impor file) berisiko
-        // kehabisan memori/crash. Tolak impor saat sesi live berjalan.
-        val liveStatus = id.notula.app.core.SessionBus.status.value
-        if (liveStatus == id.notula.app.core.CaptureStatus.RUNNING ||
-            liveStatus == id.notula.app.core.CaptureStatus.STARTING ||
-            liveStatus == id.notula.app.core.CaptureStatus.STOPPING
-        ) {
+        // Klaim sesi secara atomik SEBELUM kembali: mencegah balapan dengan
+        // live capture yang dimulai tepat setelah impor ditekan.
+        if (!SessionBus.tryStart(UiText.audioFileSourceLabel)) {
             running.set(false)
             _state.value = State(
                 active = false, error = id.notula.app.core.UiStrings.s365
@@ -79,12 +81,15 @@ object FileJob {
         cancelled = false
         _state.value = State(active = true, fileName = fileName)
 
-        scope.launch {
+        job = scope.launch {
             val started = System.currentTimeMillis()
             var finishedOk = false
             var engineRef: SttEngine? = null
             var speakerRef: SpeakerIdentifier? = null
             var warmup: Deferred<Unit>? = null
+            var failedSegments = 0
+            var lastError: String? = null
+            var producedLines = 0
             try {
                 val prefs = History.prefs.prefs
                 val engine = EngineFactory.create(prefs, History.prefs.modelPath(prefs.engine))
@@ -92,8 +97,8 @@ object FileJob {
                 checkCancelled()
                 warmup = if (prefs.engine == id.notula.app.core.Engine.LOCAL ||
                     prefs.engine == id.notula.app.core.Engine.QWEN
-                ) scope.async { runCatching { engine.warmUp() } } else null
-                SessionBus.start("${engine.label} · file")
+                ) scope.async { engine.warmUp() } else null
+                SessionBus.setEngineLabel("${engine.label} · file")
                 SessionBus.running("Mendekode audio…")
 
                 val pcm = withContext(Dispatchers.IO) {
@@ -147,7 +152,7 @@ object FileJob {
 
                 _state.value = _state.value.copy(total = segments.size)
                 checkCancelled()
-                val speaker = if (prefs.speakerId) {
+                val speaker = if (prefs.speakerId || prefs.diarize) {
                     runCatching { SpeakerIdentifier(appCtx) }.getOrNull()
                 } else null
                 speakerRef = speaker
@@ -167,12 +172,18 @@ object FileJob {
                     checkCancelled()
                     SessionBus.status(UiText.transcribingPart(index + 1, segments.size))
                     val text = runCatching { engine.transcribe(seg, 16000) }.getOrElse { e ->
-                        SessionBus.status(e.message ?: UiText.transcriptionFailed)
+                        if (e is CancellationException) throw e
+                        failedSegments++
+                        lastError = e.message ?: UiText.transcriptionFailed
+                        SessionBus.status(lastError ?: UiText.transcriptionFailed)
                         ""
                     }
                     checkCancelled()
                     if (text.isNotBlank()) {
-                        val out = Translator.process(text, prefs)
+                        val out = runCatching { Translator.process(text, prefs) }.getOrElse { e ->
+                            if (e is CancellationException) throw e
+                            text
+                        }
                         val guess = speaker?.let {
                             runCatching { it.identify(FloatArray(seg.size) { i -> seg[i] / 32768f }) }
                                 .getOrNull()
@@ -187,15 +198,22 @@ object FileJob {
                             // Offset asli segmen di file, termasuk jeda
                             // hening yang dibuang VAD.
                             audioOffsetMs = offsetMs,
-                            speaker = turn?.name ?: guess?.name,
-                            speakerGender = turn?.gender ?: guess?.gender,
-                            speakerEmb = turn?.emb?.let { VoiceStore.encodeEmb(it) } ?: guess?.embB64,
-                            speakerProfileId = turn?.profileId ?: guess?.profile?.id
+                            speaker = if (prefs.speakerId) turn?.name ?: guess?.name else turn?.name,
+                            speakerGender = if (prefs.speakerId) turn?.gender ?: guess?.gender else turn?.gender,
+                            speakerEmb = if (prefs.speakerId || prefs.diarize)
+                                turn?.emb?.let { VoiceStore.encodeEmb(it) } ?: guess?.embB64 else null,
+                            speakerProfileId = if (prefs.speakerId)
+                                turn?.profileId ?: guess?.profile?.id else null
                         )
+                        producedLines++
                     }
                     _state.value = _state.value.copy(done = index + 1)
                 }
 
+                checkCancelled()
+                if (producedLines == 0 && failedSegments > 0) {
+                    error(lastError ?: UiText.transcriptionFailed)
+                }
                 SessionBus.setLines(SessionBus.lines.value)
                 finishedOk = true
                 val lines = SessionBus.lines.value
@@ -228,12 +246,13 @@ object FileJob {
                     runCatching { warmup?.join() }
                 }
                 runCatching { speakerRef?.close() }
-                runCatching { engineRef?.close() }
+                runCatching { engineRef?.closeAndJoin() }
                 SessionBus.stop(
                     keepError = !finishedOk &&
                         SessionBus.status.value == id.notula.app.core.CaptureStatus.ERROR
                 )
                 running.set(false)
+                job = null
             }
         }
     }
@@ -262,12 +281,12 @@ object FileJob {
             val end = minOf(i + step, pcm.size)
             val chunk = pcm.copyOfRange(i, end)
             vad.push(chunk)?.let { seg ->
-                out += (end - seg.size) * 1000L / 16000 to seg
+                out += ((end - seg.size).coerceAtLeast(0)) * 1000L / 16000 to seg
             }
             i = end
         }
         vad.flush()?.let { seg ->
-            out += (pcm.size - seg.size) * 1000L / 16000 to seg
+            out += ((pcm.size - seg.size).coerceAtLeast(0)) * 1000L / 16000 to seg
         }
 
         if (out.isEmpty()) {

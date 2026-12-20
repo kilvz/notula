@@ -62,7 +62,7 @@ object EngineResolver {
         }
 
         return when (prefs.engine) {
-            Engine.ANDROID -> Choice(Engine.ANDROID)
+            Engine.ANDROID -> if (micOnly && androidReady) Choice(Engine.ANDROID) else fallback(Engine.ANDROID)
             Engine.LOCAL -> if (localReady) Choice(Engine.LOCAL) else fallback(Engine.LOCAL)
             Engine.QWEN -> if (QwenManager.isInstalled(context)) {
                 Choice(Engine.QWEN)
@@ -77,20 +77,20 @@ object EngineResolver {
     /** Path model lokal yang siap dipakai (mengikuti autoModel/bestModelId). */
     fun localPath(context: Context, prefs: Prefs): String? {
         if (prefs.localModelId == "custom") {
-            prefs.customModelPath?.takeIf { java.io.File(it).exists() }?.let { return it }
-        }
-        // Pakai resolusi penyimpanan aktif (internal / kartu SD / folder SAF).
-        // Tanpa ini, model di folder pilihan dianggap tidak ada dan aplikasi
-        // diam-diam jatuh ke engine Android.
-        History.prefs.modelPath(Engine.LOCAL)?.let { return it }
-        // Cadangan: pembacaan berbasis berkas (lokasi lama).
-        if (prefs.autoModel) {
-            prefs.bestModelId?.let { id ->
-                LocalModels.fileFor(context, id)?.takeIf { it.exists() }?.let { return it.absolutePath }
+            return prefs.customModelPath?.takeIf {
+                java.io.File(it).let { f -> f.isFile && f.length() > 0 }
             }
         }
-        return LocalModels.fileFor(context, prefs.localModelId)
-            ?.takeIf { it.exists() && it.length() > 5_000_000 }
-            ?.absolutePath
+        fun resolveId(id: String): String? {
+            if (id.isBlank() || id == "custom") return null
+            if (prefs.corruptModels.contains(id) || prefs.rejectedModels.contains(id)) return null
+            if (!LocalModels.isInstalled(context, id)) return null
+            return if (ModelPaths.isSafMode()) "saf://$id"
+            else LocalModels.fileFor(context, id)?.absolutePath
+        }
+        if (prefs.autoModel) {
+            prefs.bestModelId?.let { resolveId(it) }?.let { return it }
+        }
+        return resolveId(prefs.localModelId)
     }
 }

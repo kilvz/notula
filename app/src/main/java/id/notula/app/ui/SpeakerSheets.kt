@@ -77,13 +77,23 @@ import id.notula.app.ui.theme.TextLow
 import id.notula.app.ui.theme.TextMid
 import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import id.notula.app.core.UiStrings
+
+private inline fun <T> runCancellable(block: () -> T): T? = try {
+    block()
+} catch (e: CancellationException) {
+    throw e
+} catch (t: Throwable) {
+    null
+}
 
 /** Dialog untuk mengganti/memberi nama pembicara pada satu baris transkrip. */
 @Composable
@@ -184,20 +194,25 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
     val captureBusy = sessionStatus == CaptureStatus.RUNNING ||
         sessionStatus == CaptureStatus.STARTING ||
         sessionStatus == CaptureStatus.STOPPING || fileBusy.active
-    var installed by remember { mutableStateOf(SpeakerModel.installed(ctx)) }
+    var installed by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
+    var analyzing by remember { mutableStateOf(false) }
     var pendingEmb by remember { mutableStateOf<FloatArray?>(null) }
     var pendingGender by remember { mutableStateOf<String?>(null) }
     var pendingName by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        installed = withContext(Dispatchers.IO) { SpeakerModel.installed(ctx) }
+    }
 
     // Konsumsi flag done: toast hanya pada transisi selesai saat sheet
     // terbuka, bukan tiap sheet dibuka ulang setelah unduhan lama selesai.
     var doneToastShown by remember { mutableStateOf(progress.done) }
     androidx.compose.runtime.LaunchedEffect(progress.done) {
         if (progress.done) {
-            installed = SpeakerModel.installed(ctx)
-            if (!doneToastShown) {
+            installed = withContext(Dispatchers.IO) { SpeakerModel.installed(ctx) }
+            if (!doneToastShown && installed) {
                 doneToastShown = true
                 Toast.makeText(ctx, UiStrings.s199, Toast.LENGTH_SHORT).show()
             }
@@ -238,40 +253,57 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
             Toast.makeText(ctx, UiStrings.s326, Toast.LENGTH_SHORT).show()
             return
         }
+        if (recording || analyzing) return
         recording = true
         pendingEmb = null
         scope.launch {
-            val pcm = runCatching { recordSample(5) }.getOrNull()
-            recording = false
-            if (pcm == null) {
-                Toast.makeText(ctx, UiStrings.s089, Toast.LENGTH_SHORT).show()
-                return@launch
+            try {
+                val pcm = try {
+                    recordSample(5)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    null
+                }
+                recording = false
+                analyzing = true
+                if (pcm == null) {
+                    Toast.makeText(ctx, UiStrings.s089, Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                // Tolak sampel sunyi/terlalu pelan dan hitung RMS off-main.
+                val rms = withContext(Dispatchers.Default) {
+                    var sumSq = 0.0
+                    for (v in pcm) sumSq += v.toDouble() * v
+                    kotlin.math.sqrt(sumSq / pcm.size.coerceAtLeast(1))
+                }
+                if (rms < 0.004) {
+                    Toast.makeText(ctx, UiStrings.s284, Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                val guess = withContext(Dispatchers.Default) {
+                    try {
+                        SpeakerIdentifier(ctx).use { it.identify(pcm) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        null
+                    }
+                } ?: return@launch
+                val emb = guess.emb
+                if (emb == null) {
+                    Toast.makeText(ctx, UiStrings.s285, Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                pendingEmb = emb
+                pendingGender = guess.profile?.gender ?: guess.gender
+                pendingName = guess.profile?.name ?: guess.name.orEmpty()
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                recording = false
+                analyzing = false
             }
-            // Tolak sampel sunyi/terlalu pelan: embedding sunyi tetap terbentuk
-            // dan akan mencemari profil. Ukur energi suara asli.
-            var sumSq = 0.0
-            for (v in pcm) sumSq += v.toDouble() * v
-            val rms = kotlin.math.sqrt(sumSq / pcm.size.coerceAtLeast(1))
-            if (rms < 0.004) {
-                Toast.makeText(
-                    ctx,
-                    UiStrings.s284,
-                    Toast.LENGTH_LONG
-                ).show()
-                return@launch
-            }
-            val guess = withContext(Dispatchers.Default) {
-                runCatching { SpeakerIdentifier(ctx).use { it.identify(pcm) } }.getOrNull()
-            }
-            val emb = guess?.emb
-            if (emb == null) {
-                Toast.makeText(ctx, UiStrings.s285, Toast.LENGTH_SHORT)
-                    .show()
-                return@launch
-            }
-            pendingEmb = emb
-            pendingGender = guess.profile?.gender ?: guess.gender
-            pendingName = guess.profile?.name ?: guess.name.orEmpty()
         }
     }
 
@@ -410,14 +442,19 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                             modifier = Modifier
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(Violet)
-                                .clickable(enabled = pendingName.isNotBlank() && !busy) {
+                                .clickable(enabled = pendingName.isNotBlank() && !busy && !recording && !analyzing) {
                                     val emb = pendingEmb ?: return@clickable
                                     val name = pendingName
                                     busy = true
                                     scope.launch {
-                                        val ok = runCatching {
-                                            History.voices.enroll(name, pendingGender ?: "?", emb)
-                                        }.getOrNull() != null
+                                        val ok = try {
+                                            History.voices.enroll(name, pendingGender ?: "?", emb) != null
+                                        } catch (e: CancellationException) {
+                                            busy = false
+                                            throw e
+                                        } catch (t: Throwable) {
+                                            false
+                                        }
                                         busy = false
                                         if (ok) {
                                             pendingEmb = null
@@ -434,12 +471,11 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         )
                         Text(
                             UiStrings.s320,
-                            color = if (busy || recording) TextLow else TextMid, fontSize = 12.sp,
+                            color = if (busy || recording || analyzing || captureBusy) TextLow else TextMid, fontSize = 12.sp,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(Surface1)
-                                .clickable(enabled = !busy && !recording) {
-                                    pendingEmb = null
+                                .clickable(enabled = !busy && !recording && !analyzing && !captureBusy) {
                                     startRecording()
                                 }
                                 .padding(horizontal = 14.dp, vertical = 8.dp)
@@ -470,7 +506,13 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                     items(profiles, key = { it.id }) { p ->
                         ProfileRow(p) {
                             scope.launch {
-                                runCatching { History.voices.delete(p.id) }
+                                try {
+                                    History.voices.delete(p.id)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (t: Throwable) {
+                                    Toast.makeText(ctx, UiStrings.s088, Toast.LENGTH_SHORT).show()
+                                }
                             }
                         }
                     }
@@ -554,7 +596,7 @@ private suspend fun recordSample(seconds: Int): FloatArray? = withContext(Dispat
                     .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(maxOf(min * 2, rate))
+            .setBufferSizeInBytes(maxOf(min * 2, rate * 2))
             .build()
     }.getOrNull() ?: return@withContext null
     if (rec.state != AudioRecord.STATE_INITIALIZED) {
@@ -564,26 +606,31 @@ private suspend fun recordSample(seconds: Int): FloatArray? = withContext(Dispat
     val total = rate * seconds
     val out = ShortArray(total)
     var off = 0
+    val started = AtomicBoolean(false)
+    val released = AtomicBoolean(false)
     // Sheet ditutup -> coroutine dibatalkan -> stop() membuka read() yang
-    // blocking, loop berhenti, mic tidak terus merekam di latar.
+    // blocking; dijaga agar tidak balapan dengan start/release.
     val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-        if (cause != null) runCatching { rec.stop() }
+        if (cause != null && started.get() && !released.get()) runCatching { rec.stop() }
     }
     try {
         runCatching {
             rec.startRecording()
+            started.set(true)
+            val chunkShorts = (min / 2).coerceAtLeast(1)
             while (off < total && isActive) {
-                val n = rec.read(out, off, minOf(min, total - off))
+                val n = rec.read(out, off, minOf(chunkShorts, total - off))
                 if (n <= 0) break
                 off += n
             }
         }
     } finally {
         cancelHandle?.dispose()
+        released.set(true)
         runCatching { rec.stop() }
         runCatching { rec.release() }
     }
-    if (!isActive || off < rate / 2) return@withContext null
+    if (!isActive || off < rate) return@withContext null
     val f = FloatArray(off)
     for (i in 0 until off) f[i] = out[i] / 32768f
     f

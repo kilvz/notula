@@ -117,13 +117,13 @@ fun ModelPickerSheet(
                 }
                 Box(
                     Modifier
-                        .size(34.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(Surface2)
-                        .clickable { reload++ },
+                        .clickable(enabled = !loading) { if (!loading) reload++ },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Refresh, UiStrings.s202, tint = TextMid, modifier = Modifier.size(17.dp))
+                    Icon(Icons.Rounded.Refresh, UiStrings.s202, tint = if (loading) TextLow else TextMid, modifier = Modifier.size(17.dp))
                 }
             }
 
@@ -261,6 +261,9 @@ private fun ModelRow(model: ApiModel, selected: Boolean, onClick: () -> Unit) {
                     model.id,
                     color = TextHigh,
                     fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                     fontWeight = if (model.recommended) FontWeight.SemiBold else FontWeight.Normal
                 )
                 if (model.recommended) {

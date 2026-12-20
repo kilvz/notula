@@ -4,8 +4,14 @@ import id.notula.app.core.UiText
 import id.notula.app.core.SessionBus
 import id.notula.app.util.AudioUtil
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Response
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -16,6 +22,22 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import android.util.Base64
+
+internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+    cont.invokeOnCancellation { runCatching { cancel() } }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            if (!cont.isCancelled) cont.resumeWithException(e)
+        }
+        override fun onResponse(call: Call, response: Response) {
+            if (!cont.isActive) {
+                response.close()
+                return
+            }
+            cont.resume(response) { response.close() }
+        }
+    })
+}
 
 internal object Http {
     val client: OkHttpClient by lazy {
@@ -64,12 +86,15 @@ class OpenAiCompatibleEngine(
 
     override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
         withContext(Dispatchers.IO) {
-            if (!Http.isAllowedBaseUrl(baseUrl)) throw IOException(UiText.customUrlNeedsHttps)
+            val trimmedBase = baseUrl.trim().trimEnd('/')
+            val key = apiKey.trim()
+            val mdl = model.trim()
+            if (!Http.isAllowedBaseUrl(trimmedBase)) throw IOException(UiText.customUrlNeedsHttps)
             val wav = AudioUtil.encodeWav(samples, sampleRate)
             val body = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("file", "chunk.wav", wav.toRequestBody("audio/wav".toMediaType()))
-                .addFormDataPart("model", model)
+                .addFormDataPart("model", mdl)
                 .addFormDataPart("response_format", "json")
                 .apply {
                     id.notula.app.core.LangCodes.cloudCode(language)?.let {
@@ -79,12 +104,12 @@ class OpenAiCompatibleEngine(
                 .build()
 
             val req = Request.Builder()
-                .url("${baseUrl.trimEnd('/')}/audio/transcriptions")
-                .header("Authorization", "Bearer $apiKey")
+                .url("$trimmedBase/audio/transcriptions")
+                .header("Authorization", "Bearer $key")
                 .post(body)
                 .build()
 
-            Http.client.newCall(req).execute().use { res ->
+            Http.client.newCall(req).await().use { res ->
                 val text = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 JSONObject(text).optString("text").trim()
@@ -108,13 +133,18 @@ class GeminiEngine(
             val wav = AudioUtil.encodeWav(samples, sampleRate)
             val b64 = Base64.encodeToString(wav, Base64.NO_WRAP)
 
+            val wantsTranslation = translateTo.isNotBlank() && translateTo != "none"
             val instruction = buildString {
                 append("Transcribe the speech in this audio word for word. ")
                 append("Return ONLY the transcript text, without explanation, without quotes, without speaker labels. ")
-                append("Keep the original language. If there is no clear speech, return an empty string.")
+                if (!wantsTranslation) {
+                    append("Keep the original language. If there is no clear speech, return an empty string.")
+                } else {
+                    append("If there is no clear speech, return an empty string.")
+                }
                 if (language != "auto") append(" Audio kemungkinan dalam bahasa: ${id.notula.app.core.LangCodes.qwenName(language) ?: language}.")
-                if (translateTo.isNotBlank() && translateTo != "none") {
-                    append(" Setelah ditranskrip, terjemahkan hasilnya ke bahasa: $translateTo.")
+                if (wantsTranslation) {
+                    append(" Setelah ditranskrip, terjemahkan hasilnya ke bahasa: ${translateTo.trim()}.")
                 }
             }
 
@@ -135,23 +165,29 @@ class GeminiEngine(
                 })
             }
 
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/".toHttpUrlOrNull()!!
+                .newBuilder()
+                .addPathSegment("${model.trim()}:generateContent")
+                .build()
             val req = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
-                .header("x-goog-api-key", apiKey)
+                .url(url)
+                .header("x-goog-api-key", apiKey.trim())
                 .post(payload.toString().toRequestBody("application/json".toMediaType()))
                 .build()
 
-            Http.client.newCall(req).execute().use { res ->
+            Http.client.newCall(req).await().use { res ->
                 val text = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 val root = JSONObject(text)
                 val candidates = root.optJSONArray("candidates") ?: return@use ""
                 if (candidates.length() == 0) return@use ""
-                val parts = candidates.getJSONObject(0).optJSONObject("content")?.optJSONArray("parts")
+                val parts = candidates.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
                     ?: return@use ""
                 val sb = StringBuilder()
                 for (i in 0 until parts.length()) {
-                    sb.append(parts.getJSONObject(i).optString("text"))
+                    val part = parts.optJSONObject(i) ?: continue
+                    if (part.optBoolean("thought", false)) continue
+                    sb.append(part.optString("text"))
                 }
                 sb.toString().trim()
             }
@@ -183,11 +219,11 @@ class ElevenLabsEngine(
 
             val req = Request.Builder()
                 .url("https://api.elevenlabs.io/v1/speech-to-text")
-                .header("xi-api-key", apiKey)
+                .header("xi-api-key", apiKey.trim())
                 .post(body)
                 .build()
 
-            Http.client.newCall(req).execute().use { res ->
+            Http.client.newCall(req).await().use { res ->
                 val text = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 JSONObject(text).optString("text").trim()
@@ -208,16 +244,21 @@ class DeepgramEngine(
         withContext(Dispatchers.IO) {
             val wav = AudioUtil.encodeWav(samples, sampleRate)
             val lang = id.notula.app.core.LangCodes.cloudCode(language) ?: "multi"
-            val url = "https://api.deepgram.com/v1/listen" +
-                "?model=$model&smart_format=true&punctuate=true&language=$lang"
+            val url = "https://api.deepgram.com/v1/listen".toHttpUrlOrNull()!!
+                .newBuilder()
+                .addQueryParameter("model", model.trim())
+                .addQueryParameter("smart_format", "true")
+                .addQueryParameter("punctuate", "true")
+                .addQueryParameter("language", lang)
+                .build()
 
             val req = Request.Builder()
                 .url(url)
-                .header("Authorization", "Token $apiKey")
+                .header("Authorization", "Token ${apiKey.trim()}")
                 .post(wav.toRequestBody("audio/wav".toMediaType()))
                 .build()
 
-            Http.client.newCall(req).execute().use { res ->
+            Http.client.newCall(req).await().use { res ->
                 val text = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 val root = JSONObject(text)

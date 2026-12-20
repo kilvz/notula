@@ -118,17 +118,24 @@ class PrefsStore(context: Context) {
         )
     }
 
+    private val writeLock = Any()
+
     fun update(block: (Prefs) -> Prefs) {
-        val next = block(_state.value)
-        if (next == _state.value) return
-        persist(next)
+        val next = synchronized(writeLock) {
+            val prev = _state.value
+            val updated = block(prev)
+            if (updated == prev) return
+            persist(updated, keysChanged = updated.keys != prev.keys)
+            _state.value = updated
+            updated
+        }
         // Bahasa tampilan dari pengaturan bahasa aplikasi sendiri.
         UiStrings.syncLanguage(next.uiLanguage)
-        _state.value = next
     }
 
-    private fun persist(p: Prefs) {
-        val encKeys = KeystoreCrypto.encryptKeys(p.keys)
+    private fun persist(p: Prefs, keysChanged: Boolean = true) {
+        val encKeys = if (keysChanged) KeystoreCrypto.encryptKeys(p.keys) else null
+        val clearKeys = keysChanged && p.keys.values.all { it.isBlank() }
         sp.edit().apply {
             putString("engine", p.engine.name)
             putString("language", p.language)
@@ -188,13 +195,18 @@ class PrefsStore(context: Context) {
             Engine.entries.forEach { e ->
                 putString("model_${e.name}", p.models[e.name] ?: "")
             }
-            if (encKeys != null) {
-                // Enkripsi berhasil: simpan ciphertext dan buang sisa plaintext.
-                putString("keys_enc_v2", encKeys)
-                Engine.entries.forEach { e -> remove("key_${e.name}") }
+            if (keysChanged) {
+                if (clearKeys) {
+                    remove("keys_enc_v2")
+                    Engine.entries.forEach { e -> remove("key_${e.name}") }
+                } else if (encKeys != null) {
+                    // Enkripsi berhasil: simpan ciphertext dan buang sisa plaintext.
+                    putString("keys_enc_v2", encKeys)
+                    Engine.entries.forEach { e -> remove("key_${e.name}") }
+                }
+                // Bila enkripsi gagal: JANGAN pernah menulis kunci API dalam
+                // plaintext. Ciphertext lama dipertahankan apa adanya.
             }
-            // Bila enkripsi gagal: JANGAN pernah menulis kunci API dalam
-            // plaintext. Ciphertext lama dipertahankan apa adanya.
         }.apply()
     }
 
@@ -202,10 +214,12 @@ class PrefsStore(context: Context) {
     fun setModel(engine: Engine, model: String) = update { it.copy(models = it.models + (engine.name to model.trim())) }
 
     fun isConfigured(engine: Engine): Boolean = when {
-        engine == Engine.LOCAL -> prefs.customModelPath != null || modelPath(engine) != null
+        engine == Engine.LOCAL -> modelPath(engine) != null
         engine == Engine.QWEN -> QwenManager.isInstalled(AppCtx.get())
         engine == Engine.ANDROID -> true
-        engine == Engine.CUSTOM -> prefs.customBaseUrl.isNotBlank() && prefs.keyOf(engine).isNotBlank()
+        engine == Engine.CUSTOM ->
+            id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl) &&
+                prefs.keyOf(engine).isNotBlank()
         else -> prefs.keyOf(engine).isNotBlank()
     }
 
@@ -280,7 +294,7 @@ object LocalModels {
         if (file == null || !file.exists()) return false
         val model = byId(id) ?: return file.length() > 5_000_000
         if (model.bytes <= 0) return file.length() > 5_000_000
-        return file.length() >= (model.bytes * 0.98).toLong()
+        return file.length() == model.bytes
     }
 
     /** Model lokal terbaik menurut profil perangkat (SoC, RAM, core, kelas performa). */
@@ -298,7 +312,7 @@ object LocalModels {
         if (ModelPaths.isSafMode()) {
             val len = ModelPaths.safLength(ctx, model.file)
             if (len <= 0) return false
-            return if (model.bytes > 0) len >= (model.bytes * 0.98).toLong() else len > 5_000_000
+            return if (model.bytes > 0) len == model.bytes else len > 5_000_000
         }
         return isComplete(fileFor(ctx, id), id)
     }

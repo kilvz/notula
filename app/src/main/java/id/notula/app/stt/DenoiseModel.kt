@@ -150,6 +150,7 @@ object DenoiseModel {
     /** Naik setiap download/cancel; run lama tidak boleh menimpa progres baru. */
     private val generation = AtomicInteger(0)
     private val activeCall = AtomicReference<Call?>(null)
+    private val lock = Any()
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -213,29 +214,33 @@ object DenoiseModel {
             _progress.value = Progress(active = false, error = UiStrings.s366)
             return
         }
-        val prev = job
-        if (prev?.isActive == true && _progress.value.active) return
         val sp = spec(modelId)
-        val gen = generation.incrementAndGet()
         val appCtx = ctx.applicationContext
-        job = scope.launch {
-            // Unduhan lama yang sedang dibatalkan harus benar-benar berhenti
-            // dulu (blocking I/O: hash/ekstrak) sebelum run baru menyentuh
-            // .part yang sama — dulu cancel() mengosongkan job sehingga dua
-            // run bisa menulis berkas yang sama bersamaan.
-            prev?.join()
-            if (gen == generation.get()) run(appCtx, sp, gen)
+        synchronized(lock) {
+            val prev = job
+            if (prev?.isActive == true && _progress.value.active) return
+            val gen = generation.incrementAndGet()
+            _progress.value = Progress(active = true, modelId = sp.id, total = sp.totalBytes)
+            job = scope.launch {
+                // Unduhan lama yang sedang dibatalkan harus benar-benar berhenti
+                // dulu (blocking I/O: hash/ekstrak) sebelum run baru menyentuh
+                // .part yang sama.
+                runCatching { prev?.join() }
+                if (gen == generation.get()) run(appCtx, sp, gen)
+            }
         }
     }
 
     fun cancel() {
-        generation.incrementAndGet()
-        runCatching { activeCall.get()?.cancel() }
-        job?.cancel()
-        // job TIDAK dikosongkan di sini: referensinya dipakai download()
-        // berikutnya untuk menunggu run lama benar-benar berhenti.
-        if (_progress.value.active) {
-            _progress.value = Progress()
+        synchronized(lock) {
+            generation.incrementAndGet()
+            runCatching { activeCall.get()?.cancel() }
+            job?.cancel()
+            // job TIDAK dikosongkan di sini: referensinya dipakai download()
+            // berikutnya untuk menunggu run lama benar-benar berhenti.
+            if (_progress.value.active) {
+                _progress.value = Progress()
+            }
         }
     }
 
@@ -251,9 +256,11 @@ object DenoiseModel {
     private fun requireSpace(dir: File, need: Long) {
         if (need <= 0) return
         dir.mkdirs()
+        if (!dir.exists()) return
         val free = dir.usableSpace
-        if (free > 0 && free < need) {
-            error(UiText.notEnoughStorageMb(need / 1024 / 1024))
+        if (free < need) {
+            val mb = ((need + 1024L * 1024L - 1L) / (1024L * 1024L)).coerceAtLeast(1L)
+            error(UiText.notEnoughStorageMb(mb))
         }
     }
 
@@ -304,13 +311,32 @@ object DenoiseModel {
 
     private fun runArchive(ctx: Context, sp: Spec, archive: ArchiveSpec, gen: Int) {
         val total = sp.totalBytes
-        // Sudah terpasang utuh di SAF? Jangan unduh arsip lagi.
+        // Sudah terpasang utuh (SAF atau lokal, termasuk salin ke SAF)? Jangan unduh lagi.
         if (ModelPaths.isSafMode() &&
             archive.entries.all { safValid(ctx, it.rel, it.size, it.sha256) }
         ) {
             return
         }
-        val part = File(ModelPaths.target(ctx, "enhance/.voxlock.tar.bz2.part").absolutePath)
+        var allLocalReady = true
+        for (e in archive.entries) {
+            val target = ModelPaths.target(ctx, e.rel)
+            if (target.isFile && target.length() == e.size &&
+                ModelPaths.fileMatchesSha(target, e.sha256)
+            ) {
+                if (ModelPaths.isSafMode() && !safValid(ctx, e.rel, e.size, e.sha256)) {
+                    if (!ModelPaths.copyToSaf(ctx, e.rel, target)) {
+                        allLocalReady = false
+                        break
+                    }
+                    runCatching { target.delete() }
+                }
+            } else {
+                allLocalReady = false
+                break
+            }
+        }
+        if (allLocalReady) return
+        val part = File(ModelPaths.target(ctx, "enhance/.${sp.id}.tar.bz2.part").absolutePath)
         part.parentFile?.mkdirs()
         if (part.isFile && part.length() == archive.size) {
             // Arsip sudah lengkap (mis. unduhan dibatalkan saat mengekstrak):
@@ -488,9 +514,9 @@ object DenoiseModel {
     ) {
         val wanted = archive.entries.associateBy { it.sourceName }
         val found = HashMap<String, ArchiveEntry>()
-        TarArchiveInputStream(
-            BZip2CompressorInputStream(archiveFile.inputStream().buffered())
-        ).use { tar ->
+        archiveFile.inputStream().buffered().use { raw ->
+        BZip2CompressorInputStream(raw).use { bz2 ->
+        TarArchiveInputStream(bz2).use { tar ->
             while (true) {
                 checkCancelled(gen)
                 val entry = tar.nextEntry ?: break
@@ -539,6 +565,8 @@ object DenoiseModel {
                 }
                 found[entry.name] = want
             }
+        }
+        }
         }
         if (found.size != archive.entries.size) error(UiText.denoiseArchiveIncomplete)
     }

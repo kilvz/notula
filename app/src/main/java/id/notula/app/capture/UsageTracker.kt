@@ -29,67 +29,76 @@ object UsageTracker {
     private val lastSeenPkg = AtomicReference<String?>(null)
 
     @Volatile private var lastRegisterAt = 0L
+    @Volatile private var lastPollAt = 0L
+    @Volatile private var lastQueryAt = 0L
+
+    private fun appOpsAllowed(context: Context): Boolean = runCatching {
+        val ops = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ops.unsafeCheckOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            ops.checkOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            )
+        }
+        mode == AppOpsManager.MODE_ALLOWED
+    }.getOrDefault(false)
 
     fun hasAccess(context: Context): Boolean {
-        // Satu-satunya cara aplikasi bisa muncul di halaman "App usage data"
+        val allowed = appOpsAllowed(context)
+        // Satu-satunya cara aplikasi muncul di halaman "App usage data"
         // sistem adalah dengan pernah memanggil queryUsageStats/queryEvents.
-        // Tanpa panggilan itu pengguna tidak bisa menemukan Notula untuk
-        // memberikan izin (bug chicken-and-egg). Panggil ringan berkala.
-        val now = System.currentTimeMillis()
-        if (now - lastRegisterAt > 30_000L) {
-            lastRegisterAt = now
-            runCatching {
-                val usm = context.getSystemService(Context.USAGE_STATS_SERVICE)
-                    as? UsageStatsManager
-                // Panggilan ringan saja untuk registrasi; jangan iterasi
-                // seluruh event (mahal, dan hasilnya hanya untuk log).
-                usm?.queryUsageStats(
-                    UsageStatsManager.INTERVAL_DAILY,
-                    now - 24 * 60 * 60 * 1000L,
-                    now
-                )
-                usm?.queryEvents(now - 60_000L, now)
+        // Lakukan hanya bila izin BELUM diberikan (workaround chicken-and-egg).
+        if (!allowed) {
+            val now = System.currentTimeMillis()
+            if (now - lastRegisterAt > 30_000L) {
+                lastRegisterAt = now
+                runCatching {
+                    val usm = context.getSystemService(Context.USAGE_STATS_SERVICE)
+                        as? UsageStatsManager
+                    usm?.queryUsageStats(
+                        UsageStatsManager.INTERVAL_DAILY,
+                        now - 24 * 60 * 60 * 1000L,
+                        now
+                    )
+                    usm?.queryEvents(now - 60_000L, now)
+                }
             }
         }
-        return runCatching {
-            val ops = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-            // checkOpNoThrow deprecated sejak API 29.
-            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ops.unsafeCheckOpNoThrow(
-                    AppOpsManager.OPSTR_GET_USAGE_STATS,
-                    Process.myUid(),
-                    context.packageName
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                ops.checkOpNoThrow(
-                    AppOpsManager.OPSTR_GET_USAGE_STATS,
-                    Process.myUid(),
-                    context.packageName
-                )
-            }
-            mode == AppOpsManager.MODE_ALLOWED
-        }.getOrDefault(false)
+        return allowed
     }
 
     fun currentPackage(context: Context): String? {
-        // hasAccess() sekaligus memicu query registrasi berkala. Bila izin
-        // belum diberikan, queryEvents memang kosong: jangan pura-pura tahu
-        // paket foreground (pemanggil memperlakukan null sebagai "tidak tahu").
-        if (!hasAccess(context)) return null
-        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE)
-            as? UsageStatsManager ?: return null
+        if (!hasAccess(context)) {
+            lastSeenPkg.set(null)
+            return null
+        }
         val now = System.currentTimeMillis()
-        // Jendela 2 jam: sesi rapat/video panjang tanpa pindah activity
-        // tidak lagi kehilangan deteksi setelah 10 menit.
-        val events = runCatching { usm.queryEvents(now - 2 * 60 * 60 * 1000L, now) }
+        val prev = lastPollAt
+        if (prev > 0L && now - prev < 750L) return lastSeenPkg.get()
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE)
+            as? UsageStatsManager ?: return lastSeenPkg.get()
+        val from = if (lastQueryAt > 0L) (lastQueryAt - 2_000L).coerceAtLeast(0L)
+            else now - 2 * 60 * 60 * 1000L
+        lastPollAt = now
+        lastQueryAt = now
+        val events = runCatching { usm.queryEvents(from, now) }
             .getOrNull() ?: return lastSeenPkg.get()
         val ev = UsageEvents.Event()
         var pkg: String? = null
         while (events.hasNextEvent()) {
             events.getNextEvent(ev)
             if (ev.eventType == UsageEvents.Event.ACTIVITY_RESUMED &&
-                ev.packageName != context.packageName
+                ev.packageName != null &&
+                ev.packageName != context.packageName &&
+                ev.packageName != "com.android.systemui"
             ) {
                 pkg = ev.packageName
             }

@@ -28,8 +28,8 @@ class NotulaApp : Application() {
         // profil suara berurutan dalam satu Deferred, jadi tidak balapan;
         // pemanggil lain bisa menunggu initJob bila perlu.
         initJob = appScope.async {
-            migrateToPublicOnce(applicationContext)
             runCatching { History.voices.load() }
+            migrateToPublicOnce(applicationContext)
         }
     }
 

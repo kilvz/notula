@@ -43,38 +43,37 @@ class SpeakerIdentifier(context: Context) : Closeable {
 
     private val appCtx = context.applicationContext
 
-    private val modelHandle: id.notula.app.core.ModelPaths.NativeHandle? = try {
-        if (SpeakerModel.file(appCtx) == null && !id.notula.app.core.ModelPaths.isSafMode()) {
-            null
-        } else {
-            id.notula.app.core.ModelPaths.openNative(appCtx, SpeakerModel.REL)
-        }
-    } catch (e: Exception) {
-        debugLog("SpeakerId") { "buka model gagal: ${e.message}" }
-        null
-    }
-
-    private val extractor: SpeakerEmbeddingExtractor? = try {
-        val modelPath = modelHandle?.path
-            ?: SpeakerModel.file(appCtx)?.absolutePath
-        if (modelPath == null) null else SpeakerEmbeddingExtractor(
-            config = SpeakerEmbeddingExtractorConfig(
-                model = modelPath,
-                numThreads = 1,
-                debug = false,
-                provider = "cpu"
-            )
-        )
-    } catch (e: Exception) {
-        debugLog("SpeakerId") { "buat extractor gagal: ${e.message}" }
-        null
-    }
+    private var modelHandle: id.notula.app.core.ModelPaths.NativeHandle? = null
+    private var extractor: SpeakerEmbeddingExtractor? = null
 
     init {
-        // Extractor gagal dibuat: FD model tidak boleh tertahan/bocor
-        // menunggu close() yang mungkin tidak pernah dipanggil.
-        if (extractor == null) {
-            try { modelHandle?.close() } catch (e: Exception) { /* abaikan */ }
+        if (SpeakerModel.installed(appCtx)) {
+            var opened: id.notula.app.core.ModelPaths.NativeHandle? = null
+            try {
+                opened = id.notula.app.core.ModelPaths.openNative(
+                    appCtx, SpeakerModel.REL,
+                    expectedSha256 = SpeakerModel.SHA256,
+                    expectedSize = SpeakerModel.SIZE
+                )
+                modelHandle = opened
+                val modelPath = opened?.path ?: SpeakerModel.file(appCtx)?.absolutePath
+                if (modelPath != null) {
+                    extractor = SpeakerEmbeddingExtractor(
+                        config = SpeakerEmbeddingExtractorConfig(
+                            model = modelPath,
+                            numThreads = 1,
+                            debug = false,
+                            provider = "cpu"
+                        )
+                    )
+                }
+            } catch (t: Throwable) {
+                debugLog("SpeakerId") { "buka/buat model gagal: ${t.message}" }
+                runCatching { extractor?.release() }
+                runCatching { opened?.close() }
+                extractor = null
+                modelHandle = null
+            }
         }
     }
 
@@ -90,25 +89,21 @@ class SpeakerIdentifier(context: Context) : Closeable {
      */
     fun identify(pcm: FloatArray): SpeakerGuess {
         lock.lock()
-        val result = try {
-            if (closed) SpeakerGuess(profile = null, gender = null, emb = null)
+        try {
+            return if (closed) SpeakerGuess(profile = null, gender = null, emb = null)
             else identifyLocked(pcm)
         } finally {
             lock.unlock()
-        }
-        // Bila sesi dihentikan saat analisis berjalan, bebaskan model di
-        // sini (close() tidak boleh menunggu/membebaskan di tengah pakai).
-        // Pemeriksaan SETELAH unlock menutup race: close() yang menulis
-        // closed=true lalu gagal tryLock pasti terlihat di sini; close()
-        // yang menulis setelah pemeriksaan ini pasti berhasil tryLock.
-        if (closed && lock.tryLock()) {
-            try {
-                freeLocked()
-            } finally {
-                lock.unlock()
+            // Bila sesi dihentikan saat analisis berjalan (termasuk saat
+            // exception/OOM), bebaskan model di sini juga.
+            if (closed && lock.tryLock()) {
+                try {
+                    freeLocked()
+                } finally {
+                    lock.unlock()
+                }
             }
         }
-        return result
     }
 
     private fun identifyLocked(pcm: FloatArray): SpeakerGuess {
@@ -168,8 +163,8 @@ class SpeakerIdentifier(context: Context) : Closeable {
     private fun freeLocked() {
         if (freed) return
         freed = true
-        try { extractor?.release() } catch (e: Exception) { /* abaikan */ }
-        try { modelHandle?.close() } catch (e: Exception) { /* abaikan */ }
+        try { extractor?.release() } catch (t: Throwable) { /* abaikan */ }
+        try { modelHandle?.close() } catch (t: Throwable) { /* abaikan */ }
     }
 
     companion object {
@@ -212,6 +207,7 @@ class SpeakerIdentifier(context: Context) : Closeable {
                     if (energy0 > 1e-9) {
                         var bestLag = 0
                         var bestNorm = 0.0
+                        val rs = DoubleArray(maxLag - minLag + 1)
                         for (lag in minLag..maxLag) {
                             var corr = 0.0
                             var normA = 0.0
@@ -225,20 +221,29 @@ class SpeakerIdentifier(context: Context) : Closeable {
                                 normL += b * b
                                 k++
                             }
-                            // normA dihitung atas rentang yang sama dengan
-                            // corr/normL; memakai energi frame penuh menekan
-                            // korelasi lag besar (suara pria) secara sistematis.
                             val denom = sqrt(normA * normL)
-                            if (denom > 1e-9) {
-                                val r = corr / denom
-                                if (r > bestNorm) {
-                                    bestNorm = r
-                                    bestLag = lag
-                                }
+                            val r = if (denom > 1e-9) corr / denom else 0.0
+                            rs[lag - minLag] = r
+                            if (r > bestNorm) {
+                                bestNorm = r
+                                bestLag = lag
                             }
                         }
                         if (bestNorm >= 0.40 && bestLag > 0) {
-                            val f0 = rate.toFloat() / bestLag
+                            // Pilih puncak lokal pertama yang >= 90% puncak
+                            // global untuk mencegah octave-halving (2T).
+                            var chosen = bestLag
+                            val floor = maxOf(0.40, bestNorm * 0.9)
+                            for (idx in rs.indices) {
+                                val r = rs[idx]
+                                val prev = if (idx > 0) rs[idx - 1] else -1.0
+                                val next = if (idx + 1 < rs.size) rs[idx + 1] else -1.0
+                                if (r >= floor && r >= prev && r >= next) {
+                                    chosen = minLag + idx
+                                    break
+                                }
+                            }
+                            val f0 = rate.toFloat() / chosen
                             if (f0 in 70f..350f) f0s += f0
                         }
                     }
@@ -254,10 +259,7 @@ class SpeakerIdentifier(context: Context) : Closeable {
             return when {
                 finalF0 < 155f -> "M"
                 finalF0 > 185f -> "W"
-                else -> {
-                    val mean = stable.average().toFloat()
-                    if (mean < 170f) "M" else "W"
-                }
+                else -> null
             }
         }
     }

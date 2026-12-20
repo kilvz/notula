@@ -10,7 +10,8 @@ class OnlineSpeechDenoiser(
     assetManager: AssetManager? = null,
     config: OnlineSpeechDenoiserConfig,
 ) {
-    private var ptr: Long
+    @Volatile private var ptr: Long
+    private val lock = Any()
 
     init {
         ptr = if (assetManager != null) {
@@ -23,26 +24,34 @@ class OnlineSpeechDenoiser(
         }
     }
 
+    private fun handle(): Long = ptr.also {
+        check(it != 0L) { "OnlineSpeechDenoiser already released" }
+    }
+
+    @Synchronized
     protected fun finalize() {
-        if (ptr != 0L) {
-            delete(ptr)
+        val p = ptr
+        if (p != 0L) {
             ptr = 0
+            delete(p)
         }
     }
 
     fun release() = finalize()
 
-    fun run(samples: FloatArray, sampleRate: Int) = run(ptr, samples, sampleRate)
+    fun run(samples: FloatArray, sampleRate: Int) = synchronized(lock) {
+        run(handle(), samples, sampleRate)
+    }
 
-    fun flush() = flush(ptr)
+    fun flush() = synchronized(lock) { flush(handle()) }
 
-    fun reset() = reset(ptr)
+    fun reset() = synchronized(lock) { reset(handle()) }
 
     val sampleRate
-      get() = getSampleRate(ptr)
+      get() = synchronized(lock) { getSampleRate(handle()) }
 
     val frameShiftInSamples
-      get() = getFrameShiftInSamples(ptr)
+      get() = synchronized(lock) { getFrameShiftInSamples(handle()) }
 
     private external fun newFromAsset(
         assetManager: AssetManager,

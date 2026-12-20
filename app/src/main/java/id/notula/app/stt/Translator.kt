@@ -6,6 +6,8 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
 import id.notula.app.core.Prefs
+import com.google.mlkit.nl.translate.TranslateLanguage as MLTranslateLanguage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -39,15 +41,26 @@ object Translator {
         .build()
 
     private val NON_LATIN = Regex(
-        "[\\u0400-\\u04FF\\u4E00-\\u9FFF\\u3040-\\u30FF\\uAC00-\\uD7AF" +
-            "\\u0600-\\u06FF\\u0E00-\\u0E7F\\u0900-\\u097F\\u0590-\\u05FF]"
+        "[\\u0400-\\u04FF\\u4E00-\\u9FFF\\u3400-\\u4DBF\\u3040-\\u30FF\\uAC00-\\uD7AF" +
+            "\\u0600-\\u06FF\\u0E00-\\u0E7F\\u0900-\\u097F\\u0590-\\u05FF" +
+            "\\u0370-\\u03FF\\u0980-\\u09FF\\u0B80-\\u0BFF\\u1000-\\u109F" +
+            "\\u1780-\\u17FF\\u0E80-\\u0EFF\\u10A0-\\u10FF\\u0530-\\u058F]"
     )
 
     fun targetLabel(code: String): String = when (code) {
         "id" -> "Indonesia"
         "en" -> "English"
         "ms" -> "Melayu"
-        else -> "Indonesia"
+        else -> runCatching {
+            java.util.Locale.forLanguageTag(code).getDisplayLanguage(java.util.Locale.ENGLISH)
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: code
+    }
+
+    /** Tutup semua client ML Kit yang di-cache (mis. saat aplikasi keluar). */
+    @Synchronized
+    fun close() {
+        cache.values.forEach { runCatching { it.close() } }
+        cache.clear()
     }
 
     fun needsTranslation(text: String, prefs: Prefs): Boolean {
@@ -68,23 +81,32 @@ object Translator {
         if (prefs.translationEngine == "google") return text
 
         return withContext(Dispatchers.Default) {
-            runCatching {
+            try {
                 withTimeoutOrNull(20_000) { translateOnDevice(text, target) }
-            }.getOrNull()?.takeIf { it.isNotBlank() } ?: text
+                    ?.takeIf { it.isNotBlank() } ?: text
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                text
+            }
         }
     }
 
     /** Google Translate gratis (tanpa API key); butuh internet. */
     private suspend fun googleTranslate(text: String, targetCode: String): String? =
         withContext(Dispatchers.IO) {
-            runCatching {
+            try {
+                val tl = URLEncoder.encode(targetCode.trim(), "UTF-8")
                 val url = "https://translate.googleapis.com/translate_a/single" +
-                    "?client=gtx&sl=auto&tl=$targetCode&dt=t&q=" + URLEncoder.encode(text, "UTF-8")
+                    "?client=gtx&sl=auto&tl=$tl&dt=t&q=" + URLEncoder.encode(text, "UTF-8")
                 val req = Request.Builder().url(url)
                     .header("User-Agent", "Mozilla/5.0 (Android) Notula")
                     .build()
-                http.newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) return@use null
+                http.newCall(req).await().use { res ->
+                    if (!res.isSuccessful) {
+                        debugLog("Translator") { "google translate HTTP ${res.code}" }
+                        return@use null
+                    }
                     val body = res.body?.string().orEmpty()
                     val root = JSONArray(body)
                     val segs = root.optJSONArray(0) ?: return@use null
@@ -92,16 +114,22 @@ object Translator {
                     for (i in 0 until segs.length()) {
                         val seg = segs.optJSONArray(i) ?: continue
                         val part = seg.optString(0)
-                        if (part.isNotBlank()) sb.append(part)
+                        if (part.isNotEmpty()) sb.append(part)
                     }
                     sb.toString().trim().takeIf { it.isNotBlank() }
                 }
-            }.getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                debugLog("Translator") { "google translate gagal: ${t.message}" }
+                null
+            }
         }
 
     private suspend fun translateOnDevice(text: String, targetCode: String): String? {
         val target = TranslateLanguage.fromLanguageTag(targetCode) ?: return null
-        // Prioritaskan aksara: teks pendek sering salah dideteksi sebagai "id/en".
+        // Prioritaskan aksara yang khas (kana/hangul/thai/ibrani); untuk
+        // aksara bersama (Cyrillic/Arabic/Devanagari/Han) pakai ML Kit ID.
         val scriptTag = guessScriptLanguage(text)
         val sourceTag = scriptTag ?: detectLanguage(text) ?: return null
         val source = TranslateLanguage.fromLanguageTag(sourceTag) ?: return null
@@ -117,26 +145,32 @@ object Translator {
             )
         }
         // Unduh model sekali saja; setelah itu berjalan offline.
-        translator.downloadModelIfNeeded().await()
+        val conditions = com.google.mlkit.common.model.DownloadConditions.Builder().build()
+        translator.downloadModelIfNeeded(conditions).await()
         val result = translator.translate(text).await()
         return result.trim()
     }
 
     private fun guessScriptLanguage(text: String): String? {
+        var hasHiraganaKatakana = false
+        var hasHangul = false
+        var hasThai = false
+        var hasHebrew = false
         for (ch in text) {
             val c = ch.code
-            return when (c) {
-                in 0x4E00..0x9FFF -> "zh"
-                in 0x3040..0x30FF -> "ja"
-                in 0xAC00..0xD7AF -> "ko"
-                in 0x0400..0x04FF -> "ru"
-                in 0x0600..0x06FF -> "ar"
-                in 0x0E00..0x0E7F -> "th"
-                in 0x0900..0x097F -> "hi"
-                in 0x0590..0x05FF -> "he"
-                else -> continue
+            when (c) {
+                in 0x3040..0x30FF -> hasHiraganaKatakana = true
+                in 0xAC00..0xD7AF -> hasHangul = true
+                in 0x0E00..0x0E7F -> hasThai = true
+                in 0x0590..0x05FF -> hasHebrew = true
             }
         }
+        // Kanji + kana = Jepang; jangan menunggu pemeriksaan karakter pertama.
+        if (hasHiraganaKatakana) return "ja"
+        if (hasHangul) return "ko"
+        if (hasThai) return "th"
+        if (hasHebrew) return "he"
+        // Aksara Han saja, atau aksara bersama lain: biarkan ML Kit mendeteksi.
         return null
     }
 

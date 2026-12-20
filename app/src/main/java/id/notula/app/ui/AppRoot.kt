@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -81,6 +82,7 @@ import id.notula.app.ui.theme.TextLow
 import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -105,6 +107,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     var pendingStart by rememberSaveable { mutableStateOf(false) }
     var pendingOverlayAutoStart by rememberSaveable { mutableStateOf(false) }
     var starting by remember { mutableStateOf(false) }
+    var importingModel by remember { mutableStateOf(false) }
     val overlayActive by OverlayState.active.collectAsStateWithLifecycle()
     var overlayPermitted by remember { mutableStateOf(Settings.canDrawOverlays(ctx)) }
     var permTick by remember { mutableStateOf(0) }
@@ -166,7 +169,6 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             History.store.load()
-            Tracker.setEnabled(Tracker.isServiceEnabled(ctx.applicationContext))
         }
     }
 
@@ -266,8 +268,12 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     fun engineReady(engine: Engine = prefs.engine): Boolean = when (engine) {
         Engine.LOCAL -> History.prefs.modelPath(Engine.LOCAL) != null
         Engine.QWEN -> QwenManager.isInstalled(ctx)
-        Engine.ANDROID -> true
-        Engine.CUSTOM -> prefs.customBaseUrl.isNotBlank() && prefs.keyOf(Engine.CUSTOM).isNotBlank()
+        Engine.ANDROID -> runCatching {
+            android.speech.SpeechRecognizer.isRecognitionAvailable(ctx)
+        }.getOrDefault(false)
+        Engine.CUSTOM ->
+            id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl) &&
+                prefs.keyOf(Engine.CUSTOM).isNotBlank()
         else -> prefs.keyOf(engine).isNotBlank()
     }
 
@@ -323,12 +329,22 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
-        if (grants[Manifest.permission.RECORD_AUDIO] == true) launchCapture()
+        permTick++
+        // Bila hanya POST_NOTIFICATIONS yang diminta, grants tidak memuat
+        // RECORD_AUDIO; cek izin sebenarnya, jangan peta hasil request.
+        val micOk = grants[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (micOk) launchCapture()
         else toast(UiStrings.s122)
     }
 
     fun start() {
         if (starting) return
+        if (FileJob.state.value.active) {
+            toast(UiStrings.s365)
+            return
+        }
         starting = true
         val prefsSnapshot = prefs
         FileJob.clear()
@@ -341,10 +357,10 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                     val resolved = EngineResolver.resolve(ctx, prefsSnapshot)
                     resolved to engineReady(resolved.engine)
                 }
-                if (choice.engine == prefsSnapshot.engine && !ready) {
+                if (!ready) {
                     tab = TAB_SETTINGS
                     toast(
-                        when (prefsSnapshot.engine) {
+                        choice.message ?: when (prefsSnapshot.engine) {
                             Engine.LOCAL -> UiStrings.s323
                             Engine.QWEN -> UiStrings.s322
                             else -> UiText.fillApiKeyFirst(UiText.engineTitle(prefsSnapshot.engine))
@@ -392,14 +408,21 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val name = runCatching {
-            ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
-            }
-        }.getOrNull() ?: UiStrings.s336
-        FileJob.start(ctx, uri, name)
-        tab = TAB_LIVE
+        scope.launch {
+            val name = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.query(
+                        uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                        null, null, null
+                    )?.use { c ->
+                        val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+                    }
+                }.getOrNull()
+            } ?: UiStrings.s336
+            FileJob.start(ctx, uri, name)
+            tab = TAB_LIVE
+        }
     }
 
     fun importAudio() {
@@ -421,76 +444,91 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        if (importingModel) {
+            toast(UiText.busyWaiting)
+            return@rememberLauncherForActivityResult
+        }
+        importingModel = true
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val dir = File(ctx.filesDir, "models").apply { mkdirs() }
-                    val stamp = System.currentTimeMillis()
-                    val tmp = File(dir, "custom-$stamp.bin.tmp")
-                    val target = File(dir, "custom-$stamp.bin")
-                    var committed = false
-                    try {
-                        // Cek ruang bebas dulu bila ukuran sumber diketahui.
-                        val sourceSize = runCatching {
-                            ctx.contentResolver.query(
-                                uri,
-                                arrayOf(android.provider.OpenableColumns.SIZE),
-                                null, null, null
-                            )?.use { c ->
-                                val idx = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
-                                if (idx >= 0 && c.moveToFirst() && !c.isNull(idx)) c.getLong(idx) else -1L
-                            } ?: -1L
-                        }.getOrDefault(-1L)
-                        val free = StatFs(dir.absolutePath).availableBytes
-                        if (sourceSize > 0 && free < sourceSize) {
-                            error(
-                                if (UiStrings.isEnglish) "Not enough free storage for this model"
-                                else "Ruang penyimpanan tidak cukup untuk model ini"
-                            )
-                        }
-                        val input = ctx.contentResolver.openInputStream(uri)
-                            ?: error(UiStrings.s087)
-                        input.use { stream ->
-                            tmp.outputStream().use { out -> stream.copyTo(out) }
-                        }
-                        if (tmp.length() < 1_000_000) error(UiStrings.s045)
-                        // Header GGML (whisper.cpp, termasuk varian ggjt dan
-                        // urutan byte little-endian) atau GGUF.
-                        val header = ByteArray(4)
-                        val read = tmp.inputStream().use { it.read(header) }
-                        val magic = if (read == 4) String(header, Charsets.US_ASCII) else ""
-                        if (magic !in setOf("GGUF", "ggml", "lmgg", "ggjt", "tjgg")) {
-                            error(
-                                if (UiStrings.isEnglish) "Not a GGML/GGUF model file"
-                                else "Bukan berkas model GGML/GGUF"
-                            )
-                        }
-                        if (!tmp.renameTo(target)) error(UiStrings.s087)
-                        committed = true
-                        // Bersihkan model kustom lama + sisa .tmp impor gagal.
-                        dir.listFiles()?.forEach { old ->
-                            if (old != target &&
-                                (old.name.startsWith("custom-") &&
-                                    (old.name.endsWith(".bin") || old.name.endsWith(".bin.tmp")))
-                            ) {
-                                old.delete()
+                withContext(NonCancellable) {
+                    runCatching {
+                        val dir = File(ctx.filesDir, "models").apply { mkdirs() }
+                        val stamp = System.currentTimeMillis()
+                        val tmp = File(dir, "custom-$stamp.bin.tmp")
+                        val target = File(dir, "custom-$stamp.bin")
+                        var committed = false
+                        try {
+                            val sourceSize = runCatching {
+                                ctx.contentResolver.query(
+                                    uri,
+                                    arrayOf(android.provider.OpenableColumns.SIZE),
+                                    null, null, null
+                                )?.use { c ->
+                                    val idx = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                                    if (idx >= 0 && c.moveToFirst() && !c.isNull(idx)) c.getLong(idx) else -1L
+                                } ?: -1L
+                            }.getOrDefault(-1L)
+                            val free = StatFs(dir.absolutePath).availableBytes
+                            if (sourceSize > 0 && free < sourceSize) {
+                                error(
+                                    if (UiStrings.isEnglish) "Not enough free storage for this model"
+                                    else "Ruang penyimpanan tidak cukup untuk model ini"
+                                )
                             }
+                            val input = ctx.contentResolver.openInputStream(uri)
+                                ?: error(UiStrings.s087)
+                            input.use { stream ->
+                                // Baca 4 byte pertama dulu: tolak file non-model
+                                // sebelum menyalin seluruh isinya.
+                                val header = ByteArray(4)
+                                var got = 0
+                                while (got < 4) {
+                                    val n = stream.read(header, got, 4 - got)
+                                    if (n < 0) break
+                                    got += n
+                                }
+                                val magic = if (got == 4) String(header, Charsets.US_ASCII) else ""
+                                if (magic !in setOf("GGUF", "ggml", "lmgg", "ggjt", "tjgg",
+                                        "ggmf", "fmgg")) {
+                                    error(
+                                        if (UiStrings.isEnglish) "Not a GGML/GGUF model file"
+                                        else "Bukan berkas model GGML/GGUF"
+                                    )
+                                }
+                                tmp.outputStream().use { out ->
+                                    out.write(header)
+                                    stream.copyTo(out, 256 * 1024)
+                                }
+                            }
+                            if (tmp.length() < 1_000_000) error(UiStrings.s045)
+                            if (!tmp.renameTo(target)) error(UiStrings.s087)
+                            committed = true
+                            dir.listFiles()?.forEach { old ->
+                                if (old != target &&
+                                    (old.name.startsWith("custom-") &&
+                                        (old.name.endsWith(".bin") || old.name.endsWith(".bin.tmp")))
+                                ) {
+                                    old.delete()
+                                }
+                            }
+                            History.prefs.update {
+                                it.copy(
+                                    customModelPath = target.absolutePath,
+                                    localModelId = "custom",
+                                    autoModel = false,
+                                    engine = Engine.LOCAL
+                                )
+                            }
+                        } catch (e: Exception) {
+                            tmp.delete()
+                            if (!committed) target.delete()
+                            throw e
                         }
-                        History.prefs.update {
-                            it.copy(
-                                customModelPath = target.absolutePath,
-                                localModelId = "custom",
-                                autoModel = false,
-                                engine = Engine.LOCAL
-                            )
-                        }
-                    } catch (e: Exception) {
-                        tmp.delete()
-                        if (!committed) target.delete()
-                        throw e
                     }
                 }
             }
+            importingModel = false
             result.onSuccess { toast(UiStrings.s195) }
                 .onFailure { e ->
                     val detail = e.message?.takeIf { it.isNotBlank() }
@@ -500,7 +538,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     }
 
     fun pickCustomModel() {
-        if (id.notula.app.core.SessionGuard.isBusy()) {
+        if (id.notula.app.core.SessionGuard.isBusy() || importingModel) {
             toast(UiStrings.s107)
             return
         }
@@ -545,7 +583,12 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                         permTick = permTick,
 
                         onDownloadModel = {
-                            ModelManager.download(ctx, prefs.localModelId)
+                            val id = if (LocalModels.byId(prefs.localModelId) != null) {
+                                prefs.localModelId
+                            } else {
+                                LocalModels.recommended(ctx).id
+                            }
+                            ModelManager.download(ctx, id)
                             tab = TAB_SETTINGS
                         }
                     )
@@ -625,12 +668,13 @@ private fun BottomNav(current: Int, onSelect: (Int) -> Unit) {
                     .clip(RoundedCornerShape(15.dp))
                     .background(if (active) Violet.copy(alpha = 0.18f) else Color.Transparent)
                     .selectable(selected = active, role = Role.Tab) { onSelect(index) }
+                    .heightIn(min = 48.dp)
                     .padding(vertical = 10.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    icon, label,
+                    icon, if (active) null else label,
                     tint = if (active) VioletSoft else TextLow,
                     modifier = Modifier.size(19.dp)
                 )

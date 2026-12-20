@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +23,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -157,9 +160,12 @@ fun LiveScreen(
             when {
                 prefs.engine == Engine.LOCAL -> modelReady
                 prefs.engine == Engine.QWEN -> id.notula.app.stt.QwenManager.isInstalled(ctx)
-                prefs.engine == Engine.ANDROID -> true
+                prefs.engine == Engine.ANDROID -> runCatching {
+                    android.speech.SpeechRecognizer.isRecognitionAvailable(ctx)
+                }.getOrDefault(false)
                 prefs.engine == Engine.CUSTOM ->
-                    prefs.customBaseUrl.isNotBlank() && prefs.keyOf(Engine.CUSTOM).isNotBlank()
+                    id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl) &&
+                        prefs.keyOf(Engine.CUSTOM).isNotBlank()
                 else -> prefs.keyOf(prefs.engine).isNotBlank()
             }
         }
@@ -324,7 +330,13 @@ fun LiveScreen(
         Spacer(Modifier.height(12.dp))
 
         // ---------------------------------------------------------- warnings
-        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier
+                .heightIn(max = 180.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             if (!micGranted) {
                 InfoBanner(
                     title = UiStrings.s121,
@@ -398,14 +410,18 @@ fun LiveScreen(
                 InfoBanner(
                     title = UiStrings.s077,
                     body = UiText.linesSaved(lines.size),
-                    tone = Mint
+                    tone = Mint,
+                    actionLabel = UiStrings.s315,
+                    onAction = { id.notula.app.stt.FileJob.clear() }
                 )
             }
             if (fileJob.error != null && !fileJob.active) {
                 InfoBanner(
                     title = UiStrings.s085,
                     body = fileJob.error ?: "",
-                    tone = Coral
+                    tone = Coral,
+                    actionLabel = UiStrings.s315,
+                    onAction = { id.notula.app.stt.FileJob.clear() }
                 )
             }
             if (prefs.mode != CaptureMode.MIC && prefs.filterApps && prefs.selectedApps.isEmpty() &&
@@ -483,7 +499,6 @@ fun LiveScreen(
                     )
                 )
                 .padding(horizontal = 16.dp)
-                .navigationBarsPadding()
         ) {
             Row(
                 Modifier
@@ -495,10 +510,10 @@ fun LiveScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.weight(1f)) {
-                    LiveWaveform(active = running, error = status == CaptureStatus.ERROR)
+                    LiveWaveform(active = recording, error = status == CaptureStatus.ERROR)
                 }
                 Spacer(Modifier.width(12.dp))
-                LiveElapsed(running = running)
+                LiveElapsed(running = recording)
             }
 
             Row(
@@ -525,11 +540,14 @@ fun LiveScreen(
                                 trackColor = id.notula.app.ui.theme.Surface3,
                                 strokeWidth = 3.dp
                             )
-                            Text(
-                                if (fileJob.total > 0) "${(fileJob.done * 100 / fileJob.total).coerceIn(0, 100)}%"
-                                else "…",
-                                color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold
-                            )
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    if (fileJob.total > 0) "${(fileJob.done * 100 / fileJob.total).coerceIn(0, 100)}%"
+                                    else "…",
+                                    color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold
+                                )
+                                Text("✕", color = TextLow, fontSize = 11.sp)
+                            }
                         }
                     } else {
                         RecordButton(recording = running, busy = stopping) {
@@ -570,7 +588,11 @@ fun LiveScreen(
             onDismiss = { renameLine = null },
             onConfirm = { name ->
                 renameLine = null
-                scope.launch { runCatching { SpeakerActions.applyLive(line, name) } }
+                scope.launch {
+                    withContext(kotlinx.coroutines.NonCancellable) {
+                        runCatching { SpeakerActions.applyLive(line, name) }
+                    }
+                }
             }
         )
     }
@@ -588,8 +610,10 @@ fun LiveScreen(
                     } else {
                         confirmClear = false
                         scope.launch {
-                            withContext(Dispatchers.IO) { History.store.clearAllSync() }
-                            SessionBus.clearLines()
+                            withContext(kotlinx.coroutines.NonCancellable) {
+                                withContext(Dispatchers.IO) { History.store.clearAllSync() }
+                                SessionBus.clearLines()
+                            }
                         }
                     }
                 }) { Text(UiStrings.s099, color = Coral) }

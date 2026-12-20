@@ -6,24 +6,29 @@ package com.k2fsa.sherpa.onnx
  * jadi jangan pernah memakai OfflineStream untuk hasil createStream()
  * milik SpeakerEmbeddingExtractor.
  */
-class OnlineStream(var ptr: Long = 0) {
+class OnlineStream(@Volatile var ptr: Long = 0) {
+    private val lock = Any()
+    private fun handle(): Long = ptr.also { check(it != 0L) { "OnlineStream already released" } }
     init {
         require(ptr != 0L) { "Failed to create native OnlineStream" }
     }
 
-    fun acceptWaveform(samples: FloatArray, sampleRate: Int) =
-        acceptWaveform(ptr, samples, sampleRate)
+    fun acceptWaveform(samples: FloatArray, sampleRate: Int) = synchronized(lock) {
+        acceptWaveform(handle(), samples, sampleRate)
+    }
 
-    fun inputFinished() = inputFinished(ptr)
+    fun inputFinished() = synchronized(lock) { inputFinished(handle()) }
 
-    fun setOption(key: String, value: String) = setOption(ptr, key, value)
+    fun setOption(key: String, value: String) = synchronized(lock) { setOption(handle(), key, value) }
 
-    fun getOption(key: String): String = getOption(ptr, key)
+    fun getOption(key: String): String = synchronized(lock) { getOption(handle(), key) }
 
+    @Synchronized
     protected fun finalize() {
-        if (ptr != 0L) {
-            delete(ptr)
+        val p = ptr
+        if (p != 0L) {
             ptr = 0
+            delete(p)
         }
     }
 

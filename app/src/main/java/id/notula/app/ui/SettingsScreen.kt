@@ -138,7 +138,6 @@ fun SettingsScreen(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val a11yEnabled by Tracker.enabled.collectAsStateWithLifecycle()
     var confirmReset by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
     var showSpeakers by remember { mutableStateOf(false) }
@@ -162,8 +161,6 @@ fun SettingsScreen(
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
-
-    val a11yOn = a11yEnabled || remember(permRev) { Tracker.isServiceEnabled(ctx) }
 
     // Cek terpasang = I/O disk/SAF: di IO, hanya ulang saat model/status
     // unduhan/lokasi penyimpanan berubah (bukan tiap recomposition/progres).
@@ -469,7 +466,19 @@ fun SettingsScreen(
                                     if (active) Mint.copy(alpha = 0.5f) else Line.copy(alpha = 0.6f),
                                     RoundedCornerShape(10.dp)
                                 )
-                                .clickable { History.prefs.update { it.copy(outputLanguage = code) } }
+                                .clickable {
+                                    History.prefs.update {
+                                        it.copy(
+                                            outputLanguage = code,
+                                            translateTo = when (code) {
+                                                "en" -> "English"
+                                                "ms" -> "Melayu"
+                                                "id" -> "Indonesia"
+                                                else -> ""
+                                            }
+                                        )
+                                    }
+                                }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Text(
@@ -627,9 +636,7 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.ArrowOutward, null, tint = TextLow, modifier = Modifier.size(15.dp))
                     }
                     Spacer(Modifier.height(10.dp))
-                    val detectOn = remember(permRev, a11yOn) {
-                        if (BuildConfig.PLAY) UsageTracker.hasAccess(ctx) else a11yOn
-                    }
+                    val detectOn = remember(permRev) { UsageTracker.hasAccess(ctx) }
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -643,13 +650,7 @@ fun SettingsScreen(
                             .clickable {
                                 runCatching {
                                     ctx.startActivity(
-                                        Intent(
-                                            if (BuildConfig.PLAY) {
-                                                AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS
-                                            } else {
-                                                Settings.ACTION_ACCESSIBILITY_SETTINGS
-                                            }
-                                        )
+                                        Intent(AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS)
                                     )
                                 }
                             }
@@ -668,10 +669,7 @@ fun SettingsScreen(
                                 color = if (detectOn) Mint else Amber, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                if (detectOn) {
-                                    if (BuildConfig.PLAY) UiStrings.s007
-                                    else UiStrings.s151
-                                } else UiStrings.s209,
+                                if (detectOn) UiStrings.s007 else UiStrings.s209,
                                 color = TextLow, fontSize = 10.5.sp
                             )
                         }
@@ -701,17 +699,14 @@ fun SettingsScreen(
                     PackageManager.PERMISSION_GRANTED
                 val overlayOk = remember(permRev) { AndroidSettings.canDrawOverlays(ctx) }
                 val storageOk = remember(permRev) { ModelPaths.isPublicActive() }
-                val a11yOk = remember(permRev) { Tracker.isServiceEnabled(ctx) }
-                val usageOk = remember(permRev) {
-                    if (BuildConfig.PLAY) UsageTracker.hasAccess(ctx) else false
-                }
+                val usageOk = remember(permRev) { UsageTracker.hasAccess(ctx) }
 
                 PermissionRow(
                     title = UiText.microphone,
                     granted = micOk,
                     onAction = onRequestPermissions
                 )
-                PermissionRow(
+                if (Build.VERSION.SDK_INT >= 33) PermissionRow(
                     title = UiStrings.s208,
                     granted = notifOk,
                     onAction = onRequestPermissions
@@ -730,7 +725,7 @@ fun SettingsScreen(
                         }
                     }
                 )
-                if (!BuildConfig.PLAY) PermissionRow(
+                if (!BuildConfig.PLAY && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) PermissionRow(
                     title = UiStrings.s221,
                     granted = storageOk,
                     onAction = {
@@ -750,15 +745,6 @@ fun SettingsScreen(
                     onAction = {
                         runCatching {
                             ctx.startActivity(Intent(AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS))
-                        }
-                    }
-                )
-                if (!BuildConfig.PLAY) PermissionRow(
-                    title = UiStrings.s066,
-                    granted = a11yOk,
-                    onAction = {
-                        runCatching {
-                            ctx.startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))
                         }
                     }
                 )
@@ -1493,9 +1479,32 @@ fun SettingsScreen(
             text = { Text(UiStrings.s268) },
             confirmButton = {
                 TextButton(onClick = {
-                    History.store.clearAllSync()
-                    SessionBus.clearLines()
-                    confirmReset = false
+                    if (id.notula.app.core.SessionGuard.isBusy()) {
+                        Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+                    } else {
+                        confirmReset = false
+                        scope.launch {
+                            withContext(kotlinx.coroutines.NonCancellable) {
+                                withContext(Dispatchers.IO) { History.store.clearAllSync() }
+                                SessionBus.clearLines()
+                                History.prefs.update {
+                                    it.copy(
+                                        onboardingDone = false,
+                                        engine = Engine.LOCAL,
+                                        localModelId = "base",
+                                        keys = emptyMap(),
+                                        customBaseUrl = "",
+                                        customModelPath = null,
+                                        autoModel = false,
+                                        bestModelId = null,
+                                        verifiedModels = emptySet(),
+                                        corruptModels = emptySet(),
+                                        rejectedModels = emptySet()
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }) { Text(UiStrings.s099, color = Coral) }
             },
             dismissButton = {
@@ -1513,11 +1522,7 @@ private fun customBaseUrlError(raw: String): String? {
     if (url.isEmpty()) return null
     val uri = runCatching { Uri.parse(url) }.getOrNull()
     val host = uri?.host?.lowercase(Locale.US)
-    val ok = uri != null && !host.isNullOrBlank() && when (uri.scheme?.lowercase(Locale.US)) {
-        "https" -> true
-        "http" -> host == "localhost" || host == "127.0.0.1" || host == "::1"
-        else -> false
-    }
+    val ok = id.notula.app.stt.Http.isAllowedBaseUrl(url)
     if (ok) return null
     return if (UiStrings.isEnglish) {
         "Use an https:// URL (http:// only for localhost / 127.0.0.1)."
@@ -1528,10 +1533,10 @@ private fun customBaseUrlError(raw: String): String? {
 
 /** Buka URL eksternal hanya bila https dan host-nya github.com. */
 private fun openGithubUrl(ctx: android.content.Context, url: String) {
+    if (!id.notula.app.update.UpdateChecker.isSafeUrl(url)) return
     val uri = runCatching { Uri.parse(url.trim()) }.getOrNull() ?: return
-    if (!uri.scheme.equals("https", ignoreCase = true)) return
-    if (!uri.host.equals("github.com", ignoreCase = true)) return
     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+        .onFailure { Toast.makeText(ctx, it.message ?: "GitHub", Toast.LENGTH_SHORT).show() }
 }
 
 private fun appVersion(context: android.content.Context): String = runCatching {

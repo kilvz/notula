@@ -107,7 +107,7 @@ object DeviceDetect {
             if (v > maxKhz) maxKhz = v
         }
         if (maxKhz == 0) {
-            val f = File("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
+            val f = File("/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq")
             maxKhz = runCatching { f.readText().trim().toInt() }.getOrDefault(0)
         }
         return if (maxKhz > 0) maxKhz / 1000 else 0

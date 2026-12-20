@@ -62,27 +62,44 @@ class SoundDetector(
     @Volatile private var closed = false
 
     init {
-        interpreter = Interpreter(loadModelBuffer())
-        val inputShape = interpreter.getInputTensor(0).shape()
-        val outputShape = interpreter.getOutputTensor(0).shape()
-        require(inputShape.isNotEmpty() && inputShape.last() > 0) {
-            "Shape input YAMNet tidak valid: ${inputShape.contentToString()}"
+        val interp = Interpreter(loadModelBuffer())
+        interpreter = interp
+        val inSize: Int
+        val outSize: Int
+        val in1d: Boolean
+        val out1d: Boolean
+        val outFrames: Int
+        try {
+            val inputShape = interp.getInputTensor(0).shape()
+            val outputShape = interp.getOutputTensor(0).shape()
+            require(inputShape.size in 1..2 && inputShape.isNotEmpty() && inputShape.last() > 0) {
+                "Shape input YAMNet tidak valid: ${inputShape.contentToString()}"
+            }
+            require(outputShape.size in 1..2 && outputShape.isNotEmpty() && outputShape.last() > 0) {
+                "Shape output YAMNet tidak valid: ${outputShape.contentToString()}"
+            }
+            require(outputShape.size == 1 || outputShape[0] > 0) {
+                "Shape output YAMNet dinamis tidak didukung: ${outputShape.contentToString()}"
+            }
+            inSize = inputShape.last()
+            outSize = outputShape.last()
+            in1d = inputShape.size == 1
+            out1d = outputShape.size == 1
+            outFrames = if (outputShape.size >= 2) outputShape[0] else 1
+            inputSize = inSize
+            input1d = in1d
+            output1d = out1d
+            inputArr = Array(1) { FloatArray(inSize) }
+            outputArr = Array(outFrames) { FloatArray(outSize) }
+            ring = FloatArray(inSize)
+        } catch (t: Throwable) {
+            runCatching { interp.close() }
+            throw t
         }
-        require(outputShape.isNotEmpty() && outputShape.last() > 0) {
-            "Shape output YAMNet tidak valid: ${outputShape.contentToString()}"
-        }
-        inputSize = inputShape.last()
-        // Dukung input 1D [15600] maupun 2D [1, 15600], dan output
-        // [521], [1, 521], maupun multi-frame [N, 521].
-        input1d = inputShape.size == 1
-        output1d = outputShape.size == 1
-        val outputFrames = if (outputShape.size >= 2) outputShape[0].coerceAtLeast(1) else 1
-        inputArr = Array(1) { FloatArray(inputSize) }
-        outputArr = Array(outputFrames) { FloatArray(outputShape.last()) }
-        ring = FloatArray(inputSize)
         debugLog("SoundDetector") {
-            "input=" + inputShape.contentToString() +
-                " output=" + outputShape.contentToString() + " labels=" + labels.size
+            "input=" + interp.getInputTensor(0).shape().contentToString() +
+                " output=" + interp.getOutputTensor(0).shape().contentToString() +
+                " labels=" + labels.size
         }
     }
 
@@ -105,16 +122,12 @@ class SoundDetector(
             debugLog("SoundDetector") { "mmap yamnet gagal, salin stream: ${e.message}" }
         }
         appCtx.assets.open("yamnet.tflite").use { stream ->
-            val size = stream.available()
-            require(size > 0) { "yamnet.tflite kosong" }
-            val buffer = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder())
-            Channels.newChannel(stream).use { channel ->
-                while (buffer.hasRemaining()) {
-                    if (channel.read(buffer) < 0) break
-                }
-            }
-            buffer.rewind()
-            return buffer
+            val bytes = stream.readBytes()
+            require(bytes.isNotEmpty()) { "yamnet.tflite kosong" }
+            return ByteBuffer.allocateDirect(bytes.size)
+                .order(ByteOrder.nativeOrder())
+                .put(bytes)
+                .apply { flip() }
         }
     }
 
@@ -144,7 +157,9 @@ class SoundDetector(
     }
 
     private fun runModel(offsetMs: Long): Pair<String, Long>? {
-        for (i in 0 until inputSize) inputArr[0][i] = ring[(pos + i) % inputSize]
+        val first = inputSize - pos
+        System.arraycopy(ring, pos, inputArr[0], 0, first)
+        if (pos > 0) System.arraycopy(ring, 0, inputArr[0], first, pos)
         if (input1d && output1d) {
             interpreter.run(inputArr[0], outputArr[0])
         } else if (input1d) {
@@ -155,19 +170,23 @@ class SoundDetector(
             interpreter.run(inputArr, outputArr)
         }
 
+        // Argmax melewati kelas yang diabaikan (Speech/Silence/…), agar
+        // suara non-ucapan tetap terdeteksi meski ucapan skor tertinggi.
         var best = -1
-        var bestScore = 0f
+        var bestScore = threshold
         for (frame in outputArr) {
             for (i in frame.indices) {
-                if (frame[i] > bestScore) {
-                    bestScore = frame[i]
+                val score = frame[i]
+                if (score >= bestScore) {
+                    val raw = labels.getOrNull(i) ?: continue
+                    if (ignored(raw)) continue
+                    bestScore = score
                     best = i
                 }
             }
         }
-        if (best < 0 || bestScore < threshold) return null
+        if (best < 0) return null
         val raw = labels.getOrNull(best) ?: return null
-        if (ignored(raw)) return null
 
         val label = if (labelLang != "id") {
             raw.substringBefore(',').trim().lowercase(Locale.ROOT)
@@ -206,7 +225,7 @@ class SoundDetector(
         synchronized(lock) {
             if (closed) return
             closed = true
-            try { interpreter.close() } catch (e: Exception) { /* abaikan */ }
+            try { interpreter.close() } catch (e: Throwable) { /* abaikan */ }
         }
     }
 

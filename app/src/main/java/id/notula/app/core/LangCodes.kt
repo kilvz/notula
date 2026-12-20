@@ -56,11 +56,13 @@ object LangCodes {
         "nld" to "nl",
         "ita" to "it",
         "msa" to "ms",
-        "ara" to "ar"
+        "ara" to "ar",
+        "tl" to "fil",
+        "jw" to "jv",
+        "iw" to "he"
     )
 
-    /** Kode pendek untuk Whisper/API, atau null bila otomatis. */
-    fun whisperCode(raw: String?): String? {
+    private fun isoCode(raw: String?): String? {
         val v = raw?.trim()?.lowercase() ?: return null
         if (v.isEmpty() || v == "auto" || v == "same") return null
         BY_NAME[v]?.let { return it }
@@ -69,9 +71,17 @@ object LangCodes {
         return base.takeIf { it.length in 2..3 && it.all { c -> c.isLetter() } }
     }
 
+    /** Kode pendek untuk Whisper/API, atau null bila otomatis. */
+    fun whisperCode(raw: String?): String? = when (val c = isoCode(raw)) {
+        // whisper.cpp memakai kode lama OpenAI: tl (Tagalog), jw (Javanese).
+        "fil" -> "tl"
+        "jv" -> "jw"
+        else -> c
+    }
+
     /** Nama bahasa penuh untuk prompt Qwen3-ASR, atau null bila otomatis. */
     fun qwenName(raw: String?): String? {
-        val code = whisperCode(raw) ?: return null
+        val code = isoCode(raw) ?: return null
         return NAMES[code] ?: code
     }
 
@@ -83,7 +93,7 @@ object LangCodes {
      * null = jangan paksa (provider auto-deteksi).
      */
     fun cloudCode(raw: String?): String? {
-        val c = whisperCode(raw) ?: return null
+        val c = isoCode(raw) ?: return null
         return when (c) {
             "fil" -> "tl"
             "jv", "su" -> null

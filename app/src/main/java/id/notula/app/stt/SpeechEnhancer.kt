@@ -20,40 +20,41 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
     @Volatile private var closed = false
     private var freed = false
     private var denoiser: OfflineSpeechDenoiser? = try {
-        val common = { m: OfflineSpeechDenoiserModelConfig -> m }
+        fun valid(p: String?): Boolean = p != null && p.isNotBlank() && java.io.File(p).isFile
         val modelConfig = when (modelId) {
-            "dpdfnet" -> common(
+            "dpdfnet" -> {
+                require(valid(paths.getOrNull(0))) { "model dpdfnet tidak ada" }
                 OfflineSpeechDenoiserModelConfig(
-                    dpdfnet = OfflineSpeechDenoiserDpdfNetModelConfig(model = paths.firstOrNull().orEmpty()),
+                    dpdfnet = OfflineSpeechDenoiserDpdfNetModelConfig(model = paths[0]),
                     numThreads = 1,
                     debug = false,
                     provider = "cpu"
                 )
-            )
-            "voxlock" -> common(
+            }
+            "voxlock" -> {
+                require(valid(paths.getOrNull(0)) && valid(paths.getOrNull(1))) { "model voxlock tidak lengkap" }
                 OfflineSpeechDenoiserModelConfig(
                     voxlock = OfflineSpeechDenoiserVoxLockModelConfig(
-                        enrollModel = paths.getOrNull(0).orEmpty(),
-                        chunkModel = paths.getOrNull(1).orEmpty()
+                        enrollModel = paths[0],
+                        chunkModel = paths[1]
                     ),
                     numThreads = 1,
                     debug = false,
                     provider = "cpu"
                 )
-            )
-            else -> common(
+            }
+            else -> {
+                require(valid(paths.getOrNull(0))) { "model gtcrn tidak ada" }
                 OfflineSpeechDenoiserModelConfig(
-                    gtcrn = OfflineSpeechDenoiserGtcrnModelConfig(model = paths.firstOrNull().orEmpty()),
+                    gtcrn = OfflineSpeechDenoiserGtcrnModelConfig(model = paths[0]),
                     numThreads = 1,
                     debug = false,
                     provider = "cpu"
                 )
-            )
+            }
         }
         OfflineSpeechDenoiser(config = OfflineSpeechDenoiserConfig(model = modelConfig))
     } catch (e: Exception) {
-        // Kegagalan muat (voxlock/dpdfnet/gtcrn) harus terlihat di log,
-        // bukan ditelan diam-diam; Error (mis. OOM) tetap naik.
         debugLog("SpeechEnhancer") { "init $modelId gagal: ${e.message}" }
         null
     }
@@ -67,23 +68,30 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
     fun process(pcm16: ShortArray): ShortArray {
         if (pcm16.isEmpty()) return pcm16
         lock.lock()
-        val result = try {
-            if (closed) pcm16 else {
+        var result: ShortArray = pcm16
+        try {
+            if (!closed) {
                 val d = denoiser
-                if (d == null) pcm16 else {
+                if (d != null) {
                     val t0 = System.nanoTime()
                     val floats = FloatArray(pcm16.size) { pcm16[it] / 32768f }
-                    val out = try {
-                        d.run(floats, 16000).samples
+                    val denoised = try {
+                        d.run(floats, 16000)
                     } catch (e: Exception) {
                         debugLog("SpeechEnhancer") { "run gagal: ${e.message}" }
                         null
                     }
-                    if (out == null || out.isEmpty()) pcm16 else {
-                        val res = ShortArray(out.size) { i ->
+                    val out = denoised?.samples
+                    if (out != null && out.isNotEmpty()) {
+                        var res = ShortArray(out.size) { i ->
                             val x = if (out[i].isFinite()) out[i] else 0f
                             (x.coerceIn(-1f, 1f) * 32767f).toInt()
                                 .coerceIn(-32768, 32767).toShort()
+                        }
+                        // Model bisa mengembalikan sample rate selain 16 kHz.
+                        val outRate = denoised.sampleRate
+                        if (outRate > 0 && outRate != 16000) {
+                            res = id.notula.app.util.AudioUtil.resample(res, outRate, 16000)
                         }
                         debugLog("SpeechEnhancer") {
                             val ms = (System.nanoTime() - t0) / 1_000_000
@@ -91,22 +99,19 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
                             "enhance ${pcm16.size / 16}ms -> ${res.size / 16}ms " +
                                 "in ${ms}ms (RTF %.2f)".format(java.util.Locale.US, rtf)
                         }
-                        res
+                        result = res
                     }
                 }
             }
         } finally {
             lock.unlock()
-        }
-        // Pemeriksaan closed SETELAH unlock menutup race dengan close():
-        // close() yang gagal tryLock pasti terlihat di sini, dan close()
-        // yang menulis closed setelah pemeriksaan ini pasti dapat tryLock.
-        // freeLocked() dengan demikian selalu jalan tepat sekali.
-        if (closed && lock.tryLock()) {
-            try {
-                freeLocked()
-            } finally {
-                lock.unlock()
+            // Pemeriksaan closed SETELAH unlock: termasuk saat exception/OOM.
+            if (closed && lock.tryLock()) {
+                try {
+                    freeLocked()
+                } finally {
+                    lock.unlock()
+                }
             }
         }
         return result
@@ -130,7 +135,7 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
     private fun freeLocked() {
         if (freed) return
         freed = true
-        try { denoiser?.release() } catch (e: Exception) { /* abaikan */ }
+        try { denoiser?.release() } catch (e: Throwable) { /* abaikan */ }
         denoiser = null
     }
 }

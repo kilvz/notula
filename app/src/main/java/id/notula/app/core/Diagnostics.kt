@@ -68,9 +68,11 @@ object Diagnostics {
                 .maxByOrNull { it.timestamp }
                 ?: return@runCatching null
             val detail = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && mine.traceInputStream != null) {
-                    mine.traceInputStream?.bufferedReader()?.use { it.readText() } ?: ""
-                } else ""
+                mine.traceInputStream?.bufferedReader()?.use { r ->
+                    val buf = CharArray(8192)
+                    val n = r.read(buf)
+                    if (n > 0) String(buf, 0, n) else ""
+                } ?: ""
             }.getOrNull().orEmpty()
             ExitInfo(
                 at = mine.timestamp,
@@ -92,10 +94,11 @@ object Diagnostics {
             val text = buildString {
                 appendLine(stamp(System.currentTimeMillis()))
                 appendLine("${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
-                appendLine(t.toString())
                 appendLine(t.stackTraceToString())
             }
-            crashFile(context).writeText(text.takeLast(20000))
+            val clipped = if (text.length <= 20000) text
+                else text.take(14000) + "\n…[truncated]…\n" + text.takeLast(5500)
+            crashFile(context).writeText(clipped)
         }
     }
 

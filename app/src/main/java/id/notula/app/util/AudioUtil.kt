@@ -31,8 +31,9 @@ object AudioUtil {
 
     /** Perkuat/lemahkan PCM 16-bit dengan batas aman (clamp) agar tidak pecah. */
     fun applyGain(samples: ShortArray, gain: Float): ShortArray {
-        if (gain == 1f || samples.isEmpty()) return samples
-        val g = gain.coerceIn(0.1f, 4f)
+        val safeGain = if (gain.isFinite()) gain else 1f
+        if (safeGain == 1f || samples.isEmpty()) return samples
+        val g = safeGain.coerceIn(0.1f, 4f)
         val out = ShortArray(samples.size)
         for (i in samples.indices) {
             val v = samples[i] * g
@@ -83,7 +84,7 @@ object AudioUtil {
         if (from == to) return input
         val ratio = from.toDouble() / to.toDouble()
         val outLenLong = (input.size / ratio).toLong()
-        if (outLenLong <= 0L || outLenLong > Int.MAX_VALUE - 8L) return ShortArray(0)
+        if (outLenLong <= 0L || outLenLong > 100_000_000L) return ShortArray(0)
         val outLen = outLenLong.toInt()
         val out = ShortArray(outLen)
         if (ratio > 1.0) {
@@ -107,22 +108,30 @@ object AudioUtil {
         return out
     }
 
-    /** WAV 16-bit PCM mono. */
+    /** WAV 16-bit PCM. */
     fun encodeWav(samples: ShortArray, sampleRate: Int, channels: Int = 1): ByteArray {
-        val dataSize = samples.size * 2
-        val buf = ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN)
-        buf.put("RIFF".toByteArray())
+        require(sampleRate > 0) { "sampleRate must be > 0" }
+        require(channels in 1..16) { "unsupported channels: $channels" }
+        require(samples.size % channels == 0) { "sample count not aligned to channels" }
+        val dataSizeLong = samples.size.toLong() * 2L
+        val totalSizeLong = 44L + dataSizeLong
+        require(totalSizeLong <= Int.MAX_VALUE) { "WAV buffer too large" }
+        val byteRateLong = sampleRate.toLong() * channels.toLong() * 2L
+        require(byteRateLong <= Int.MAX_VALUE) { "byteRate overflow" }
+        val dataSize = dataSizeLong.toInt()
+        val buf = ByteBuffer.allocate(totalSizeLong.toInt()).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put("RIFF".toByteArray(Charsets.US_ASCII))
         buf.putInt(36 + dataSize)
-        buf.put("WAVE".toByteArray())
-        buf.put("fmt ".toByteArray())
+        buf.put("WAVE".toByteArray(Charsets.US_ASCII))
+        buf.put("fmt ".toByteArray(Charsets.US_ASCII))
         buf.putInt(16)
         buf.putShort(1)
         buf.putShort(channels.toShort())
         buf.putInt(sampleRate)
-        buf.putInt(sampleRate * channels * 2)
+        buf.putInt(byteRateLong.toInt())
         buf.putShort((channels * 2).toShort())
         buf.putShort(16)
-        buf.put("data".toByteArray())
+        buf.put("data".toByteArray(Charsets.US_ASCII))
         buf.putInt(dataSize)
         for (s in samples) buf.putShort(s)
         return buf.array()

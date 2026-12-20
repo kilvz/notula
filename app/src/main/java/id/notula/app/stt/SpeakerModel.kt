@@ -35,9 +35,11 @@ object SpeakerModel {
     const val URL =
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/" +
             "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
-    private const val EXPECTED_SIZE = 29_596_979L
-    private const val EXPECTED_SHA256 =
+    internal const val SIZE = 29_596_979L
+    internal const val SHA256 =
         "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5"
+    private const val EXPECTED_SIZE = SIZE
+    private const val EXPECTED_SHA256 = SHA256
 
     data class Progress(
         val active: Boolean = false,
@@ -57,8 +59,9 @@ object SpeakerModel {
     /** Naik setiap download/cancel; run lama tidak boleh menimpa progres baru. */
     private val generation = AtomicInteger(0)
     private val activeCall = AtomicReference<Call?>(null)
+    private val lock = Any()
 
-    private val client = OkHttpClient.Builder()
+    private val client = Http.client.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
@@ -81,28 +84,33 @@ object SpeakerModel {
         }
 
     fun download(ctx: Context) {
-        if (SessionGuard.isBusy()) {
-            _progress.value = Progress(active = false, error = UiStrings.s366)
-            return
-        }
-        val prev = job
-        if (prev?.isActive == true && _progress.value.active) return
-        val gen = generation.incrementAndGet()
         val appCtx = ctx.applicationContext
-        job = scope.launch {
-            // Unduhan lama yang sedang dibatalkan harus benar-benar berhenti
-            // dulu (blocking I/O) sebelum run baru menyentuh .part yang sama.
-            prev?.join()
-            if (gen == generation.get()) run(appCtx, gen)
+        synchronized(lock) {
+            val prev = job
+            if (prev?.isActive == true && _progress.value.active) return
+            if (SessionGuard.isBusy()) {
+                _progress.value = Progress(active = false, error = UiStrings.s366)
+                return
+            }
+            val gen = generation.incrementAndGet()
+            _progress.value = Progress(active = true, total = EXPECTED_SIZE)
+            job = scope.launch {
+                // Unduhan lama yang sedang dibatalkan harus benar-benar berhenti
+                // dulu (blocking I/O) sebelum run baru menyentuh .part yang sama.
+                runCatching { prev?.join() }
+                if (gen == generation.get()) run(appCtx, gen)
+            }
         }
     }
 
     fun cancel() {
-        generation.incrementAndGet()
-        runCatching { activeCall.get()?.cancel() }
-        job?.cancel()
-        if (_progress.value.active) {
-            _progress.value = Progress()
+        synchronized(lock) {
+            generation.incrementAndGet()
+            runCatching { activeCall.get()?.cancel() }
+            job?.cancel()
+            if (_progress.value.active) {
+                _progress.value = Progress()
+            }
         }
     }
 
@@ -121,12 +129,14 @@ object SpeakerModel {
             val localValid = target.isFile && target.length() == EXPECTED_SIZE &&
                 ModelPaths.fileMatchesSha(target, EXPECTED_SHA256)
             if (localValid) {
-                if (ModelPaths.isSafMode() &&
-                    ModelPaths.safLength(ctx, REL) != EXPECTED_SIZE
-                ) {
-                    if (!ModelPaths.copyToSaf(ctx, REL, target)) {
-                        error(UiText.copyToFolderFailed)
+                if (ModelPaths.isSafMode()) {
+                    val safHash = ModelPaths.safDocument(ctx, REL)?.let { ModelPaths.safSha256(ctx, it) }
+                    if (safHash == null || !safHash.equals(EXPECTED_SHA256, ignoreCase = true)) {
+                        if (!ModelPaths.copyToSaf(ctx, REL, target)) {
+                            error(UiText.copyToFolderFailed)
+                        }
                     }
+                    // Staging lokal sudah tidak diperlukan setelah SAF terverifikasi.
                     runCatching { target.delete() }
                 }
                 emit(
@@ -159,8 +169,10 @@ object SpeakerModel {
             val have = if (part.isFile) part.length().coerceAtMost(EXPECTED_SIZE) else 0L
             val need = EXPECTED_SIZE - have
             val free = (target.parentFile ?: ctx.filesDir).usableSpace
-            if (need > 0 && free > 0 && free < need) {
-                error(UiText.notEnoughStorageMb(need / 1024 / 1024))
+            val spaceBase = target.parentFile ?: ctx.filesDir
+            if (need > 0 && spaceBase.exists() && free < need) {
+                val mb = ((need + 1024L * 1024L - 1L) / (1024L * 1024L)).coerceAtLeast(1L)
+                error(UiText.notEnoughStorageMb(mb))
             }
             emit(gen, Progress(active = true, downloaded = have, total = EXPECTED_SIZE))
             try {
@@ -188,15 +200,18 @@ object SpeakerModel {
                 // dibaca SEBELUM berkas apa pun dihapus.
                 error(UiText.downloadIncomplete(got, EXPECTED_SIZE))
             }
+            if (cancelled()) throw CancellationException("cancelled")
             val hash = Hash.sha256(part)
             if (hash == null) error(UiText.speakerDownloadFailed)
             if (!hash.equals(EXPECTED_SHA256, ignoreCase = true)) {
                 runCatching { part.delete() }
                 error(UiText.speakerChecksumMismatch)
             }
+            if (cancelled()) throw CancellationException("cancelled")
             if (!replaceModelFile(part, target)) error(UiText.saveModelFailed)
             ModelPaths.rememberVerified(target, EXPECTED_SHA256)
             if (ModelPaths.isSafMode()) {
+                if (cancelled()) throw CancellationException("cancelled")
                 if (!ModelPaths.copyToSaf(ctx, REL, target)) {
                     error(UiText.copyToFolderFailed)
                 }

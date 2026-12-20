@@ -5,7 +5,10 @@ import android.content.Context
 import id.notula.app.core.History
 import id.notula.app.core.LocalModels
 import id.notula.app.core.MemoryGuard
+import id.notula.app.core.SessionGuard
+import id.notula.app.core.UiStrings
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,6 +49,7 @@ object LocalAutoTuner {
 
     @Volatile private var cancelled = false
     @Volatile private var job: Job? = null
+    private val lock = Any()
 
     /** Guard atomik check-then-act: hanya satu tuning yang boleh jalan. */
     private val active = AtomicBoolean(false)
@@ -60,38 +64,51 @@ object LocalAutoTuner {
     )
 
     fun cancel() {
-        cancelled = true
-        if (active.get()) ModelManager.cancel()
-        job?.cancel()
-        if (_state.value.running) {
-            _state.value = _state.value.copy(message = UiText.cancelled, error = null)
+        synchronized(lock) {
+            cancelled = true
+            if (active.get()) ModelManager.cancel()
+            job?.cancel()
+            if (_state.value.running) {
+                _state.value = _state.value.copy(message = UiText.cancelled, error = null)
+            }
         }
     }
 
     fun reset() {
-        if (active.get()) {
-            cancelled = true
-            ModelManager.cancel()
-            job?.cancel()
+        synchronized(lock) {
+            if (active.get()) {
+                cancelled = true
+                ModelManager.cancel()
+                job?.cancel()
+            }
+            _state.value = State()
         }
-        _state.value = State()
     }
 
     fun start(context: Context) {
         val appCtx = context.applicationContext
-        if (!active.compareAndSet(false, true)) return
-        // Cek SAF SEBELUM running=true: benchmark memakai path berkas
-        // langsung, dan state running tidak boleh terkunci selamanya.
-        if (id.notula.app.core.ModelPaths.isSafMode()) {
-            active.set(false)
-            _state.value = State(
-                error = "Uji model tidak tersedia untuk folder pilihan (SAF)."
-            )
-            return
+        synchronized(lock) {
+            if (!active.compareAndSet(false, true)) return
+            // Cek SAF SEBELUM running=true: benchmark memakai path berkas
+            // langsung, dan state running tidak boleh terkunci selamanya.
+            if (id.notula.app.core.ModelPaths.isSafMode()) {
+                active.set(false)
+                _state.value = State(
+                    error = if (UiStrings.isEnglish)
+                        "Model testing is not available for a picked folder (SAF)."
+                    else "Uji model tidak tersedia untuk folder pilihan (SAF)."
+                )
+                return
+            }
+            if (SessionGuard.isBusy() || LocalBench.isRunning()) {
+                active.set(false)
+                _state.value = State(error = UiText.busyWaiting)
+                return
+            }
+            cancelled = false
+            _state.value = State(running = true, message = UiText.preparingModelTest)
+            job = scope.launch { run(appCtx) }
         }
-        cancelled = false
-        _state.value = State(running = true, message = UiText.preparingModelTest)
-        job = scope.launch { run(appCtx) }
     }
 
     private suspend fun checkCancelled() {
@@ -100,15 +117,19 @@ object LocalAutoTuner {
     }
 
     private suspend fun run(context: Context) {
+        var preExisting: Set<String> = emptySet()
+        var snapshotTaken = false
+        var succeeded = false
         try {
-            val preExisting = LocalModels.ALL
+            preExisting = LocalModels.ALL
                 .filter { ModelManager.isInstalled(context, it.id) }
                 .map { it.id }
                 .toSet()
+            snapshotTaken = true
 
             val startId = LocalModels.recommended(context).id
             val startIndex = ORDER.indexOf(startId)
-            val candidates = if (startIndex >= 0) ORDER.drop(startIndex) else emptyList()
+            val candidates = if (startIndex >= 0) ORDER.drop(startIndex) else ORDER
 
             val sample = LocalBench.sample(context)
             var chosenId: String? = null
@@ -172,6 +193,9 @@ object LocalAutoTuner {
                     chosenId = id
                     chosenMs = ms
                     chosenWasAuto = id !in preExisting
+                } else if (id !in preExisting) {
+                    // Kandidat baru lebih lambat (mis. throttling): hapus segera.
+                    ModelManager.delete(context, id)
                 }
 
                 _state.value = _state.value.copy(
@@ -205,6 +229,7 @@ object LocalAutoTuner {
                     ModelManager.delete(context, m.id)
                 }
             }
+            succeeded = true
 
             val chosenTitle = LocalModels.byId(chosen)?.title ?: chosen
             History.prefs.update {
@@ -230,8 +255,17 @@ object LocalAutoTuner {
             _state.value = if (cancelled) State()
             else State(error = e.message ?: UiText.modelTestFailed)
         } finally {
+            if (!succeeded && snapshotTaken) {
+                withContext(NonCancellable) {
+                    LocalModels.ALL.forEach { m ->
+                        if (m.id !in preExisting) {
+                            runCatching { ModelManager.delete(context, m.id) }
+                        }
+                    }
+                }
+            }
             active.set(false)
-            job = null
+            synchronized(lock) { job = null }
         }
     }
 
@@ -243,6 +277,7 @@ object LocalAutoTuner {
             val engine = WhisperLocalEngine(path, language = "id", label = id)
             try {
                 engine.transcribe(sample, 16000) // pemanasan + muat model
+                checkCancelled()
                 val t0 = System.nanoTime()
                 val text = engine.transcribe(sample, 16000)
                 val elapsed = (System.nanoTime() - t0) / 1_000_000
@@ -257,5 +292,6 @@ object LocalAutoTuner {
         }
 
     private fun seconds(ms: Long): String =
-        String.format(Locale.US, "%.1f dtk", ms / 1000f)
+        if (UiStrings.isEnglish) String.format(Locale.US, "%.1f s", ms / 1000f)
+        else String.format(Locale.US, "%.1f dtk", ms / 1000f)
 }

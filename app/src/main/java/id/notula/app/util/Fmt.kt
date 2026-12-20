@@ -1,23 +1,19 @@
 package id.notula.app.util
 
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 object Fmt {
-    // SimpleDateFormat tidak thread-safe: satu instance per thread, dipakai
-    // ulang (bukan dibuat baru di setiap pemanggilan).
-    private val timeFmt = ThreadLocal.withInitial {
-        SimpleDateFormat("HH:mm", Locale.getDefault())
-    }
-    private val dayFmt = ThreadLocal.withInitial {
-        SimpleDateFormat("EEEE, d MMM yyyy", Locale.forLanguageTag("id-ID"))
-    }
-    private val stampFmt = ThreadLocal.withInitial {
-        SimpleDateFormat("d MMM yyyy · HH:mm:ss", Locale.forLanguageTag("id-ID"))
-    }
+    private val idLocale = Locale.forLanguageTag("id-ID")
+    private val timeFmt = DateTimeFormatter.ofPattern("HH:mm")
+    private val dayFmt = DateTimeFormatter.ofPattern("EEEE, d MMM yyyy", idLocale)
+    private val stampFmt = DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm:ss", idLocale)
 
-    fun clock(ms: Long): String = timeFmt.get()!!.format(Date(ms))
+    private fun zoned(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
+
+    fun clock(ms: Long): String = timeFmt.format(zoned(ms))
 
     fun duration(ms: Long): String {
         val total = ms.coerceAtLeast(0L) / 1000
@@ -28,7 +24,7 @@ object Fmt {
         else String.format(Locale.US, "%02d:%02d", m, s)
     }
 
-    fun dayLabel(ms: Long): String = dayFmt.get()!!.format(Date(ms))
+    fun dayLabel(ms: Long): String = dayFmt.format(zoned(ms))
 
-    fun fullStamp(ms: Long): String = stampFmt.get()!!.format(Date(ms))
+    fun fullStamp(ms: Long): String = stampFmt.format(zoned(ms))
 }

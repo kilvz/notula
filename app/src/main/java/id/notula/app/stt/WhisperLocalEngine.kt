@@ -46,7 +46,7 @@ class WhisperLocalEngine(
             am.getMemoryInfo(mi)
             mi.totalMem / (1024 * 1024)
         }.getOrDefault(4096L)
-        if (totalMb >= 6000) cores.coerceIn(2, 3) else 2
+        if (totalMb >= 6000) cores.coerceIn(1, 3) else cores.coerceIn(1, 2)
     }
 
     /**
@@ -65,9 +65,19 @@ class WhisperLocalEngine(
         }
     }
 
-    override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
-        withContext(Dispatchers.Default) {
+    override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String {
+        if (samples.isEmpty() || sampleRate <= 0) return ""
+        return withContext(Dispatchers.Default) {
             try {
+                if (ctx == 0L) {
+                    // Pemuatan model adalah I/O berat: jangan di Default.
+                    withContext(Dispatchers.IO) {
+                        mutex.withLock {
+                            if (closed) return@withContext
+                            ensureCtxLocked()
+                        }
+                    }
+                }
                 mutex.withLock {
                     if (closed) return@withLock ""
                     ensureCtxLocked()
@@ -84,6 +94,7 @@ class WhisperLocalEngine(
                 freeIfClosed()
             }
         }
+    }
 
     /** Harus dipanggil sambil memegang [mutex]. */
     private fun ensureCtxLocked() {
@@ -133,6 +144,11 @@ class WhisperLocalEngine(
                 mutex.unlock()
             }
         }
+    }
+
+    override suspend fun closeAndJoin() {
+        synchronized(this) { closed = true }
+        withContext(NonCancellable) { mutex.withLock { freeLocked() } }
     }
 
     /** Harus dipanggil sambil memegang [mutex]; aman dipanggil berulang. */

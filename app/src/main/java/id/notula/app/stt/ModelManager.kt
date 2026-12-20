@@ -58,7 +58,7 @@ object ModelManager {
     /** Hanya untuk penghapusan tertunda setelah unduhan aktif dibatalkan. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val client = OkHttpClient.Builder()
+    private val client = Http.client.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
@@ -70,6 +70,7 @@ object ModelManager {
      */
     fun isInstalled(ctx: Context, id: String): Boolean {
         val model = LocalModels.byId(id) ?: return false
+        if (History.prefs.prefs.corruptModels.contains(id)) return false
         if (ModelPaths.isSafMode()) {
             val len = ModelPaths.safLength(ctx, model.file)
             return if (model.bytes > 0) len == model.bytes else len > 5_000_000
@@ -113,12 +114,13 @@ object ModelManager {
     }
 
     /** Unduh dan tunggu sampai selesai (dipakai auto-tuner). */
-    suspend fun downloadNow(ctx: Context, id: String, manual: Boolean = false): Boolean {
-        // Epoch ditangkap SEBELUM menunggu lock: cancel() yang datang saat
-        // unduhan ini antre tidak boleh tertimpa reset di dalam lock.
-        val epoch = cancelEpoch.get()
-        return lock.withLock { downloadLocked(ctx, id, manual, epoch) }
-    }
+    suspend fun downloadNow(ctx: Context, id: String, manual: Boolean = false): Boolean =
+        withContext(Dispatchers.IO) {
+            // Epoch ditangkap SEBELUM menunggu lock: cancel() yang datang saat
+            // unduhan ini antre tidak boleh tertimpa reset di dalam lock.
+            val epoch = cancelEpoch.get()
+            lock.withLock { downloadLocked(ctx, id, manual, epoch) }
+        }
 
     private suspend fun downloadLocked(
         ctx: Context,
@@ -164,7 +166,15 @@ object ModelManager {
                         return true
                     }
                     Check.IO_ERROR -> error(UiText.downloadFailed)
-                    Check.BAD, Check.MISSING -> Unit // lanjut unduh di bawah
+                    Check.BAD -> {
+                        History.prefs.update {
+                            it.copy(
+                                corruptModels = it.corruptModels + id,
+                                verifiedModels = it.verifiedModels - id
+                            )
+                        }
+                    }
+                    Check.MISSING -> Unit // lanjut unduh di bawah
                 }
             }
             if (corrupt) {
@@ -175,6 +185,27 @@ object ModelManager {
                 runCatching { target.delete() }
                 runCatching { part.delete() }
             }
+            if (ModelPaths.isSafMode() && target.isFile && target.length() == model.bytes &&
+                (model.sha256.isBlank() || ModelPaths.fileMatchesSha(target, model.sha256))
+            ) {
+                // Salinan staging lokal sudah terverifikasi: jangan unduh ulang
+                // hanya karena salin ke SAF sebelumnya gagal.
+                if (ModelPaths.copyToSaf(ctx, model.file, target)) {
+                    History.prefs.update {
+                        it.copy(
+                            verifiedModels = it.verifiedModels + id,
+                            corruptModels = it.corruptModels - id
+                        )
+                    }
+                    _progress.value = Progress(
+                        active = false, modelId = id,
+                        downloaded = total, total = total,
+                        done = true, manual = manual
+                    )
+                    return true
+                }
+                error(UiText.copyToFolderFailed)
+            }
             if (cancelled()) throw CancellationException("cancelled")
             // Cek ruang di volume tujuan nyata: saat SAF, unduhan men-staging
             // di target internal/kartu SD dulu, jadi volume target yang
@@ -183,8 +214,9 @@ object ModelManager {
             val need = total - have
             val spaceBase = target.parentFile ?: ctx.filesDir
             val free = spaceBase.usableSpace
-            if (need > 0 && free > 0 && free < need) {
-                error(UiText.notEnoughStorageMb(need / 1024 / 1024))
+            if (need > 0 && spaceBase.exists() && free < need) {
+                val mb = ((need + 1024L * 1024L - 1L) / (1024L * 1024L)).coerceAtLeast(1L)
+                error(UiText.notEnoughStorageMb(mb))
             }
             try {
                 downloadModelPart(
@@ -341,25 +373,16 @@ object ModelManager {
         }
     }
 
-    fun delete(ctx: Context, id: String) {
-        // Jangan hapus berkas model saat sesi memakainya (crash native).
-        if (SessionGuard.isBusy()) return
+    suspend fun delete(ctx: Context, id: String) = withContext(Dispatchers.IO) {
+        // Jangan hapus berkas model saat sesi memakainya (crash native),
+        // dan jangan pernah blokir UI thread dengan I/O/SAF.
+        if (SessionGuard.isBusy()) return@withContext
         val appCtx = ctx.applicationContext
-        if (lock.tryLock()) {
-            try {
-                deleteLocked(appCtx, id)
-            } finally {
-                lock.unlock()
-            }
-        } else {
-            // Unduhan/verifikasi sedang berjalan: batalkan, lalu hapus
-            // setelah lock bebas agar tidak balapan dengan penulis berkas.
-            cancel()
-            scope.launch {
-                lock.withLock {
-                    if (!SessionGuard.isBusy()) deleteLocked(appCtx, id)
-                }
-            }
+        // Hanya batalkan unduhan bila yang aktif adalah model ini.
+        val p = _progress.value
+        if (p.active && p.modelId == id) cancel()
+        lock.withLock {
+            if (!SessionGuard.isBusy()) deleteLocked(appCtx, id)
         }
     }
 
@@ -382,6 +405,9 @@ object ModelManager {
                     corruptModels = it.corruptModels - id
                 )
             }
+        }
+        if (_progress.value.modelId == id) {
+            _progress.value = Progress()
         }
     }
 

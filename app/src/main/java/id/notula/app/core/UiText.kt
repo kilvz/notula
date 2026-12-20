@@ -858,10 +858,11 @@ object UiText {
      * (bila "auto", ikut bahasa perangkat).
      */
     fun soundLabelLanguage(prefs: Prefs): String {
-        val code = if (prefs.outputLanguage == "same") prefs.language else prefs.outputLanguage
+        val raw = if (prefs.outputLanguage == "same") prefs.language else prefs.outputLanguage
+        val code = raw.trim().lowercase().substringBefore('-').substringBefore('_')
         return when (code) {
             "id", "in" -> "id"
-            "auto" -> if (java.util.Locale.getDefault().language in setOf("id", "in")) "id" else "en"
+            "auto", "" -> if (java.util.Locale.getDefault().language in setOf("id", "in")) "id" else "en"
             else -> "en"
         }
     }

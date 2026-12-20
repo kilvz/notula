@@ -45,7 +45,8 @@ class OfflineSpeechDenoiser(
     assetManager: AssetManager? = null,
     config: OfflineSpeechDenoiserConfig,
 ) {
-    private var ptr: Long
+    @Volatile private var ptr: Long
+    private val lock = Any()
 
     init {
         ptr = if (assetManager != null) {
@@ -58,19 +59,27 @@ class OfflineSpeechDenoiser(
         }
     }
 
+    private fun handle(): Long = ptr.also {
+        check(it != 0L) { "OfflineSpeechDenoiser already released" }
+    }
+
+    @Synchronized
     protected fun finalize() {
-        if (ptr != 0L) {
-            delete(ptr)
+        val p = ptr
+        if (p != 0L) {
             ptr = 0
+            delete(p)
         }
     }
 
     fun release() = finalize()
 
-    fun run(samples: FloatArray, sampleRate: Int) = run(ptr, samples, sampleRate)
+    fun run(samples: FloatArray, sampleRate: Int) = synchronized(lock) {
+        run(handle(), samples, sampleRate)
+    }
 
     val sampleRate
-      get() = getSampleRate(ptr)
+      get() = synchronized(lock) { getSampleRate(handle()) }
 
     private external fun newFromAsset(
         assetManager: AssetManager,

@@ -3,7 +3,12 @@ package id.notula.app.stt
 import android.content.Context
 import id.notula.app.core.History
 import id.notula.app.core.LocalModels
+import id.notula.app.core.MemoryGuard
+import id.notula.app.core.SessionGuard
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -11,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -57,37 +63,60 @@ object LocalBench {
 
     /** Guard atomik check-then-act: hanya satu benchmark yang boleh jalan. */
     private val active = AtomicBoolean(false)
+    @Volatile private var job: Job? = null
+    @Volatile private var cancelled = false
 
-    fun isRunning(): Boolean = _state.value.running
+    fun isRunning(): Boolean = active.get()
+
+    fun cancel() {
+        cancelled = true
+        job?.cancel()
+    }
 
     fun run(context: Context) {
         val appCtx = context.applicationContext
+        if (!active.compareAndSet(false, true)) return
         if (id.notula.app.core.ModelPaths.isSafMode()) {
+            active.set(false)
             _state.value = BenchState(error = "Benchmark tidak tersedia untuk folder pilihan (SAF).")
             return
         }
-        if (!active.compareAndSet(false, true)) return
-        val installed = LocalModels.ALL.filter { ModelManager.isInstalled(appCtx, it.id) }
-        if (installed.isEmpty()) {
+        if (SessionGuard.isBusy() || LocalAutoTuner.state.value.running) {
             active.set(false)
-            _state.value = BenchState(error = "Belum ada model lokal yang terunduh.")
+            _state.value = BenchState(error = id.notula.app.core.UiText.busyWaiting)
             return
         }
-        _state.value = BenchState(running = true, total = installed.size, current = "Menyiapkan…")
-
-        scope.launch {
-            var running = BenchState(running = true, total = installed.size)
+        cancelled = false
+        _state.value = BenchState(running = true, current = "Menyiapkan…")
+        job = scope.launch {
             try {
-                val pcm = sample(appCtx)
+                val installed = withContext(Dispatchers.IO) {
+                    LocalModels.ALL.filter { ModelManager.isInstalled(appCtx, it.id) }
+                }
+                if (installed.isEmpty()) {
+                    _state.value = BenchState(error = "Belum ada model lokal yang terunduh.")
+                    return@launch
+                }
+                _state.value = BenchState(running = true, total = installed.size, current = "Menyiapkan…")
+                val pcm = withContext(Dispatchers.IO) { sample(appCtx) }
                 val sampleSeconds = pcm.size / 16000f
                 val results = ArrayList<BenchResult>()
                 installed.forEachIndexed { index, model ->
-                    _state.value = running.copy(
+                    currentCoroutineContext().ensureActive()
+                    if (cancelled) throw CancellationException("cancelled")
+                    _state.value = _state.value.copy(
+                        running = true,
                         current = "${model.title} (${index + 1}/${installed.size})",
                         done = index,
                         results = results.toList()
                     )
-                    val path = LocalModels.fileFor(appCtx, model.id)?.absolutePath
+                    if (!MemoryGuard.canLoad(appCtx, model.id)) {
+                        _state.value = _state.value.copy(done = index + 1)
+                        return@forEachIndexed
+                    }
+                    val path = withContext(Dispatchers.IO) {
+                        LocalModels.fileFor(appCtx, model.id)?.absolutePath
+                    }
                     if (path != null) {
                         val engine = WhisperLocalEngine(path, language = "id", label = model.title)
                         try {
@@ -101,6 +130,8 @@ object LocalBench {
                                 // hasil pemanasan diabaikan; pengukuran di bawah
                                 // yang menentukan berhasil/gagal
                             }
+                            currentCoroutineContext().ensureActive()
+                            if (cancelled) throw CancellationException("cancelled")
                             val started = System.nanoTime()
                             val text = try {
                                 engine.transcribe(pcm, 16000)
@@ -109,6 +140,7 @@ object LocalBench {
                             } catch (e: Exception) {
                                 ""
                             }
+                            currentCoroutineContext().ensureActive()
                             val elapsed = (System.nanoTime() - started) / 1_000_000
                             if (text.isNotBlank()) {
                                 results += BenchResult(
@@ -124,8 +156,7 @@ object LocalBench {
                             engine.close()
                         }
                     }
-                    running = running.copy(done = index + 1, results = results.toList())
-                    _state.value = running
+                    _state.value = _state.value.copy(done = index + 1, results = results.toList())
                 }
 
                 if (results.isEmpty()) {
@@ -137,9 +168,11 @@ object LocalBench {
                     compareBy<BenchResult> { it.wer }.thenBy { it.ms }
                 )?.modelId
                 if (best != null) {
-                    History.prefs.update { it.copy(autoModel = true, bestModelId = best) }
+                    withContext(Dispatchers.IO) {
+                        History.prefs.update { it.copy(autoModel = true, bestModelId = best) }
+                    }
                 }
-                _state.value = running.copy(
+                _state.value = _state.value.copy(
                     running = false,
                     current = "",
                     // Semua model terpasang sudah dicoba, termasuk yang gagal.
@@ -153,6 +186,7 @@ object LocalBench {
                 _state.value = BenchState(error = e.message ?: "Deteksi gagal")
             } finally {
                 active.set(false)
+                job = null
             }
         }
     }
@@ -225,11 +259,12 @@ object LocalBench {
                         "WAV harus PCM 16-bit mono 16 kHz"
                     }
                     fmtOk = true
+                    if (dataOffset >= 0) break
                 }
                 "data" -> {
                     dataOffset = chunkStart.toInt()
                     dataLength = size.toInt()
-                    break
+                    if (fmtOk) break
                 }
             }
             // Chunk RIFF selalu genap (padding 1 byte bila ganjil).

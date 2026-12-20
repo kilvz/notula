@@ -27,14 +27,20 @@ object UiStrings {
     }
 
     /** Dipanggil PrefsStore saat bahasa audio berubah. */
+    @Synchronized
     fun syncLanguage(language: String?) {
         if (uiLanguage == language) return
         uiLanguage = language
-        enState.value = computeEn()
+        val next = computeEn()
+        if (enState.value != next) enState.value = next
     }
 
     /** Paksa hitung ulang (mis. bahasa perangkat berubah saat aplikasi hidup). */
-    fun refreshLocale() { enState.value = computeEn() }
+    @Synchronized
+    fun refreshLocale() {
+        val next = computeEn()
+        if (enState.value != next) enState.value = next
+    }
 
     val s001: String get() = if (isEn) " of 941 MB. Open Settings > Local > Qwen > Resume." else " dari 941 MB. Buka Pengaturan > Lokal > Qwen > Lanjutkan."
     val s002: String get() = if (isEn) "(e.g. “tolong” read as another script and translated wrongly). " else "(mis. “tolong” terbaca sebagai aksara lain lalu diterjemahkan keliru). "

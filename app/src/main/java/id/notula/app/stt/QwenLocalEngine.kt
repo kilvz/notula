@@ -56,6 +56,7 @@ class QwenLocalEngine(
 
     override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
         withContext(Dispatchers.Default) {
+            if (samples.isEmpty() || sampleRate <= 0) return@withContext ""
             try {
                 mutex.withLock {
                     if (closed) return@withLock ""
@@ -72,7 +73,7 @@ class QwenLocalEngine(
                         if (!languageName.isNullOrBlank()) {
                             val res = runCatching { stream.setOption("language", languageName) }
                             res.onFailure { t ->
-                                android.util.Log.w("QwenLocalEngine", "setOption language=$languageName gagal: ${t.message}")
+                                debugLog("QwenLocalEngine") { "setOption language=$languageName gagal: ${t.message}" }
                             }
                         }
                         stream.acceptWaveform(floats, sampleRate)
@@ -124,8 +125,8 @@ class QwenLocalEngine(
                         encoder = encoder,
                         decoder = decoder,
                         tokenizer = tokenizer,
-                        maxTotalLen = 512,
-                        maxNewTokens = 128,
+                        maxTotalLen = 768,
+                        maxNewTokens = 256,
                         temperature = 1e-6f,
                         topP = 0.8f,
                         seed = 42
@@ -151,10 +152,10 @@ class QwenLocalEngine(
         // Model Qwen kadang mengawali hasil dengan "language <Bahasa><asr_text>";
         // nama bahasa bisa memuat -, _, atau non-ASCII, jadi terima apa pun
         // selain '<' sebelum tag.
-        t = t.replace(Regex("(?i)^language\\s+[^<]+<asr_text>\\s*"), "")
+        t = t.replace(LANG_PREFIX, "")
         // Tag template tidak boleh bocor ke transkrip di posisi mana pun,
         // dan pencocokannya case-insensitive.
-        t = t.replace(Regex("(?i)<asr_text>"), "").trim()
+        t = t.replace(ASR_TAG, "").trim()
         // Qwen3-ASR kadang mengeluarkan token template ("system") pada audio
         // yang hanya berisi derau/hening; saring lewat cleaner bersama.
         return TranscriptCleaner.clean(t)
@@ -174,6 +175,12 @@ class QwenLocalEngine(
         }
     }
 
+    /** Tutup dan tunggu inferensi/pemuatan yang sedang berjalan selesai. */
+    override suspend fun closeAndJoin() {
+        synchronized(this) { closed = true }
+        withContext(NonCancellable) { mutex.withLock { freeLocked() } }
+    }
+
     /** Harus dipanggil sambil memegang [mutex]; aman dipanggil berulang. */
     private fun freeLocked() {
         if (freed) return
@@ -181,5 +188,10 @@ class QwenLocalEngine(
         runCatching { recognizer?.release() }
         recognizer = null
         runCatching { keepAlive?.close() }
+    }
+
+    companion object {
+        private val LANG_PREFIX = Regex("(?i)^language\\s+[^<]+<asr_text>\\s*")
+        private val ASR_TAG = Regex("(?i)<asr_text>")
     }
 }

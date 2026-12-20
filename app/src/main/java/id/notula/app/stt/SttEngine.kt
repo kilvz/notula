@@ -10,6 +10,8 @@ interface SttEngine {
     /** Muat model lebih awal (opsional) agar ucapan pertama tidak menunggu. */
     suspend fun warmUp() {}
     fun close() {}
+    /** Tutup dan tunggu pekerjaan native yang sedang berjalan selesai. */
+    suspend fun closeAndJoin() { close() }
     /** true jika engine memakai jaringan */
     val isCloud: Boolean get() = false
 }
@@ -20,6 +22,7 @@ object EngineFactory {
             val path = modelPath ?: throw IllegalStateException(UiText.localModelNotDownloaded)
             if (path.startsWith("saf://")) {
                 val modelId = path.removePrefix("saf://")
+                if (modelId.isBlank()) throw IllegalStateException(UiText.localModelNotDownloaded)
                 val handle = id.notula.app.core.ModelPaths.openNativeModel(
                     id.notula.app.core.AppCtx.get(), modelId
                 ) ?: throw IllegalStateException(UiText.localModelNotDownloaded)
@@ -88,7 +91,7 @@ object EngineFactory {
         )
 
         Engine.CUSTOM -> OpenAiCompatibleEngine(
-            baseUrl = prefs.customBaseUrl.trimEnd('/'),
+            baseUrl = prefs.customBaseUrl.trim().trimEnd('/'),
             apiKey = prefs.keyOf(Engine.CUSTOM),
             model = prefs.modelOf(Engine.CUSTOM),
             language = prefs.language,

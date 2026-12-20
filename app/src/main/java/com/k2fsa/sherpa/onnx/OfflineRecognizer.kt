@@ -194,7 +194,8 @@ class OfflineRecognizer(
     assetManager: AssetManager? = null,
     val config: OfflineRecognizerConfig,
 ) {
-    private var ptr: Long
+    @Volatile private var ptr: Long
+    private val lock = Any()
 
     init {
         ptr = if (assetManager != null) {
@@ -207,22 +208,28 @@ class OfflineRecognizer(
         }
     }
 
+    private fun handle(): Long = ptr.also {
+        check(it != 0L) { "OfflineRecognizer already released" }
+    }
+
+    @Synchronized
     protected fun finalize() {
-        if (ptr != 0L) {
-            delete(ptr)
+        val p = ptr
+        if (p != 0L) {
             ptr = 0
+            delete(p)
         }
     }
 
     fun release() = finalize()
 
     fun createStream(): OfflineStream {
-        val p = createStream(ptr)
+        val p = createStream(handle())
         return OfflineStream(p)
     }
 
     fun createStream(hotwords: String): OfflineStream {
-        val p = createStreamWithHotwords(ptr, hotwords)
+        val p = createStreamWithHotwords(handle(), hotwords)
         return OfflineStream(p)
     }
 
@@ -230,9 +237,9 @@ class OfflineRecognizer(
         return getResult(stream.ptr)
     }
 
-    fun decode(stream: OfflineStream) = decode(ptr, stream.ptr)
+    fun decode(stream: OfflineStream) = synchronized(lock) { decode(handle(), stream.ptr) }
 
-    fun setConfig(config: OfflineRecognizerConfig) = setConfig(ptr, config)
+    fun setConfig(config: OfflineRecognizerConfig) = synchronized(lock) { setConfig(handle(), config) }
 
     private external fun delete(ptr: Long)
 

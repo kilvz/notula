@@ -87,13 +87,13 @@ object QwenManager {
     /** Hanya untuk penghapusan tertunda setelah unduhan aktif dibatalkan. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val client = OkHttpClient.Builder()
+    private val client = Http.client.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
 
     fun isArm64(): Boolean =
-        Build.SUPPORTED_ABIS.firstOrNull()?.startsWith("arm64") == true
+        Build.SUPPORTED_64_BIT_ABIS.any { it.startsWith("arm64") }
 
     fun ramGb(context: Context): Double = runCatching {
         val am = context.getSystemService(ActivityManager::class.java)
@@ -106,8 +106,7 @@ object QwenManager {
     fun isSupported(context: Context): Boolean = isArm64() && ramGb(context) >= 5.5
 
     fun dir(context: Context): File =
-        (ModelPaths.find(context, "qwen3-asr") ?: ModelPaths.target(context, "qwen3-asr"))
-            .apply { mkdirs() }
+        ModelPaths.find(context, "qwen3-asr") ?: ModelPaths.target(context, "qwen3-asr")
 
     fun legacyDirs(context: Context): List<File> = listOf(
         ModelPaths.internalRoot(context).resolve("qwen3-asr"),
@@ -135,8 +134,8 @@ object QwenManager {
     }
 
     fun isPartial(context: Context): Boolean {
-        val states = files(context)
-        return states.any { it.have > 0 && it.have < it.need }
+        val sum = files(context).sumOf { it.have }
+        return sum > 0L && sum < totalBytes
     }
 
     fun isVerified(context: Context): Boolean =
@@ -306,6 +305,7 @@ object QwenManager {
                         var sum = 0L
                         while (inp.read(buf).also { read = it } != -1) {
                             if (read <= 0) continue
+                            if (sum + read > spec.bytes) return@runCatching null
                             o.write(buf, 0, read)
                             sum += read
                         }
@@ -328,38 +328,43 @@ object QwenManager {
     /** Buka file-file besar Qwen dari folder SAF lewat staging terverifikasi hash. */
     fun openNative(context: Context): OpenNative? {
         val handles = mutableListOf<ModelPaths.NativeHandle>()
-        fun open(rel: String): String? {
-            val spec = FILES.firstOrNull { it.path == rel } ?: return null
-            val h = ModelPaths.openNative(
-                context, "qwen3-asr/$rel",
-                expectedSha256 = spec.sha256, expectedSize = spec.bytes
-            ) ?: return null
-            handles += h
-            return h.path
-        }
-        val conv = open("conv_frontend.onnx")
-        val enc = open("encoder.int8.onnx")
-        val dec = open("decoder.int8.onnx")
-        val tok = if (conv != null && enc != null && dec != null) {
-            if (ModelPaths.isSafMode()) prepareTokenizer(context)
-            else File(dir(context), "tokenizer").takeIf { tokDir ->
-                tokDir.isDirectory && FILES
-                    .filter { it.path.startsWith("tokenizer/") }
-                    .all { spec ->
-                        val f = File(tokDir, spec.path.removePrefix("tokenizer/"))
-                        f.isFile && f.length() == spec.bytes &&
-                            ModelPaths.fileMatchesSha(f, spec.sha256)
-                    }
+        try {
+            fun open(rel: String): String? {
+                val spec = FILES.firstOrNull { it.path == rel } ?: return null
+                val h = ModelPaths.openNative(
+                    context, "qwen3-asr/$rel",
+                    expectedSha256 = spec.sha256, expectedSize = spec.bytes
+                ) ?: return null
+                handles += h
+                return h.path
             }
-        } else {
-            null
-        }
-        if (conv == null || enc == null || dec == null || tok == null) {
+            val conv = open("conv_frontend.onnx")
+            val enc = open("encoder.int8.onnx")
+            val dec = open("decoder.int8.onnx")
+            val tok = if (conv != null && enc != null && dec != null) {
+                if (ModelPaths.isSafMode()) prepareTokenizer(context)
+                else File(dir(context), "tokenizer").takeIf { tokDir ->
+                    tokDir.isDirectory && FILES
+                        .filter { it.path.startsWith("tokenizer/") }
+                        .all { spec ->
+                            val f = File(tokDir, spec.path.removePrefix("tokenizer/"))
+                            f.isFile && f.length() == spec.bytes &&
+                                ModelPaths.fileMatchesSha(f, spec.sha256)
+                        }
+                }
+            } else {
+                null
+            }
+            if (conv == null || enc == null || dec == null || tok == null) {
+                handles.forEach { runCatching { it.close() } }
+                return null
+            }
+            val keepAlive = java.io.Closeable { handles.forEach { runCatching { it.close() } } }
+            return OpenNative(conv, enc, dec, tok.absolutePath, keepAlive)
+        } catch (t: Throwable) {
             handles.forEach { runCatching { it.close() } }
-            return null
+            throw t
         }
-        val keepAlive = java.io.Closeable { handles.forEach { runCatching { it.close() } } }
-        return OpenNative(conv, enc, dec, tok.absolutePath, keepAlive)
     }
 
     fun download(context: Context) {
@@ -367,11 +372,11 @@ object QwenManager {
     }
 
     /** Dijalankan oleh DownloadService (foreground) agar tetap hidup di latar. */
-    suspend fun downloadNow(context: Context): Boolean {
+    suspend fun downloadNow(context: Context): Boolean = withContext(Dispatchers.IO) {
         // Epoch ditangkap SEBELUM menunggu mutex: cancel() yang datang saat
         // unduhan ini antre tidak boleh tertimpa reset di dalam lock.
         val epoch = cancelEpoch.get()
-        return downloadMutex.withLock { downloadLocked(context, epoch) }
+        downloadMutex.withLock { downloadLocked(context, epoch) }
     }
 
     private suspend fun downloadLocked(context: Context, epoch: Int): Boolean {
@@ -398,33 +403,42 @@ object QwenManager {
                 runCatching { dir(context).deleteRecursively() }
             }
             val root = dir(context)
+            root.mkdirs()
             val safMode = ModelPaths.isSafMode()
-            // Berkas yang sudah utuh+terverifikasi di SAF tidak diunduh ulang.
+            // Berkas yang sudah utuh+terverifikasi di SAF atau lokal tidak diunduh ulang.
             val safValid = mutableSetOf<String>()
-            if (safMode && !corrupt) {
+            val localValid = mutableSetOf<String>()
+            if (!corrupt) {
                 for (f in FILES) {
                     if (cancelled()) throw CancellationException("cancelled")
-                    if (checkFile(context, root, f) == Check.OK) safValid += f.path
+                    val target = File(root, f.path)
+                    if (safMode && checkFile(context, root, f) == Check.OK) {
+                        safValid += f.path
+                    } else if (target.isFile && target.length() == f.bytes &&
+                        ModelPaths.fileMatchesSha(target, f.sha256)
+                    ) {
+                        localValid += f.path
+                    }
                 }
             }
             // Cek ruang di volume tujuan nyata (root staging: internal,
             // kartu SD, atau folder publik) — bukan selalu filesDir.
+            // Berkas target yang belum terverifikasi tidak dikreditkan:
+            // unduhan baru ditulis di sampingnya sebagai .part.
             var need = 0L
             for (f in FILES) {
-                if (f.path in safValid) continue
+                if (f.path in safValid || f.path in localValid) continue
                 val target = File(root, f.path)
                 val part = File(target.absolutePath + ".part")
-                val have = maxOf(
-                    if (target.isFile) target.length() else 0L,
-                    if (part.isFile) part.length() else 0L
-                ).coerceAtMost(f.bytes)
+                val have = (if (part.isFile) part.length() else 0L).coerceAtMost(f.bytes)
                 need += f.bytes - have
             }
             val free = root.usableSpace
-            if (need > 0 && free > 0 && free < need) {
+            if (need > 0 && root.exists() && free < need) {
+                val needMb = (need + 1024L * 1024L - 1L) / (1024L * 1024L)
                 _progress.value = Progress(
                     active = false,
-                    error = UiText.storageShort(need / 1024 / 1024, free / 1024 / 1024)
+                    error = UiText.storageShort(needMb, free / 1024 / 1024)
                 )
                 return false
             }
@@ -438,17 +452,10 @@ object QwenManager {
                 }
                 val target = File(root, f.path)
                 target.parentFile?.mkdirs()
-                // Berkas eksisting hanya dilewati bila ukuran persis DAN
-                // SHA-256 cocok (tidak ada lagi toleransi 98%).
-                if (target.isFile && target.length() == f.bytes) {
-                    val hash = Hash.sha256(target)
-                    if (hash != null && hash.equals(f.sha256, ignoreCase = true)) {
-                        already += f.bytes
-                        _progress.value = _progress.value.copy(downloaded = already)
-                        continue
-                    }
-                    // Hash tidak cocok / gagal dibaca: unduh ulang; berkas
-                    // lama baru ditimpa setelah pengganti terverifikasi.
+                if (f.path in localValid) {
+                    already += f.bytes
+                    _progress.value = _progress.value.copy(downloaded = already)
+                    continue
                 }
                 _progress.value = _progress.value.copy(currentFile = f.path, downloaded = already)
                 val part = File(target.absolutePath + ".part")
@@ -504,7 +511,8 @@ object QwenManager {
                 if (!ModelPaths.copyToSaf(context, "qwen3-asr/.verified", File(root, ".verified"))) {
                     error(UiText.copyToFolderFailed)
                 }
-                runCatching { root.deleteRecursively() }
+                // Staging dibiarkan agar engine native tidak menyalin ulang
+                // ~940 MB dari SAF pada sesi berikutnya.
             }
             History.prefs.update {
                 it.copy(
@@ -517,7 +525,7 @@ object QwenManager {
         } catch (t: CancellationException) {
             _progress.value = Progress(
                 active = false,
-                downloaded = installedBytes(context),
+                downloaded = files(context).sumOf { it.have },
                 error = UiText.cancelled
             )
             // Lempar ulang hanya bila coroutine pemanggil memang dibatalkan;
@@ -528,13 +536,13 @@ object QwenManager {
             if (cancelled()) {
                 _progress.value = Progress(
                     active = false,
-                    downloaded = installedBytes(context),
+                    downloaded = files(context).sumOf { it.have },
                     error = UiText.cancelled
                 )
             } else {
                 _progress.value = Progress(
                     active = false,
-                    downloaded = installedBytes(context),
+                    downloaded = files(context).sumOf { it.have },
                     error = t.message ?: UiText.qwenDownloadFailedShort
                 )
             }
@@ -551,24 +559,14 @@ object QwenManager {
         }
     }
 
-    fun delete(context: Context) {
-        if (SessionGuard.isBusy()) return
+    suspend fun delete(context: Context) = withContext(Dispatchers.IO) {
+        if (SessionGuard.isBusy()) return@withContext
         val appCtx = context.applicationContext
-        if (downloadMutex.tryLock()) {
-            try {
-                deleteLocked(appCtx)
-            } finally {
-                downloadMutex.unlock()
-            }
-        } else {
-            // Unduhan/verifikasi sedang berjalan: batalkan, lalu hapus
-            // setelah mutex bebas agar tidak balapan dengan penulis berkas.
-            cancel()
-            scope.launch {
-                downloadMutex.withLock {
-                    if (!SessionGuard.isBusy()) deleteLocked(appCtx)
-                }
-            }
+        // Unduhan/verifikasi sedang berjalan: batalkan, lalu hapus
+        // setelah mutex bebas agar tidak balapan dengan penulis berkas.
+        if (_progress.value.active) cancel()
+        downloadMutex.withLock {
+            if (!SessionGuard.isBusy()) deleteLocked(appCtx)
         }
     }
 

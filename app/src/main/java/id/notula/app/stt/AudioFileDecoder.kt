@@ -44,7 +44,7 @@ object AudioFileDecoder {
             System.arraycopy(src, 0, data, size, count)
             size = needed
         }
-        fun toArray(): ShortArray = data.copyOf(size)
+        fun toArray(): ShortArray = if (size == data.size) data else data.copyOf(size)
     }
 
     /**
@@ -76,7 +76,7 @@ object AudioFileDecoder {
             var outCount = 0
             // Emit hanya output yang kedua sampel interpolasinya sudah ada;
             // sisanya menunggu chunk berikutnya (atau flush()).
-            while (nextPos + 1.0 <= lastIdx.toDouble()) {
+            while (nextPos.toLong() + 1L <= lastIdx) {
                 if (outCount == out.size) {
                     collector.add(out, outCount)
                     outCount = 0

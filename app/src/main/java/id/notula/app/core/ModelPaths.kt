@@ -72,11 +72,8 @@ object ModelPaths {
     fun hasPublicAccess(): Boolean {
         // Varian Play Store: model selalu internal (tidak ada izin all-files).
         if (BuildConfig.PLAY) return false
-        return runCatching {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
-                Environment.isExternalStorageManager()
-            else true
-        }.getOrDefault(false)
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return false
+        return runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
     }
 
     /** Folder aplikasi di penyimpanan bersama (tanpa izin khusus, bisa dibaca native). */
@@ -227,13 +224,16 @@ object ModelPaths {
         for (candidate in safCandidatePaths(relative)) {
             walkPath(root, candidate)?.let { found[it.uri.toString()] = it }
         }
-        // Pindai satu tingkat subfolder berdasarkan nama berkas.
-        val name = parts.last()
-        runCatching {
-            root.listFiles().filter { it.isDirectory }.forEach { dir ->
-                runCatching { dir.listFiles() }.getOrDefault(emptyArray())
-                    .filter { it.isFile && it.name.equals(name, true) }
-                    .forEach { found[it.uri.toString()] = it }
+        // Pindai satu tingkat subfolder berdasarkan nama berkas HANYA untuk
+        // path top-level (mis. berkas Whisper). Path bersarang wajib persis.
+        if (parts.size == 1) {
+            val name = parts.last()
+            runCatching {
+                root.listFiles().filter { it.isDirectory }.forEach { dir ->
+                    runCatching { dir.listFiles() }.getOrDefault(emptyArray())
+                        .filter { it.isFile && it.name.equals(name, true) }
+                        .forEach { found[it.uri.toString()] = it }
+                }
             }
         }
         return found.values.toList()
@@ -274,20 +274,35 @@ object ModelPaths {
             val verified = mutableListOf<String>()
             val corrupt = mutableListOf<String>()
             for (model in LocalModels.ALL) {
-                val doc = safDocument(context, model.file) ?: continue
-                val len = documentSize(context, doc)
-                if (len <= 0) continue
-                if (model.bytes > 0 && len != model.bytes) {
-                    // Ukuran tidak persis: bukan model resmi yang utuh.
-                    corrupt += model.id
-                    continue
+                val docs = safDocuments(context, model.file)
+                if (docs.isEmpty()) continue
+                var verifiedOne = false
+                var corruptOne = false
+                var ambiguous = false
+                for (doc in docs) {
+                    val len = documentSize(context, doc)
+                    if (len <= 0) continue
+                    if (model.bytes > 0 && len != model.bytes) {
+                        corruptOne = true
+                        continue
+                    }
+                    if (model.sha256.isBlank()) {
+                        verifiedOne = true
+                        break
+                    }
+                    val hash = safSha256(context, doc)
+                    when {
+                        hash == null -> ambiguous = true
+                        hash.equals(model.sha256, ignoreCase = true) -> {
+                            verifiedOne = true
+                            break
+                        }
+                        else -> corruptOne = true
+                    }
                 }
-                if (model.sha256.isBlank()) continue
-                val hash = safSha256(context, doc)
                 when {
-                    hash == null -> Unit // error I/O sementara: jangan tandai apa pun
-                    hash.equals(model.sha256, ignoreCase = true) -> verified += model.id
-                    else -> corrupt += model.id
+                    verifiedOne -> verified += model.id
+                    corruptOne && !ambiguous -> corrupt += model.id
                 }
             }
             if (verified.isNotEmpty() || corrupt.isNotEmpty()) {
@@ -367,7 +382,7 @@ object ModelPaths {
         }
         // Tulis salinan baru ke dokumen sementara dulu.
         val written = runCatching {
-            val out = context.contentResolver.openOutputStream(tmp.uri, "wt")
+            val out = context.contentResolver.openOutputStream(tmp.uri, "w")
                 ?: return@runCatching null
             out.use { o -> source.inputStream().use { copyWithDigest(it, o) } }
         }.getOrNull()
@@ -413,7 +428,7 @@ object ModelPaths {
         }
         if (!swapOk) {
             // Kembalikan berkas lama; salinan baru dibuang.
-            backups.forEach { (old, _) -> runCatching { old.renameTo(name) } }
+            backups.forEach { (old, backupName) -> runCatching { old.renameTo(backupName) } }
             deleteTmp()
             return false
         }
@@ -494,57 +509,68 @@ object ModelPaths {
         expectedSha256: String?,
         expectedSize: Long
     ): File? {
-        val doc = safDocument(context, relative) ?: return null
         val staged = File(internalRoot(context), relative)
         val sha = expectedSha256 ?: knownSha256(relative)
         val wantSize = if (expectedSize > 0) expectedSize else knownSize(relative)
-        val docSize = documentSize(context, doc)
-        if (wantSize > 0 && docSize > 0 && docSize != wantSize) return null
-        val expected = when {
-            docSize > 0 -> docSize
-            wantSize > 0 -> wantSize
-            else -> -1L
+        // Coba semua kandidat SAF: duplikat korup di satu lokasi tidak boleh
+        // menutupi salinan utuh di lokasi lain.
+        data class Cand(val doc: DocumentFile, val size: Long, val expected: Long)
+
+        val cands = safDocuments(context, relative).mapNotNull { doc ->
+            val docSize = documentSize(context, doc)
+            if (wantSize > 0 && docSize > 0 && docSize != wantSize) return@mapNotNull null
+            val expected = when {
+                docSize > 0 -> docSize
+                wantSize > 0 -> wantSize
+                else -> -1L
+            }
+            Cand(doc, docSize, expected)
         }
+        if (cands.isEmpty()) return null
         // Salinan staging lama hanya dipakai ulang bila ukuran persis dan
         // (bila dikenal) hash-nya cocok.
-        if (staged.isFile && staged.length() > 0 &&
-            (expected <= 0 || staged.length() == expected) &&
-            (sha == null || fileMatchesSha(staged, sha))
-        ) {
-            return staged
+        if (staged.isFile && staged.length() > 0) {
+            val anyExpected = cands.map { it.expected }.firstOrNull { it > 0 } ?: -1L
+            if ((anyExpected <= 0 || staged.length() == anyExpected) &&
+                (sha == null || fileMatchesSha(staged, sha))
+            ) {
+                return staged
+            }
         }
         staged.parentFile?.mkdirs()
-        // Ruang di volume tujuan nyata (internal): tmp hidup berdampingan
-        // dengan staging lama sampai pertukaran berhasil.
-        if (expected > 0) {
-            val free = (staged.parentFile ?: internalRoot(context)).usableSpace
-            if (free > 0 && free < expected) return null
-        }
-        val tmp = File(staged.absolutePath + ".tmp-" + System.nanoTime())
-        val copied = runCatching {
-            val input = context.contentResolver.openInputStream(doc.uri)
-                ?: return@runCatching null
-            input.use { inp ->
-                FileOutputStream(tmp).use { out ->
-                    val result = copyWithDigest(inp, out)
-                    out.fd.sync()
-                    result
-                }
+        for (cand in cands) {
+            val expected = cand.expected
+            if (expected > 0) {
+                val free = (staged.parentFile ?: internalRoot(context)).usableSpace
+                if (free < expected) continue
             }
-        }.getOrNull()
-        val ok = copied != null && copied.first > 0 &&
-            (expected <= 0 || copied.first == expected) &&
-            (sha == null || copied.second.equals(sha, ignoreCase = true))
-        if (!ok) {
-            runCatching { tmp.delete() }
-            return null
+            val tmp = File(staged.absolutePath + ".tmp-" + System.nanoTime())
+            val copied = runCatching {
+                val input = context.contentResolver.openInputStream(cand.doc.uri)
+                    ?: return@runCatching null
+                input.use { inp ->
+                    FileOutputStream(tmp).use { out ->
+                        val result = copyWithDigest(inp, out)
+                        out.fd.sync()
+                        result
+                    }
+                }
+            }.getOrNull()
+            val ok = copied != null && copied.first > 0 &&
+                (expected <= 0 || copied.first == expected) &&
+                (sha == null || copied.second.equals(sha, ignoreCase = true))
+            if (!ok) {
+                runCatching { tmp.delete() }
+                continue
+            }
+            if (!replaceModelFile(tmp, staged)) {
+                runCatching { tmp.delete() }
+                continue
+            }
+            if (sha != null) rememberVerified(staged, sha)
+            return staged.takeIf { it.isFile && it.length() > 0 }
         }
-        if (!replaceModelFile(tmp, staged)) {
-            runCatching { tmp.delete() }
-            return null
-        }
-        if (sha != null) rememberVerified(staged, sha)
-        return staged.takeIf { it.isFile && it.length() > 0 }
+        return null
     }
 
     fun openNative(
@@ -613,7 +639,12 @@ object ModelPaths {
 
     fun target(context: Context, relative: String): File = File(root(context), relative)
 
-    fun isPublicActive(): Boolean = hasPublicAccess() && publicRoot().canWrite()
+    fun isPublicActive(): Boolean {
+        if (!hasPublicAccess()) return false
+        val pub = publicRoot()
+        if (!pub.exists()) runCatching { pub.mkdirs() }
+        return pub.isDirectory && pub.canWrite()
+    }
 
     /**
      * Salin model dari penyimpanan internal ke folder publik (satu kali, saat
@@ -647,7 +678,7 @@ object ModelPaths {
                 }
                 out.parentFile?.mkdirs()
                 val free = (out.parentFile ?: dst).usableSpace
-                if (free > 0 && free < file.length()) continue
+                if (free < file.length()) continue
                 val tmp = File(out.absolutePath + ".tmp-" + System.nanoTime())
                 val copied = runCatching {
                     file.inputStream().use { inp ->
@@ -767,6 +798,10 @@ internal fun downloadModelPart(
         if (have > 0) builder.header("Range", "bytes=$have-")
         val call = client.newCall(builder.build())
         activeCall.set(call)
+        if (isCancelled()) {
+            call.cancel()
+            throw CancellationException("cancelled")
+        }
         var retryFresh = false
         try {
             call.execute().use { res ->

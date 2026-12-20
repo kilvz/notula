@@ -121,7 +121,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(
-                            Color(prefs.overlayBgColor).copy(alpha = prefs.overlayBgAlpha.coerceIn(0.2f, 1f))
+                            Color(prefs.overlayBgColor).copy(alpha = prefs.overlayBgAlpha.coerceIn(0.15f, 1f))
                         )
                         .border(1.dp, Violet.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                         .padding(14.dp)
@@ -141,11 +141,13 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                     Text(
                         UiStrings.s116,
                         color = Color(prefs.overlayTextColor),
-                        fontSize = prefs.overlayFontSize.sp,
+                        fontSize = prefs.overlayFontSize.coerceIn(10f, 40f).sp,
                         fontFamily = Fonts.family(prefs.overlayFontId),
                         fontWeight = FontWeight(prefs.overlayFontWeight.coerceIn(100, 900)),
-                        lineHeight = (prefs.overlayFontSize * 1.35f).sp,
-                        maxLines = prefs.overlayLines
+                        lineHeight = (prefs.overlayFontSize.coerceIn(10f, 40f) * 1.35f).sp,
+                        maxLines = prefs.overlayLines.coerceIn(1, 4),
+                        textAlign = if (prefs.overlayCenter) androidx.compose.ui.text.style.TextAlign.Center
+                        else androidx.compose.ui.text.style.TextAlign.Start
                     )
                 }
             }
@@ -188,9 +190,9 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
             SliderRow(
                 label = UiStrings.s143,
                 value = prefs.overlayFontWeight.toFloat(),
-                range = 300f..800f,
+                range = 300f..700f,
                 valueText = "${prefs.overlayFontWeight}"
-            ) { v -> History.prefs.update { it.copy(overlayFontWeight = ((v / 50f).roundToInt() * 50).coerceIn(300, 800)) } }
+            ) { v -> History.prefs.update { it.copy(overlayFontWeight = ((v / 100f).roundToInt() * 100).coerceIn(300, 700)) } }
             SliderRow(
                 label = UiStrings.s028,
                 value = prefs.overlayLines.toFloat(),
@@ -202,13 +204,13 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                 value = prefs.overlayBubbleAlpha,
                 range = 0.15f..1f,
                 valueText = "${(prefs.overlayBubbleAlpha * 100).roundToInt()}%"
-            ) { v -> History.prefs.update { it.copy(overlayBubbleAlpha = v) } }
+            ) { v -> if (v.isFinite()) History.prefs.update { it.copy(overlayBubbleAlpha = v.coerceIn(0.15f, 1f)) } }
             SliderRow(
                 label = UiStrings.s142,
                 value = prefs.overlayBgAlpha,
                 range = 0.2f..1f,
                 valueText = "${(prefs.overlayBgAlpha * 100).roundToInt()}%"
-            ) { v -> History.prefs.update { it.copy(overlayBgAlpha = v) } }
+            ) { v -> if (v.isFinite()) History.prefs.update { it.copy(overlayBgAlpha = v.coerceIn(0.2f, 1f)) } }
 
             Spacer(Modifier.height(6.dp))
             Text(UiStrings.s333, color = TextMid, fontSize = 12.sp)

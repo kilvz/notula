@@ -9,26 +9,34 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 
 fun Drawable.toImageBitmap(size: Int = 128): ImageBitmap {
-    val target = size.coerceAtLeast(1)
+    val target = size.coerceIn(1, 2048)
     if (this is BitmapDrawable) {
         val bmp = bitmap
-        if (bmp != null && !bmp.isRecycled) {
-            // Hormati ukuran yang diminta: bitmap raksasa diskalakan turun
-            // agar tidak membebani memori UI.
-            if (bmp.width <= target && bmp.height <= target) return bmp.asImageBitmap()
-            val scale = target.toFloat() / maxOf(bmp.width, bmp.height)
-            val w = (bmp.width * scale).toInt().coerceAtLeast(1)
-            val h = (bmp.height * scale).toInt().coerceAtLeast(1)
-            return Bitmap.createScaledBitmap(bmp, w, h, true).asImageBitmap()
+            ?: throw IllegalStateException("BitmapDrawable has null bitmap")
+        if (bmp.isRecycled) throw IllegalStateException("BitmapDrawable has recycled bitmap")
+        // Hormati ukuran yang diminta: bitmap raksasa diskalakan turun
+        // agar tidak membebani memori UI.
+        if (bmp.width <= target && bmp.height <= target) {
+            // Salin agar cache ImageBitmap tidak ikut rusak bila drawable
+            // asli me-recycle/mengubah bitmap-nya.
+            return bmp.copy(bmp.config ?: Bitmap.Config.ARGB_8888, false).asImageBitmap()
         }
-        // Bitmap sudah di-recycle: jatuh ke jalur gambar ulang di bawah.
+        val scale = target.toFloat() / maxOf(bmp.width, bmp.height)
+        val w = (bmp.width * scale).toInt().coerceAtLeast(1)
+        val h = (bmp.height * scale).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bmp, w, h, true).asImageBitmap()
     }
-    val bmp = Bitmap.createBitmap(target, target, Bitmap.Config.ARGB_8888)
+    val iw = intrinsicWidth
+    val ih = intrinsicHeight
+    val (width, height) = if (iw > 0 && ih > 0) {
+        val scale = target.toFloat() / maxOf(iw, ih)
+        (iw * scale).toInt().coerceAtLeast(1) to (ih * scale).toInt().coerceAtLeast(1)
+    } else target to target
+    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
-    // Jangan mutasi bounds asli Drawable yang mungkin dipakai ulang.
     val oldBounds = Rect(bounds)
     try {
-        setBounds(0, 0, target, target)
+        setBounds(0, 0, width, height)
         draw(canvas)
     } finally {
         bounds = oldBounds

@@ -41,7 +41,6 @@
     <application
         android:name=".NotulaApp"
         android:allowBackup="false"
-        android:extractNativeLibs="false"
         android:largeHeap="true"
         android:allowAudioPlaybackCapture="true"
         android:icon="@mipmap/ic_launcher"

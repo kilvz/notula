@@ -38,6 +38,7 @@ class DownloadService : Service() {
     companion object {
         private const val CHANNEL_ID = "downloads"
         private const val NOTIF_ID = 73
+        private const val NOTIF_DONE_ID = 74
         private const val ACTION_START = "id.notula.app.DOWNLOAD_START"
         private const val ACTION_CANCEL = "id.notula.app.DOWNLOAD_CANCEL"
         private const val EXTRA_KIND = "kind"
@@ -71,6 +72,8 @@ class DownloadService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var job: Job? = null
+    @Volatile private var active = false
+    @Volatile private var lastNotif: Notification? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -83,30 +86,40 @@ class DownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL) {
             // Batalkan job + unduhan HTTP-nya, lepas foreground, berhenti.
+            active = false
             job?.cancel()
             job = null
             ModelManager.cancel()
             QwenManager.cancel()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIF_DONE_ID)
             stopSelf()
             return START_NOT_STICKY
         }
-        // Guard DULU: unduhan kedua tidak boleh menimpa kind/modelId yang
-        // sedang berjalan. startForeground tetap wajib dipanggil karena
-        // intent ini datang lewat startForegroundService().
-        if (job?.isActive == true) {
-            startForegroundCompat(buildNotification(0f, UiText.preparingDownload, true))
-            return START_REDELIVER_INTENT
+        // Guard DULU: unduhan kedua tidak boleh menimpa job yang sedang
+        // berjalan, dan tidak boleh menghapus progres notification aktif.
+        if (active) {
+            startForegroundCompat(lastNotif ?: buildNotification(0f, UiText.preparingDownload, true))
+            return START_NOT_STICKY
         }
         val activeKind = intent?.getStringExtra(EXTRA_KIND) ?: KIND_WHISPER
         val activeModelId = intent?.getStringExtra(EXTRA_ID) ?: ""
-
-        if (!startForegroundCompat(buildNotification(0f, UiText.preparingDownload, true))) {
-            // Gagal jadi foreground (mis. dibatasi latar belakang): jangan
-            // hidup sebagai service latar yang akan dibunuh sistem.
-            stopSelf()
+        if (activeKind == KIND_WHISPER && activeModelId.isBlank()) {
+            startForegroundCompat(buildNotification(0f, UiText.preparingDownload, true))
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
             return START_NOT_STICKY
         }
+
+        val initial = buildNotification(0f, UiText.preparingDownload, true)
+        if (!startForegroundCompat(initial)) {
+            // Gagal jadi foreground (mis. dibatasi latar belakang): jangan
+            // hidup sebagai service latar yang akan dibunuh sistem.
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        lastNotif = initial
+        active = true
 
         job = scope.launch {
             val ticker = launch {
@@ -134,19 +147,18 @@ class DownloadService : Service() {
 
             ticker.cancel()
             if (!isActive) return@launch // dibatalkan: ACTION_CANCEL sudah membersihkan
+            active = false
             if (ok) {
-                updateNotification(1f, UiText.downloadDone, false, done = true)
-                delay(1800)
+                postDoneNotification(1f, UiText.downloadDone)
             } else {
                 val err = if (activeKind == KIND_QWEN) QwenManager.progress.value.error
                 else ModelManager.progress.value.error
-                updateNotification(0f, err ?: UiText.downloadFailedTap, false, done = true)
-                delay(3000)
+                postDoneNotification(0f, err ?: UiText.downloadFailedTap)
             }
             ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopSelf(startId)
         }
-        return START_REDELIVER_INTENT
+        return START_NOT_STICKY
     }
 
     /**
@@ -154,6 +166,7 @@ class DownloadService : Service() {
      * ini sebelum membunuh proses.
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
+        active = false
         job?.cancel()
         job = null
         ModelManager.cancel()
@@ -171,8 +184,14 @@ class DownloadService : Service() {
     }
 
     private fun updateNotification(fraction: Float, text: String, indeterminate: Boolean, done: Boolean = false) {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIF_ID, buildNotification(fraction, text, indeterminate, done))
+        val n = buildNotification(fraction, text, indeterminate, done)
+        lastNotif = n
+        runCatching { getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, n) }
+    }
+
+    private fun postDoneNotification(fraction: Float, text: String) {
+        val n = buildNotification(fraction, text, false, done = true)
+        runCatching { getSystemService(NotificationManager::class.java)?.notify(NOTIF_DONE_ID, n) }
     }
 
     private fun buildNotification(
@@ -229,6 +248,11 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
+        if (job?.isActive == true) {
+            ModelManager.cancel()
+            QwenManager.cancel()
+        }
+        active = false
         scope.cancel()
         super.onDestroy()
     }

@@ -2,9 +2,16 @@ package id.notula.app.update
 
 import id.notula.app.core.UiText
 import id.notula.app.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -55,8 +62,36 @@ object UpdateChecker {
         return hex.takeIf { it.length == 64 && it.all { c -> c in "0123456789abcdef" } }
     }
 
+    private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { runCatching { cancel() } }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: java.io.IOException) {
+                if (!cont.isCancelled) cont.resumeWithException(e)
+            }
+            override fun onResponse(call: Call, response: Response) {
+                if (!cont.isActive) { response.close(); return }
+                cont.resume(response) { response.close() }
+            }
+        })
+    }
+
     suspend fun check(currentVersion: String): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
+            runCatching {
+                checkInner(currentVersion)
+            }.onFailure { e ->
+                if (e is CancellationException) throw e
+                UpdateState.message.value = e.message ?: UiText.updateCheckFailed
+            }.also {
+                UpdateState.checking.value = false
+            }
+        } catch (e: CancellationException) {
+            UpdateState.checking.value = false
+            throw e
+        }
+    }
+
+    private suspend fun checkInner(currentVersion: String): UpdateInfo? {
             UpdateState.checking.value = true
             UpdateState.message.value = null
             val url = "https://api.github.com/repos/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest"
@@ -65,7 +100,7 @@ object UpdateChecker {
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "Notula")
                 .build()
-            client.newCall(req).execute().use { res ->
+            return client.newCall(req).await().use { res ->
                 if (res.code == 404) {
                     UpdateState.message.value = UiText.updateNoRelease
                     return@use null
@@ -85,14 +120,21 @@ object UpdateChecker {
                         if (a.optString("name").endsWith(".apk", true)) {
                             val candidate = a.optString("browser_download_url")
                             if (isSafeUrl(candidate)) {
-                                apk = candidate
-                                sha = parseSha256(a.optString("digest"))
+                                val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
+                                val name = a.optString("name")
+                                // Prefer APK yang cocok ABI perangkat; jika tidak ada pakai yang pertama.
+                                if (apk == null || (abi.isNotEmpty() && name.contains(abi, true))) {
+                                    apk = candidate
+                                    sha = parseSha256(a.optString("digest"))
+                                }
+                                if (apk != null && (abi.isEmpty() || name.contains(abi, true))) break
                             }
-                            break
                         }
                     }
                 }
-                val newer = isNewer(tag, currentVersion)
+                val comparable = currentVersion.isNotBlank() && currentVersion.any { it.isDigit() } &&
+                    currentVersion != "—"
+                val newer = comparable && isNewer(tag, currentVersion)
                 if (newer) {
                     val info = UpdateInfo(tag, notes, apk, page, sha)
                     UpdateState.available.value = info
@@ -100,15 +142,11 @@ object UpdateChecker {
                     info
                 } else {
                     UpdateState.available.value = null
-                    UpdateState.message.value = UiText.updateUpToDate(currentVersion)
+                    UpdateState.message.value = if (!comparable) UiText.updateUpToDate("?")
+                    else UiText.updateUpToDate(currentVersion)
                     null
                 }
             }
-        }.onFailure {
-            UpdateState.message.value = it.message ?: UiText.updateCheckFailed
-        }.also {
-            UpdateState.checking.value = false
-        }
     }
 
     fun isNewer(latest: String, current: String): Boolean {

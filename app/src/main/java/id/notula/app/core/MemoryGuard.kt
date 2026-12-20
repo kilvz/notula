@@ -57,12 +57,19 @@ object MemoryGuard {
     fun resolveLocalModel(context: Context, prefs: Prefs): LocalChoice? {
         fun ok(id: String): Boolean {
             if (prefs.rejectedModels.contains(id)) return false
+            if (prefs.corruptModels.contains(id)) return false
             if (!LocalModels.isInstalled(context, id)) return false
             return canLoad(context, id)
         }
 
         val preferred = if (prefs.autoModel) prefs.bestModelId?.takeIf { it.isNotBlank() } ?: prefs.localModelId
             else prefs.localModelId
+        if (preferred == "custom") {
+            val f = prefs.customModelPath?.let { java.io.File(it) }
+            if (f != null && f.isFile && f.length() > 0 && canLoad(context, "custom")) {
+                return LocalChoice("custom", null)
+            }
+        }
         val preferredIndex = ORDER.indexOf(preferred)
 
         if (preferredIndex >= 0) {

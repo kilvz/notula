@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -39,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,7 +119,7 @@ fun OnboardingWizard(
     onDownloadModel: (String) -> Unit
 ) {
     val ctx = LocalContext.current
-    var step by remember { mutableIntStateOf(0) }
+    var step by rememberSaveable { mutableIntStateOf(0) }
     val total = STEP_TITLES.size
 
     // Praseleksi bahasa audio dari bahasa perangkat bila didukung.
@@ -137,15 +139,16 @@ fun OnboardingWizard(
     }
 
     fun finish() {
+        val cur = History.prefs.prefs
         // Unduh otomatis hanya bila opsi aktif dan modelnya model katalog
         // (bukan berkas kustom yang dipilih pengguna).
-        if (prefs.autoDownloadLocal &&
-            prefs.engine == Engine.LOCAL &&
-            prefs.localModelId != "custom" &&
-            prefs.customModelPath == null &&
-            !LocalModels.isInstalled(ctx, prefs.localModelId)
+        if (cur.autoDownloadLocal &&
+            cur.engine == Engine.LOCAL &&
+            cur.localModelId != "custom" &&
+            cur.customModelPath == null &&
+            !LocalModels.isInstalled(ctx, cur.localModelId)
         ) {
-            onDownloadModel(prefs.localModelId)
+            onDownloadModel(cur.localModelId)
         }
         History.prefs.update {
             it.copy(
@@ -159,6 +162,7 @@ fun OnboardingWizard(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
+            .imePadding()
             .padding(horizontal = 16.dp)
     ) {
         Spacer(Modifier.height(14.dp))
@@ -172,7 +176,14 @@ fun OnboardingWizard(
                     fontSize = 12.sp,
                     modifier = Modifier
                         .clip(RoundedCornerShape(9.dp))
-                        .clickable { History.prefs.update { it.copy(onboardingDone = true) } }
+                        .clickable {
+                            History.prefs.update {
+                                it.copy(
+                                    onboardingDone = true,
+                                    translateTo = translateToFor(it.outputLanguage)
+                                )
+                            }
+                        }
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 )
             }
@@ -532,13 +543,10 @@ private fun SourceStep(prefs: Prefs, permTick: Int, onOpenApps: () -> Unit) {
             )
         }
         Spacer(Modifier.height(12.dp))
-        val detectGranted = if (tick < 0) false
-        else if (BuildConfig.PLAY) UsageTracker.hasAccess(ctx)
-        else Tracker.isServiceEnabled(ctx)
+        val detectGranted = tick >= 0 && UsageTracker.hasAccess(ctx)
         Text(
             if (detectGranted) UiText.appDetectOn
-            else if (BuildConfig.PLAY) UiText.appDetectNeedsUsage
-            else UiText.appDetectNeedsA11y,
+            else UiText.appDetectNeedsUsage,
             color = if (detectGranted) Mint else TextLow,
             fontSize = 11.sp, lineHeight = 16.sp
         )
@@ -549,10 +557,7 @@ private fun SourceStep(prefs: Prefs, permTick: Int, onOpenApps: () -> Unit) {
             modifier = Modifier.clickable {
                 runCatching {
                     ctx.startActivity(
-                        Intent(
-                            if (BuildConfig.PLAY) Settings.ACTION_USAGE_ACCESS_SETTINGS
-                            else Settings.ACTION_ACCESSIBILITY_SETTINGS
-                        )
+                        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
                     )
                 }
             }
@@ -720,9 +725,14 @@ private fun SummaryStep(prefs: Prefs) {
         }
         Spacer(Modifier.height(8.dp))
         val en = UiStrings.isEnglish
-        val localReady = prefs.customModelPath?.let { File(it).exists() }
-            ?: (prefs.localModelId != "custom" &&
-                LocalModels.isInstalled(ctx, prefs.localModelId))
+        val localReady = if (prefs.localModelId == "custom") {
+            prefs.customModelPath?.let { File(it).exists() } == true
+        } else {
+            val effective = if (prefs.autoModel) {
+                prefs.bestModelId?.takeIf { it.isNotBlank() } ?: prefs.localModelId
+            } else prefs.localModelId
+            LocalModels.isInstalled(ctx, effective)
+        }
         val customUrlError = if (prefs.engine == Engine.CUSTOM) {
             wizardCustomBaseUrlError(prefs.customBaseUrl)
         } else null

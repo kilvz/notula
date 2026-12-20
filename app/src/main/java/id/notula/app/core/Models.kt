@@ -231,6 +231,8 @@ data class Session(
 ) {
     val plainText: String
         get() = lines.joinToString("\n") {
-            if (it.isSound) "(bunyi: ${it.text})" else it.text
+            if (it.isSound) {
+                if (UiStrings.isEnglish) "(sound: ${it.text})" else "(bunyi: ${it.text})"
+            } else it.text
         }
 }
