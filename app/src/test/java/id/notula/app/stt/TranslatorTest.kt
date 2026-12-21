@@ -1,5 +1,6 @@
 package id.notula.app.stt
 
+import id.notula.app.core.Engine
 import id.notula.app.core.Prefs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,6 +49,19 @@ class TranslatorTest {
         assertTrue(Translator.needsTranslation("你好", p.copy(translateAlways = false)))
         assertFalse(Translator.needsTranslation("café déjà vu", p.copy(translateAlways = false)))
         assertFalse(Translator.needsTranslation("   ", p))
+    }
+
+    @Test fun geminiCloudTranslationIsNotRepeatedLocally() {
+        val p = Prefs(
+            engine = Engine.GEMINI,
+            outputLanguage = "id",
+            translateTo = "Indonesia",
+            translateAlways = true
+        )
+        assertFalse(Translator.needsTranslation("你好世界", p))
+        assertFalse(Translator.needsTranslation("halo dunia", p))
+        // Tanpa translateTo aktif, pembersihan non-Latin tetap berjalan.
+        assertTrue(Translator.needsTranslation("你好世界", p.copy(translateTo = "")))
     }
 
     @Test fun crossScriptLanguagesDetectedWhenAlwaysOff() {

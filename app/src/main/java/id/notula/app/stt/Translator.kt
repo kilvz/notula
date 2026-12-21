@@ -6,16 +6,19 @@ import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.nl.languageid.LanguageIdentificationOptions
+import com.google.mlkit.nl.languageid.LanguageIdentifier
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
+import id.notula.app.core.Engine
 import id.notula.app.core.Prefs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import org.json.JSONArray
@@ -167,6 +170,11 @@ object Translator {
 
     fun needsTranslation(text: String, prefs: Prefs): Boolean {
         if (text.isBlank()) return false
+        // Mesin Gemini sudah menerjemahkan di dalam request cloud yang sama
+        // saat translateTo aktif; jangan terjemahkan ulang hasilnya.
+        if (prefs.engine == Engine.GEMINI &&
+            prefs.translateTo.trim().let { it.isNotBlank() && it != "none" }
+        ) return false
         val nonLatin = NON_LATIN.containsMatchIn(text)
         val target = targetFor(prefs)
         // Konversi otomatis ke huruf Latin hanya bila target beraksara Latin.
@@ -271,10 +279,13 @@ object Translator {
                     .addQueryParameter("sl", "auto")
                     .addQueryParameter("tl", targetCode.trim())
                     .addQueryParameter("dt", "t")
-                    .addQueryParameter("q", text)
                     .build()
+                // Teks transkrip dikirim lewat POST body (bukan query URL)
+                // agar tidak tercatat di log proxy/server perantara.
+                val form = FormBody.Builder().add("q", text).build()
                 val req = Request.Builder().url(url)
                     .header("User-Agent", "Mozilla/5.0 (Android) Notula")
+                    .post(form)
                     .build()
                 googleHttp.newCall(req).await().use { res ->
                     if (!res.isSuccessful) {
@@ -426,7 +437,10 @@ object Translator {
 
     private suspend fun detectLanguage(text: String): String? {
         val detected = languageId.identifyPossibleLanguages(text).await()
-        return detected.firstOrNull { it.confidence >= 0.35f }?.languageTag
+        return detected.firstOrNull {
+            it.confidence >= 0.35f &&
+                it.languageTag != LanguageIdentifier.UNDETERMINED_LANGUAGE_TAG
+        }?.languageTag
     }
 
     /** Bridge Task<T> Google Play Services ke coroutine. */

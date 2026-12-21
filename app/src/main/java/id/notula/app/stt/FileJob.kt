@@ -343,8 +343,8 @@ object FileJob {
                     warmup?.cancel()
                     runCatching { warmup?.join() }
                     runCatching { speakerRef?.close() }
-                    runCatching { engineRef?.closeAndJoin() }
                     if (activeEngine === engineRef) activeEngine = null
+                    runCatching { engineRef?.closeAndJoin() }
                 }
                 SessionBus.stop(
                     keepError = !finishedOk &&

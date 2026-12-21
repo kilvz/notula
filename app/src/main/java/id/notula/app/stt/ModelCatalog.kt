@@ -60,14 +60,13 @@ object ModelCatalog {
             ?.addPathSegment("models")
             ?.build()
             ?: throw IOException(UiText.customUrlNeedsHttps)
-        val req = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer ${Http.apiKeyHeader(key)}")
-            .get()
-            .build()
+        val keyHeader = Http.apiKeyHeader(key)
+        val reqBuilder = Request.Builder().url(url)
+        if (keyHeader.isNotEmpty()) reqBuilder.header("Authorization", "Bearer $keyHeader")
+        val req = reqBuilder.get().build()
         client.newCall(req).await().use { res ->
             val body = res.readBodyBounded()
-            if (!res.isSuccessful) error("HTTP ${res.code}: ${body.take(120)}")
+            if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, body))
             val data = Http.parseJsonObject(body).optJSONArray("data") ?: return emptyList()
             val ids = LinkedHashSet<String>()
             for (i in 0 until data.length()) {
@@ -99,7 +98,7 @@ object ModelCatalog {
             val next: String?
             client.newCall(req).await().use { res ->
                 val body = res.readBodyBounded()
-                if (!res.isSuccessful) error("HTTP ${res.code}: ${body.take(120)}")
+                if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, body))
                 val root = Http.parseJsonObject(body)
                 val arr = root.optJSONArray("models") ?: JSONArray()
                 for (i in 0 until arr.length()) {
@@ -144,7 +143,7 @@ object ModelCatalog {
             .build()
         client.newCall(req).await().use { res ->
             val body = res.readBodyBounded()
-            if (!res.isSuccessful) error("HTTP ${res.code}: ${body.take(120)}")
+            if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, body))
             val root = Http.parseJsonObject(body)
             val list = root.optJSONArray("stt") ?: root.optJSONArray("models") ?: return emptyList()
             val out = ArrayList<ApiModel>()

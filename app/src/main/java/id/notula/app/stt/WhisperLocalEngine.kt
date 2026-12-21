@@ -36,6 +36,7 @@ class WhisperLocalEngine(
 ) : SttEngine {
 
     @Volatile private var ctx: Long = 0L
+    private val ctxLock = Any()
     private val mutex = Mutex()
 
     /** Dihentikan: transcribe yang sedang jalan membebaskan native sendiri. */
@@ -120,7 +121,7 @@ class WhisperLocalEngine(
             freeLocked()
             throw IOException(UiText.whisperLoadFailed)
         }
-        ctx = loaded
+        synchronized(ctxLock) { ctx = loaded }
     }
 
     /**
@@ -138,8 +139,10 @@ class WhisperLocalEngine(
     private fun clean(raw: String): String = TranscriptCleaner.clean(raw)
 
     override fun abort() {
-        val current = ctx
-        if (current != 0L) runCatching { WhisperLib.nativeAbort(current) }
+        synchronized(ctxLock) {
+            val current = ctx
+            if (current != 0L) runCatching { WhisperLib.nativeAbort(current) }
+        }
     }
 
     override fun close() {
@@ -170,10 +173,12 @@ class WhisperLocalEngine(
     private fun freeLocked() {
         if (freed) return
         freed = true
-        if (ctx != 0L) {
-            runCatching { WhisperLib.nativeFree(ctx) }
+        val current = synchronized(ctxLock) {
+            val c = ctx
             ctx = 0L
+            c
         }
+        if (current != 0L) runCatching { WhisperLib.nativeFree(current) }
         runCatching { keepAlive?.close() }
     }
 }

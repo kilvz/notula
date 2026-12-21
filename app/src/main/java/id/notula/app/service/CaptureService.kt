@@ -194,17 +194,33 @@ class CaptureService : Service() {
     }
 
     /** Tipe FGS sesuai mode di prefs saat ini. */
-    private fun foregroundTypes(p: Prefs): Int {
+    private fun foregroundTypes(p: Prefs): Int =
+        safeForegroundTypes(p, micGranted = true, hasProjection = true)
+
+    /** Hanya sertakan tipe FGS yang izin/konsennya benar-benar tersedia. */
+    private fun safeForegroundTypes(
+        p: Prefs,
+        micGranted: Boolean,
+        hasProjection: Boolean
+    ): Int {
         val needsMic = p.mode != CaptureMode.DEVICE
         val needsDevice = p.mode != CaptureMode.MIC
         var types = 0
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && needsMic) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && needsMic && micGranted) {
             types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && needsDevice) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && needsDevice && hasProjection) {
             types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         }
         return types
+    }
+
+    private fun startForegroundSafe(types: Int) {
+        runCatching {
+            ServiceCompat.startForeground(
+                this, NOTIF_ID, buildNotification(), types
+            )
+        }
     }
 
     // ---------------------------------------------------------------- start
@@ -217,22 +233,22 @@ class CaptureService : Service() {
                 State.RUNNING -> {
                     // START ganda saat sesi jalan: penuhi kontrak FGS tanpa
                     // mengubah prefs sesi aktif atau memicu error.
-                    runCatching {
-                        ServiceCompat.startForeground(
-                            this, NOTIF_ID, buildNotification(), foregroundTypes(prefs)
-                        )
-                    }
+                    val micOk = checkSelfPermission(
+                        android.Manifest.permission.RECORD_AUDIO
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    startForegroundSafe(safeForegroundTypes(prefs, micOk, projection != null))
                     return
                 }
                 State.STOPPING -> {
                     // Intent START datang lewat startForegroundService(): wajib
                     // memanggil startForeground dalam batas 5 detik walau sesi
-                    // lama masih dibongkar.
-                    runCatching {
-                        ServiceCompat.startForeground(
-                            this, NOTIF_ID, buildNotification(), foregroundTypes(prefs)
-                        )
-                    }
+                    // lama masih dibongkar. Pakai tipe yang izinnya masih ada.
+                    val fresh = History.prefs.prefs
+                    val micOk = checkSelfPermission(
+                        android.Manifest.permission.RECORD_AUDIO
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    val hasProj = intent?.extras?.containsKey(EXTRA_DATA) == true
+                    startForegroundSafe(safeForegroundTypes(fresh, micOk, hasProj))
                     pendingStart = intent
                     return
                 }
@@ -245,14 +261,13 @@ class CaptureService : Service() {
         val nextPrefs = History.prefs.prefs
         val needsMic = nextPrefs.mode != CaptureMode.DEVICE
         val needsDevice = nextPrefs.mode != CaptureMode.MIC
-        fun abortBeforeForeground(message: String) {
+        fun abortBeforeForeground(message: String, hasProjection: Boolean = false) {
             // Kontrak startForegroundService(): wajib panggil startForeground
-            // dulu walau sesi langsung dibatalkan.
-            runCatching {
-                ServiceCompat.startForeground(
-                    this, NOTIF_ID, buildNotification(), foregroundTypes(nextPrefs)
-                )
-            }
+            // dulu walau sesi langsung dibatalkan, tanpa tipe yang izinnya tidak ada.
+            val micOk = checkSelfPermission(
+                android.Manifest.permission.RECORD_AUDIO
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            startForegroundSafe(safeForegroundTypes(nextPrefs, micOk, hasProjection))
             // Hanya tulis ke SessionBus bila tidak ada sesi lain (FileJob/tugas
             // model); jangan menimpa status sesi yang sedang berjalan.
             if (SessionBus.tryStart(engineTitle(nextPrefs), null)) {
@@ -292,8 +307,12 @@ class CaptureService : Service() {
             }
         }
         try {
+            val micOk = checkSelfPermission(
+                android.Manifest.permission.RECORD_AUDIO
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
             ServiceCompat.startForeground(
-                this, NOTIF_ID, buildNotification(), foregroundTypes(nextPrefs)
+                this, NOTIF_ID, buildNotification(),
+                safeForegroundTypes(nextPrefs, micOk, projectionData != null)
             )
         } catch (t: Throwable) {
             val msg = if (t is SecurityException && needsMic &&
