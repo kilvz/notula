@@ -122,7 +122,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(
-                            Color(prefs.overlayBgColor).copy(alpha = prefs.overlayBgAlpha.coerceIn(0.15f, 1f))
+                            Color(prefs.overlayBgColor).copy(alpha = prefs.overlayBgAlpha.coerceIn(0.2f, 1f))
                         )
                         .border(1.dp, Violet.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                         .padding(14.dp)
@@ -292,7 +292,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                     ) {
                         Box(
                             Modifier
-                                .size(30.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(Color(color))
                                 .border(
@@ -323,7 +323,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                     .clip(RoundedCornerShape(10.dp))
                     .background(Surface2.copy(alpha = 0.6f))
                     .clickable {
-                        History.prefs.update { it.copy(overlayWidth = 0, overlayHeight = 0, overlayLines = 3) }
+                        History.prefs.update { it.copy(overlayWidth = 0, overlayHeight = 0) }
                     }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically

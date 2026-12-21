@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -53,6 +54,9 @@ object SessionBus {
     val fallbackNote: StateFlow<String?> = _fallbackNote.asStateFlow()
 
     private val startLock = SessionGuard.gate
+    // Generasi sesi: naik saat sesi dimulai/dihentikan; hasil kerja asinkron
+    // sesi lama ditolak bila membawa token generasi sebelumnya.
+    private var sessionEpoch = 0L
 
     private fun startLocked(engineLabel: String, fallbackNote: String?) {
         _fallbackNote.value = fallbackNote
@@ -69,23 +73,32 @@ object SessionBus {
     }
 
     fun start(engineLabel: String, fallbackNote: String? = null) {
-        synchronized(startLock) { startLocked(engineLabel, fallbackNote) }
+        tryStart(engineLabel, fallbackNote)
     }
 
     /** Klaim sesi baru secara atomik; false bila sesi lain sedang berjalan. */
     fun tryStart(engineLabel: String, fallbackNote: String? = null): Boolean =
+        tryStartToken(engineLabel, fallbackNote) != 0L
+
+    /**
+     * Seperti [tryStart], tetapi mengembalikan token generasi sesi (0 = gagal).
+     * Token wajib diteruskan ke addLine/addSound/setInterim agar hasil asinkron
+     * sesi lama tidak masuk ke sesi baru.
+     */
+    fun tryStartToken(engineLabel: String, fallbackNote: String? = null): Long =
         synchronized(startLock) {
             // Cek tugas model/berkas di bawah kunci yang sama dengan
             // SessionGuard.tryEnterLocal agar tidak ada jendela balapan.
             if (SessionGuard.localCount() > 0 || id.notula.app.stt.FileJob.state.value.active) {
-                return@synchronized false
+                return@synchronized 0L
             }
             val st = _status.value
             if (st == CaptureStatus.RUNNING || st == CaptureStatus.STARTING || st == CaptureStatus.STOPPING) {
-                false
+                0L
             } else {
+                sessionEpoch++
                 startLocked(engineLabel, fallbackNote)
-                true
+                sessionEpoch
             }
         }
 
@@ -117,6 +130,8 @@ object SessionBus {
     }
 
     fun stop(keepError: Boolean = false) = synchronized(startLock) {
+        // Invalidasi semua hasil asinkron dari sesi yang berakhir.
+        sessionEpoch++
         // Bersihkan metadata sesi DULU, baru publikasikan IDLE terakhir,
         // agar tryStart() tidak bisa menimpa sesi baru dengan nilai null.
         _amplitude.value = 0f
@@ -134,7 +149,12 @@ object SessionBus {
 
     fun setNote(text: String?) = synchronized(startLock) {
         if (_status.value != CaptureStatus.IDLE && !text.isNullOrBlank()) {
-            _fallbackNote.value = text
+            val cur = _fallbackNote.value
+            _fallbackNote.value = when {
+                cur.isNullOrBlank() -> text
+                cur.contains(text) -> cur
+                else -> "$cur · $text"
+            }
         }
     }
 
@@ -218,7 +238,12 @@ object SessionBus {
     }
     fun setElapsed(ms: Long) { _elapsedMs.value = ms }
     fun setSource(app: SourceApp?) { _sourceApp.value = app }
-    fun setInterim(text: String) { _interim.value = text }
+    fun setInterim(text: String, token: Long) {
+        synchronized(startLock) {
+            if (token == 0L || token != sessionEpoch) return
+            _interim.value = text
+        }
+    }
 
     fun addLine(
         text: String,
@@ -228,44 +253,52 @@ object SessionBus {
         speaker: String? = null,
         speakerGender: String? = null,
         speakerEmb: String? = null,
-        speakerProfileId: String? = null
+        speakerProfileId: String? = null,
+        token: Long
     ) {
         // Saring halusinasi umum model (mis. "system" saat audio hanya derau).
         val clean = TranscriptCleaner.clean(text)
         if (clean.isBlank()) return
-        val start = _startedAt.value ?: System.currentTimeMillis()
-        val line = TranscriptLine(
-            id = ids.incrementAndGet(),
-            text = clean,
-            timeMs = System.currentTimeMillis(),
-            offsetMs = audioOffsetMs ?: (System.currentTimeMillis() - start).coerceAtLeast(0),
-            source = source ?: _sourceApp.value,
-            engine = engine,
-            speaker = speaker,
-            speakerGender = speakerGender,
-            speakerEmb = speakerEmb,
-            speakerProfileId = speakerProfileId
-        )
-        _lines.update { current ->
-            val idx = current.indexOfFirst { it.offsetMs > line.offsetMs }
-            if (idx < 0) current + line else current.toMutableList().apply { add(idx, line) }
+        val now = System.currentTimeMillis()
+        synchronized(startLock) {
+            if (token == 0L || token != sessionEpoch) return
+            val start = _startedAt.value ?: now
+            val line = TranscriptLine(
+                id = ids.incrementAndGet(),
+                text = clean,
+                timeMs = now,
+                offsetMs = audioOffsetMs ?: (now - start).coerceAtLeast(0),
+                source = source ?: _sourceApp.value,
+                engine = engine,
+                speaker = speaker,
+                speakerGender = speakerGender,
+                speakerEmb = speakerEmb,
+                speakerProfileId = speakerProfileId
+            )
+            _lines.update { current ->
+                val idx = current.indexOfFirst { it.offsetMs > line.offsetMs }
+                if (idx < 0) current + line else current.toMutableList().apply { add(idx, line) }
+            }
+            _interim.value = ""
         }
-        _interim.value = ""
     }
 
-    fun addSound(text: String, offsetMs: Long) {
-        val line = TranscriptLine(
-            id = ids.incrementAndGet(),
-            text = text.trim().lowercase(),
-            timeMs = System.currentTimeMillis(),
-            offsetMs = offsetMs,
-            source = null,
-            engine = "bunyi",
-            isSound = true
-        )
-        _lines.update { current ->
-            val idx = current.indexOfFirst { it.offsetMs > line.offsetMs }
-            if (idx < 0) current + line else current.toMutableList().apply { add(idx, line) }
+    fun addSound(text: String, offsetMs: Long, token: Long) {
+        synchronized(startLock) {
+            if (token == 0L || token != sessionEpoch) return
+            val line = TranscriptLine(
+                id = ids.incrementAndGet(),
+                text = text.trim().lowercase(Locale.ROOT),
+                timeMs = System.currentTimeMillis(),
+                offsetMs = offsetMs,
+                source = null,
+                engine = "bunyi",
+                isSound = true
+            )
+            _lines.update { current ->
+                val idx = current.indexOfFirst { it.offsetMs > line.offsetMs }
+                if (idx < 0) current + line else current.toMutableList().apply { add(idx, line) }
+            }
         }
     }
 

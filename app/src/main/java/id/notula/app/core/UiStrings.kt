@@ -26,7 +26,7 @@ object UiStrings {
         else -> true
     }
 
-    /** Dipanggil PrefsStore saat bahasa audio berubah. */
+    /** Dipanggil PrefsStore saat bahasa tampilan (uiLanguage) berubah. */
     @Synchronized
     fun syncLanguage(language: String?) {
         if (uiLanguage == language) return
@@ -42,7 +42,6 @@ object UiStrings {
         if (enState.value != next) enState.value = next
     }
 
-    val s001: String get() = if (isEn) " of 941 MB. Open Settings > Local > Qwen > Resume." else " dari 941 MB. Buka Pengaturan > Lokal > Qwen > Lanjutkan."
     val s002: String get() = if (isEn) "(e.g. “tolong” read as another script and translated wrongly). " else "(mis. “tolong” terbaca sebagai aksara lain lalu diterjemahkan keliru). "
     val s003: String get() = if (isEn) "ACTIVE" else "AKTIF"
     val s004: String get() = if (isEn) "API key not entered" else "API key belum diisi"
@@ -58,10 +57,8 @@ object UiStrings {
     val s014: String get() = if (isEn) "Settings" else "Atur"
     val s015: String get() = if (isEn) "Overlay appearance settings" else "Atur tampilan overlay"
     val s016: String get() = if (isEn) "App audio needs Android 10+. Use Microphone mode." else "Audio aplikasi butuh Android 10 ke atas. Pakai mode Mikrofon."
-    val s017: String get() = if (isEn) "Part %1\$d of %2\$d" else "Bagian %1\$d dari %2\$d"
     val s018: String get() = if (isEn) "Share" else "Bagikan"
     val s019: String get() = if (isEn) "Share transcript" else "Bagikan transkrip"
-    val s020: String get() = if (isEn) "Output language" else "Bahasa output"
     val s021: String get() = if (isEn) "Audio language" else "Bahasa audio"
     val s022: String get() = if (isEn) "Audio language is still Automatic — the model can misdetect short words " else "Bahasa audio masih Otomatis — model bisa salah deteksi pada kata pendek "
     val s023: String get() = if (isEn) "Output language" else "Bahasa output"
@@ -107,7 +104,6 @@ object UiStrings {
     val s063: String get() = if (isEn) "Register a new voice" else "Daftarkan suara baru"
     val s064: String get() = if (isEn) "Register your voice and your friends'. Voice embeddings are stored on the phone, " else "Daftarkan suara kamu dan teman-teman. Embedding suara disimpan di HP, "
     val s065: String get() = if (isEn) "App detection (usage access)" else "Deteksi aplikasi (akses penggunaan)"
-    val s066: String get() = if (isEn) "App detection (accessibility)" else "Deteksi aplikasi (aksesibilitas)"
     val s067: String get() = if (isEn) "App detection is on" else "Deteksi aplikasi aktif"
     val s068: String get() = if (isEn) "Sound detection" else "Deteksi bunyi"
     val s069: String get() = if (isEn) "Sound detection (experimental)" else "Deteksi bunyi (eksperimental)"
@@ -135,7 +131,6 @@ object UiStrings {
     val s091: String get() = if (isEn) "Change engine ▼" else "Ganti mesin ▼"
     val s092: String get() = if (isEn) "A small bubble + an adjustable caption panel." else "Gelembung kecil + panel caption yang bisa diatur."
     val s093: String get() = if (isEn) "Geometric, friendly" else "Geometris, ramah"
-    val s094: String get() = if (isEn) "Google (online)" else "Google (online)"
     val s095: String get() = if (isEn) "Free" else "Gratis"
     val s096: String get() = if (isEn) "Auto-scroll" else "Gulir otomatis"
     val s097: String get() = if (isEn) "Hi! This is a sample of your voice transcript." else "Halo! Ini contoh transkrip suara kamu."
@@ -167,7 +162,6 @@ object UiStrings {
     val s123: String get() = if (isEn) "Overlay permission not granted yet" else "Izin overlay belum diberikan"
     val s124: String get() = if (isEn) "Allow" else "Izinkan"
     val s125: String get() = if (isEn) "Run the first-run wizard again" else "Jalankan wizard awal lagi"
-    val s126: String get() = if (isEn) "Please don't include API keys or personal data in reports." else "Jangan sertakan API key atau data pribadi dalam laporan."
     val s127: String get() = if (isEn) "Letter spacing" else "Jarak antar huruf"
     val s128: String get() = if (isEn) "Letter spacing" else "Jarak huruf"
     val s129: String get() = if (isEn) "Javanese" else "Jawa"
@@ -192,7 +186,6 @@ object UiStrings {
     val s148: String get() = if (isEn) "Male/female voice labels from pitch; names appear once a profile is saved." else "Label suara pria/wanita dari pitch; nama muncul bila profilnya tersimpan."
     val s149: String get() = if (isEn) "Continue" else "Lanjut"
     val s150: String get() = if (isEn) "Resume" else "Lanjutkan"
-    val s151: String get() = if (isEn) "The accessibility service is running." else "Layanan aksesibilitas berjalan."
     val s152: String get() = if (isEn) "Keep screen on" else "Layar tetap menyala"
     val s153: String get() = if (isEn) "The transcript screen and all history will be permanently deleted." else "Layar transkrip dan seluruh riwayat akan dihapus permanen."
     val s154: String get() = if (isEn) "Soft & relaxed" else "Lembut & santai"
@@ -215,7 +208,6 @@ object UiStrings {
     val s171: String get() = if (isEn) "Transcribing file..." else "Mentranskripsi file..."
     val s172: String get() = if (isEn) "Waiting for sound…" else "Menunggu suara…"
     val s173: String get() = if (isEn) "Preparing" else "Menyiapkan"
-    val s174: String get() = if (isEn) "Preparing audio" else "Menyiapkan audio"
     val s175: String get() = if (isEn) "Preparing audio…" else "Menyiapkan audio…"
     val s176: String get() = if (isEn) "Preparing local model" else "Menyiapkan model lokal"
     val s177: String get() = if (isEn) "Recording" else "Merekam"
@@ -266,7 +258,6 @@ object UiStrings {
     val s222: String get() = if (isEn) "This device doesn't support audio capture" else "Perangkat ini tidak mendukung tangkapan audio"
     val s223: String get() = if (isEn) "Device detected" else "Perangkat terdeteksi"
     val s224: String get() = if (isEn) "Check" else "Periksa"
-    val s225: String get() = if (isEn) "Looks like: %1\$s" else "Perkiraan: %1\$s"
     val s226: String get() = if (isEn) "Choose" else "Pilih"
     val s227: String get() = if (isEn) "Choose apps" else "Pilih aplikasi"
     val s228: String get() = if (isEn) "Choose apps whose audio you want transcribed. Empty = all apps." else "Pilih aplikasi yang audionya ingin ditranskrip. Kosong = semua aplikasi."
@@ -339,11 +330,7 @@ object UiStrings {
     val s295: String get() = if (isEn) "Tap the mic button to start. All languages are supported via the engine you choose." else "Tekan tombol mic untuk mulai. Semua bahasa didukung lewat mesin yang kamu pilih."
     val s296: String get() = if (isEn) "Tap the mic button, allow the system to capture audio, then play a video or voice note." else "Tekan tombol mic, izinkan sistem menangkap audio, lalu putar video atau voice note."
     val s297: String get() = if (isEn) "Technical, modern" else "Teknis, modern"
-    val s298: String get() = if (isEn) "Chinese/Russian/Arabic text automatically becomes Latin script." else "Teks Cina/Rusia/Arab otomatis jadi huruf Latin."
     val s299: String get() = if (isEn) "About Notula" else "Tentang Notula"
-    val s300: String get() = if (isEn) "Sounds like: " else "Terdengar seperti: "
-    val s301: String get() = if (isEn) "Sounds like: %1\$s" else "Terdengar seperti: %1\$s"
-    val s302: String get() = if (isEn) "Downloaded %1\$s" else "Terunduh %1\$s"
     val s303: String get() = if (isEn) "Thai" else "Thai"
     val s304: String get() = if (isEn) "Can't continue" else "Tidak bisa melanjutkan"
     val s305: String get() = if (isEn) "Line height" else "Tinggi baris"
@@ -383,7 +370,6 @@ object UiStrings {
     val s339: String get() = if (isEn) "e.g. Me, Budi, Rina…" else "mis. Aku, Budi, Rina…"
     val s340: String get() = if (isEn) "on the text. Download the voice-recognition model so Notula can learn." else "pada teks. Unduh model pengenal suara agar Notula bisa belajar."
     val s341: String get() = if (isEn) "speech to text, instantly" else "suara ke teks, langsung"
-    val s342: String get() = if (isEn) "Local transcription stays on your phone. API mode sends audio chunks to your chosen provider." else "transkripsi lokal tetap di HP. Mode API mengirim potongan audio ke penyedia pilihanmu."
     val s343: String get() = if (isEn) "✓ Verified (SHA-256)" else "✓ Terverifikasi (SHA-256)"
     // Manual entries (long literals / templates)
     val s344: String get() = if (isEn) "Local model not available" else "Model lokal belum ada"

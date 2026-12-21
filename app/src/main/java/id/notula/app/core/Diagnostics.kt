@@ -89,6 +89,20 @@ object Diagnostics {
 
     fun crashFile(context: Context): File = File(context.filesDir, "last_crash.txt")
 
+    private val secretRegexes = listOf(
+        Regex("""(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}"""),
+        Regex("""(?i)((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|authorization)\s*[=:]\s*)[^\s&,"']{6,}"""),
+        Regex("""\b(sk-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{10,}|gsk_[A-Za-z0-9_-]{8,}|xai-[A-Za-z0-9_-]{8,})""")
+    )
+
+    private fun redactSecrets(text: String): String {
+        var out = text
+        out = secretRegexes[0].replace(out) { "${it.groupValues[1]}[redacted]" }
+        out = secretRegexes[1].replace(out) { "${it.groupValues[1]}[redacted]" }
+        out = secretRegexes[2].replace(out, "[redacted]")
+        return out
+    }
+
     fun writeCrash(context: Context, t: Throwable) {
         runCatching {
             val text = buildString {
@@ -96,8 +110,9 @@ object Diagnostics {
                 appendLine("${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
                 appendLine(t.stackTraceToString())
             }
-            val clipped = if (text.length <= 20000) text
-                else text.take(14000) + "\n…[truncated]…\n" + text.takeLast(5500)
+            val safe = redactSecrets(text)
+            val clipped = if (safe.length <= 20000) safe
+                else safe.take(14000) + "\n…[truncated]…\n" + safe.takeLast(5500)
             crashFile(context).writeText(clipped)
         }
     }
@@ -106,8 +121,12 @@ object Diagnostics {
         val f = crashFile(context)
         if (!f.exists()) return null
         val age = System.currentTimeMillis() - f.lastModified()
-        // tampilkan hanya jika kejadiannya belum lama (± 7 hari)
-        if (age > 7L * 24 * 3600 * 1000) return null
+        // tampilkan hanya jika kejadiannya belum lama (± 7 hari), dan hapus
+        // berkas lama agar log exception tidak tersimpan selamanya.
+        if (age > 7L * 24 * 3600 * 1000) {
+            runCatching { f.delete() }
+            return null
+        }
         return runCatching { f.readText() }.getOrNull()
     }
 

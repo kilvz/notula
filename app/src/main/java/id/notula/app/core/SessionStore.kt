@@ -29,41 +29,73 @@ class SessionStore(private val context: Context) {
     private val _sessions = MutableStateFlow<List<Session>>(emptyList())
     val sessions: StateFlow<List<Session>> = _sessions.asStateFlow()
 
-    private fun ensureLoadedLocked() {
-        if (loaded) return
-        loaded = true
-        if (!file.exists() && !backup.exists()) return
+    /**
+     * Muat riwayat dari disk. Mengembalikan false bila berkas ada tetapi gagal
+     * dibaca/didekripsi sementara (mis. Keystore IPC error): pemanggil TIDAK
+     * boleh menimpa berkas lama dalam kondisi ini. loaded tidak dikunci agar
+     * percobaan berikutnya bisa berhasil setelah Keystore pulih.
+     */
+    private fun ensureLoadedLocked(): Boolean {
+        if (loaded) return true
+        if (!file.exists() && !backup.exists()) {
+            loaded = true
+            quarantinePending = false
+            return true
+        }
         val main = readFile(file)
-        val list = main ?: readFile(backup)
-        if (list != null) {
-            _sessions.value = list.sortedByDescending { it.startedAt }
-            if (main == null || !looksEncrypted(file)) runCatching { persistLocked() }
+        val backupResult = if (main is ReadResult.Ok) null else readFile(backup)
+        val chosen = when {
+            main is ReadResult.Ok -> main
+            backupResult is ReadResult.Ok -> backupResult
+            else -> null
+        }
+        if (chosen != null) {
+            loaded = true
+            quarantinePending = false
+            val sorted = chosen.sessions.sortedByDescending { it.startedAt }
+            _sessions.value = sorted
+            if (main !is ReadResult.Ok || !main.encrypted) {
+                // Migrasi plaintext/backup ke format terenkripsi. Bila gagal,
+                // data tetap di memori dan percobaan tulis berikutnya mengulang.
+                runCatching { persistLocked(sorted) }
+            }
             if (looksEncrypted(file) && backup.exists() && !looksEncrypted(backup)) {
                 runCatching { backup.delete() }
             }
-        } else {
-            // Keduanya ada tetapi gagal didekripsi/parse (mis. keystore
-            // sementara error). Jangan langsung timpa; karantina salinan
-            // sebelum penulisan berikutnya.
-            quarantinePending = true
+            return true
         }
+        val transient = main is ReadResult.TransientFailure ||
+            backupResult is ReadResult.TransientFailure
+        if (transient) {
+            // Jangan salin/karantina atau timpa: berkas lama masih bisa
+            // dipulihkan saat Keystore/IO sementara pulih.
+            return false
+        }
+        // Keduanya ada tetapi JSON rusak permanen: salin dulu ke .corrupt
+        // sebelum penulisan berikutnya (lihat quarantineUnreadableLocked).
+        loaded = true
+        quarantinePending = true
+        _sessions.value = emptyList()
+        return true
     }
 
-    /** Simpan salinan berkas tak terbaca sebelum menulis riwayat baru. */
-    private fun quarantineUnreadableLocked() {
-        if (!quarantinePending) return
-        quarantinePending = false
+    /** Salin berkas tak terbaca sebelum menulis riwayat baru; false bila gagal. */
+    private fun quarantineUnreadableLocked(): Boolean {
+        if (!quarantinePending) return true
         val stamp = System.currentTimeMillis()
+        var ok = true
         file.takeIf { it.exists() }?.let { f ->
             runCatching {
                 f.copyTo(File(context.filesDir, "sessions.json.corrupt-$stamp"), overwrite = false)
-            }
+            }.onFailure { ok = false }
         }
         backup.takeIf { it.exists() }?.let { f ->
             runCatching {
                 f.copyTo(File(context.filesDir, "sessions.json.bak.corrupt-$stamp"), overwrite = false)
-            }
+            }.onFailure { ok = false }
         }
+        if (ok) quarantinePending = false
+        return ok
     }
 
     suspend fun load() = withContext(Dispatchers.IO) {
@@ -72,20 +104,27 @@ class SessionStore(private val context: Context) {
         }
     }
 
-    suspend fun save(session: Session) = withContext(Dispatchers.IO) {
+    /** true hanya bila riwayat benar-benar tersimpan ke disk. */
+    suspend fun save(session: Session): Boolean = withContext(Dispatchers.IO) {
         synchronized(lock) {
-            ensureLoadedLocked()
-            val current = _sessions.value.filterNot { it.id == session.id }
-            _sessions.value = (current + session).sortedByDescending { it.startedAt }
-            persistLocked()
+            if (!ensureLoadedLocked()) return@synchronized false
+            val next = (_sessions.value.filterNot { it.id == session.id } + session)
+                .sortedByDescending { it.startedAt }
+            if (!persistLocked(next)) return@synchronized false
+            _sessions.value = next
+            true
         }
     }
 
-    suspend fun delete(id: String) = withContext(Dispatchers.IO) {
+    suspend fun delete(id: String): Boolean = withContext(Dispatchers.IO) {
         synchronized(lock) {
-            ensureLoadedLocked()
-            _sessions.value = _sessions.value.filterNot { it.id == id }
-            persistLocked()
+            if (!ensureLoadedLocked()) return@synchronized false
+            val current = _sessions.value
+            val next = current.filterNot { it.id == id }
+            if (next.size == current.size) return@synchronized true
+            if (!persistLocked(next)) return@synchronized false
+            _sessions.value = next
+            true
         }
     }
 
@@ -105,15 +144,32 @@ class SessionStore(private val context: Context) {
         n == PREFIX.length && String(buf, Charsets.US_ASCII) == PREFIX
     }.getOrDefault(false)
 
-    private fun readFile(f: File): List<Session>? {
-        if (!f.exists()) return null
-        return runCatching {
-            val raw = f.readText()
-            val jsonText = if (raw.startsWith(PREFIX)) {
-                KeystoreCrypto.decryptText(raw.removePrefix(PREFIX)) ?: error("decrypt failed")
-            } else raw
-            decode(jsonText)
-        }.getOrNull()
+    private sealed interface ReadResult {
+        data object Missing : ReadResult
+        data class Ok(val sessions: List<Session>, val encrypted: Boolean) : ReadResult
+        data object TransientFailure : ReadResult
+        data object Corrupt : ReadResult
+    }
+
+    private fun readFile(f: File): ReadResult {
+        if (!f.exists()) return ReadResult.Missing
+        val raw = try {
+            f.readText()
+        } catch (t: Throwable) {
+            return ReadResult.TransientFailure
+        }
+        val encrypted = raw.startsWith(PREFIX)
+        val jsonText = if (encrypted) {
+            // Gagal dekripsi = transient/keystore tidak tersedia; jangan
+            // dianggap JSON rusak dan jangan pernah ditimpa.
+            KeystoreCrypto.decryptText(raw.removePrefix(PREFIX))
+                ?: return ReadResult.TransientFailure
+        } else raw
+        return try {
+            ReadResult.Ok(decode(jsonText), encrypted)
+        } catch (t: Throwable) {
+            ReadResult.Corrupt
+        }
     }
 
     private fun decode(text: String): List<Session> {
@@ -150,11 +206,11 @@ class SessionStore(private val context: Context) {
         return list
     }
 
-    private fun persistLocked() {
-        runCatching {
-            quarantineUnreadableLocked()
+    private fun persistLocked(list: List<Session>): Boolean {
+        return runCatching {
+            // Enkripsi dulu SEBELUM menyentuh berkas/mengkarantina apa pun.
             val arr = JSONArray()
-            _sessions.value.forEach { s ->
+            list.forEach { s ->
                 val o = JSONObject()
                 o.put("id", s.id)
                 o.put("startedAt", s.startedAt)
@@ -181,7 +237,8 @@ class SessionStore(private val context: Context) {
                 arr.put(o)
             }
             // Jangan pernah menulis riwayat (biometrik speakerEmb) dalam plaintext.
-            val cipher = KeystoreCrypto.encryptText(arr.toString()) ?: return@runCatching
+            val cipher = KeystoreCrypto.encryptText(arr.toString()) ?: return@runCatching false
+            if (!quarantineUnreadableLocked()) return@runCatching false
             val bytes = (PREFIX + cipher).toByteArray(Charsets.UTF_8)
             FileOutputStream(tmp).use { out ->
                 out.write(bytes)
@@ -201,9 +258,10 @@ class SessionStore(private val context: Context) {
             if (!tmp.renameTo(file)) {
                 // Gagal memindahkan: coba pulihkan cadangan.
                 if (!file.exists() && backup.exists()) runCatching { backup.renameTo(file) }
-                error("rename sessions tmp failed")
+                return@runCatching false
             }
-        }
+            true
+        }.getOrDefault(false)
     }
 
     companion object {

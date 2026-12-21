@@ -187,7 +187,7 @@ object Changelog {
         ),
         Entry(
             "1.30", listOf(
-                "Default translation is Google Translate (more natural) + offline ML Kit fallback",
+                "Translation uses on-device ML Kit (offline)",
                 "Automatic sound labels in Indonesian (521 labels)",
                 "Incompatible-Kotlin build warning removed"
             )

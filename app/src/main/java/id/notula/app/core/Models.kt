@@ -139,7 +139,7 @@ data class Prefs(
     /** Bahasa tampilan aplikasi: auto (ikut perangkat) | en | id. */
     val uiLanguage: String = "auto",
     val translateAlways: Boolean = true,
-    val translationEngine: String = "mlkit", // mlkit (default) | auto | google
+    val translationEngine: String = "mlkit", // selalu on-device ML Kit
     val mode: CaptureMode = CaptureMode.MIC,
     val filterApps: Boolean = false,
     val selectedApps: Set<String> = emptySet(),
@@ -170,8 +170,8 @@ data class Prefs(
     val overlayLines: Int = 3,
     val overlayCenter: Boolean = false,
     val overlayShowTime: Boolean = false,
-    val overlayX: Int = 0,
-    val overlayY: Int = 0,
+    val overlayX: Int = -1,
+    val overlayY: Int = -1,
     val overlayPanelY: Int = 0,
     val overlayWidth: Int = 0,
     val overlayHeight: Int = 0,

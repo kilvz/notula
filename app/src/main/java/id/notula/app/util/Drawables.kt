@@ -11,24 +11,49 @@ import androidx.compose.ui.graphics.asImageBitmap
 fun Drawable.toImageBitmap(size: Int = 128): ImageBitmap {
     val target = size.coerceIn(1, 2048)
     if (this is BitmapDrawable) {
-        val bmp = bitmap
+        val orig = bitmap
             ?: throw IllegalStateException("BitmapDrawable has null bitmap")
-        if (bmp.isRecycled) throw IllegalStateException("BitmapDrawable has recycled bitmap")
+        if (orig.isRecycled) throw IllegalStateException("BitmapDrawable has recycled bitmap")
         // Hormati ukuran yang diminta: bitmap raksasa diskalakan turun
         // agar tidak membebani memori UI.
-        if (bmp.width <= target && bmp.height <= target) {
-            // Salin agar cache ImageBitmap tidak ikut rusak bila drawable
-            // asli me-recycle/mengubah bitmap-nya. Bitmap HARDWARE tidak
-            // bisa disalin; fallback ke jalur Canvas software di bawah.
-            val cfg = bmp.config?.takeIf { it != Bitmap.Config.HARDWARE }
-                ?: Bitmap.Config.ARGB_8888
-            val copied = runCatching { bmp.copy(cfg, false) }.getOrNull()
-            if (copied != null) return copied.asImageBitmap()
+        // Bitmap HARDWARE tidak bisa digambar ke Canvas software / di-scale
+        // langsung; salin dulu ke ARGB_8888 sebelum operasi apa pun.
+        val isHardware = orig.config == Bitmap.Config.HARDWARE
+        val src = if (isHardware) {
+            orig.copy(Bitmap.Config.ARGB_8888, false)
+                ?: throw IllegalStateException("Cannot convert HARDWARE bitmap")
+        } else orig
+        try {
+            if (src.width <= target && src.height <= target) {
+                if (isHardware) return src.asImageBitmap()
+                // Salin agar cache ImageBitmap tidak ikut rusak bila drawable
+                // asli me-recycle/mengubah bitmap-nya.
+                val cfg = src.config ?: Bitmap.Config.ARGB_8888
+                val copied = runCatching { src.copy(cfg, false) }.getOrNull()
+                if (copied != null) return copied.asImageBitmap()
+            }
+            val scale = target.toFloat() / maxOf(src.width, src.height)
+            val w = (src.width * scale).toInt().coerceAtLeast(1)
+            val h = (src.height * scale).toInt().coerceAtLeast(1)
+            val scaled = Bitmap.createScaledBitmap(src, w, h, true)
+            if (isHardware) {
+                if (scaled === src) return src.asImageBitmap()
+                // scaled adalah salinan software baru; src hasil konversi
+                // sudah tidak dipakai.
+                src.recycle()
+                return scaled.asImageBitmap()
+            }
+            if (scaled === src) {
+                val copied = runCatching {
+                    src.copy(src.config ?: Bitmap.Config.ARGB_8888, false)
+                }.getOrNull()
+                return (copied ?: scaled).asImageBitmap()
+            }
+            return scaled.asImageBitmap()
+        } catch (t: Throwable) {
+            if (isHardware) runCatching { src.recycle() }
+            throw t
         }
-        val scale = target.toFloat() / maxOf(bmp.width, bmp.height)
-        val w = (bmp.width * scale).toInt().coerceAtLeast(1)
-        val h = (bmp.height * scale).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(bmp, w, h, true).asImageBitmap()
     }
     val iw = intrinsicWidth
     val ih = intrinsicHeight

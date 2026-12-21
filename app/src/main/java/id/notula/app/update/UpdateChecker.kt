@@ -1,7 +1,8 @@
 package id.notula.app.update
 
-import id.notula.app.core.UiText
 import id.notula.app.BuildConfig
+import id.notula.app.core.UiText
+import id.notula.app.stt.readBodyBounded
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,11 +50,21 @@ object UpdateChecker {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    /** Hanya izinkan URL https ke host GitHub resmi. */
+    private val repoPath = "/" +
+        BuildConfig.GITHUB_OWNER.lowercase(Locale.ROOT) + "/" +
+        BuildConfig.GITHUB_REPO.lowercase(Locale.ROOT) + "/"
+
+    /** Hanya izinkan URL https ke host GitHub resmi (dan repo resmi di github.com/raw). */
     fun isSafeUrl(url: String?): Boolean {
         val u = url?.trim().orEmpty().toHttpUrlOrNull() ?: return false
         if (u.scheme != "https") return false
-        return ALLOWED_HOSTS.contains(u.host.lowercase(Locale.ROOT))
+        if (u.username.isNotEmpty() || u.password.isNotEmpty()) return false
+        val host = u.host.lowercase(Locale.ROOT)
+        if (!ALLOWED_HOSTS.contains(host)) return false
+        if (host == "github.com" || host == "raw.githubusercontent.com") {
+            return u.encodedPath.lowercase(Locale.ROOT).startsWith(repoPath)
+        }
+        return true
     }
 
     private fun parseSha256(digest: String?): String? {
@@ -107,20 +118,21 @@ object UpdateChecker {
                     return@use null
                 }
                 if (!res.isSuccessful) error("GitHub HTTP ${res.code}")
-                val root = JSONObject(res.body?.string().orEmpty())
+                val body = res.readBodyBounded(512 * 1024)
+                val root = JSONObject(body)
                 val tag = root.optString("tag_name").removePrefix("v").removePrefix("V")
                 val notes = root.optString("body").take(700)
                 val rawPage = root.optString("html_url")
                 val page = rawPage.takeIf { isSafeUrl(it) }
                 var apk: String? = null
                 var sha: String? = null
-                var bestScore = -1
+                var bestScore = 0 // 0 = tidak kompatibel / tidak dipilih
                 val assets = root.optJSONArray("assets")
                 if (assets != null) {
                     val supportedAbis = android.os.Build.SUPPORTED_ABIS
                         .filter { it.isNotBlank() }
                         .map { it.lowercase(Locale.ROOT) }
-                    val abiTags = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+                    val abiRegex = Regex("""(^|[-_.])(arm64-v8a|armeabi-v7a|x86_64|x86)([-_.]|\.apk$)""")
                     for (i in 0 until assets.length()) {
                         val a = assets.optJSONObject(i) ?: continue
                         val name = a.optString("name")
@@ -128,13 +140,15 @@ object UpdateChecker {
                         val candidate = a.optString("browser_download_url")
                         if (!isSafeUrl(candidate)) continue
                         val lower = name.lowercase(Locale.ROOT)
-                        // Skor: ABI yang didukung paling awal > universal/tanpa tag ABI > fallback.
-                        val abiIndex = supportedAbis.indexOfFirst { lower.contains(it) }
-                        val hasOtherAbi = abiTags.any { lower.contains(it) }
-                        val score = when {
-                            abiIndex >= 0 -> 1000 - abiIndex
-                            !hasOtherAbi || lower.contains("universal") -> 500
-                            else -> 0
+                        // Cocokkan token ABI berbatas delimiter (x86 tidak
+                        // boleh cocok dengan x86_64). ABI yang tidak didukung
+                        // mendapat skor 0 dan tidak pernah dipilih.
+                        val assetAbi = abiRegex.find(lower)?.groupValues?.get(2)
+                        val score = if (assetAbi != null) {
+                            val idx = supportedAbis.indexOf(assetAbi)
+                            if (idx >= 0) 1000 - idx else 0
+                        } else {
+                            500 // universal / tanpa tag ABI
                         }
                         if (score > bestScore) {
                             bestScore = score
@@ -169,8 +183,12 @@ object UpdateChecker {
             val y = b.getOrElse(i) { 0 }
             if (x != y) return x > y
         }
-        return false
+        // Versi inti sama: rilis stabil lebih baru daripada pre-release.
+        return !isPrerelease(latest) && isPrerelease(current)
     }
+
+    private fun isPrerelease(v: String): Boolean =
+        v.trim().substringBefore('+').contains('-')
 
     /** "1.58-beta1" / "v1.58.2+abc" -> [1, 58] / [1, 58, 2]. */
     private fun parseVersion(v: String): List<Int> {

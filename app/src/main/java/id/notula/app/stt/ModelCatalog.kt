@@ -26,7 +26,7 @@ data class ApiModel(
  */
 object ModelCatalog {
 
-    private val client = Http.client.newBuilder()
+    private val client = Http.apiClient.newBuilder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
@@ -55,13 +55,18 @@ object ModelCatalog {
     private suspend fun fetchOpenAiCompatible(baseUrl: String, key: String): List<ApiModel> {
         val trimmed = baseUrl.trim().trimEnd('/')
         if (!Http.isAllowedBaseUrl(trimmed)) throw IOException(UiText.customUrlNeedsHttps)
+        val url = trimmed.toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addPathSegment("models")
+            ?.build()
+            ?: throw IOException(UiText.customUrlNeedsHttps)
         val req = Request.Builder()
-            .url("$trimmed/models")
+            .url(url)
             .header("Authorization", "Bearer ${Http.apiKeyHeader(key)}")
             .get()
             .build()
         client.newCall(req).await().use { res ->
-            val body = res.body?.string().orEmpty()
+            val body = res.readBodyBounded()
             if (!res.isSuccessful) error("HTTP ${res.code}: ${body.take(120)}")
             val data = Http.parseJsonObject(body).optJSONArray("data") ?: return emptyList()
             val ids = LinkedHashSet<String>()
@@ -93,7 +98,7 @@ object ModelCatalog {
                 .build()
             val next: String?
             client.newCall(req).await().use { res ->
-                val body = res.body?.string().orEmpty()
+                val body = res.readBodyBounded()
                 if (!res.isSuccessful) error("HTTP ${res.code}: ${body.take(120)}")
                 val root = Http.parseJsonObject(body)
                 val arr = root.optJSONArray("models") ?: JSONArray()
@@ -138,7 +143,7 @@ object ModelCatalog {
             .get()
             .build()
         client.newCall(req).await().use { res ->
-            val body = res.body?.string().orEmpty()
+            val body = res.readBodyBounded()
             if (!res.isSuccessful) error("HTTP ${res.code}: ${body.take(120)}")
             val root = Http.parseJsonObject(body)
             val list = root.optJSONArray("stt") ?: root.optJSONArray("models") ?: return emptyList()

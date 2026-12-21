@@ -43,14 +43,16 @@ class DownloadService : Service() {
         private const val ACTION_CANCEL = "id.notula.app.DOWNLOAD_CANCEL"
         private const val EXTRA_KIND = "kind"
         private const val EXTRA_ID = "id"
+        private const val EXTRA_MANUAL = "manual"
         private const val KIND_WHISPER = "whisper"
         private const val KIND_QWEN = "qwen"
 
-        fun startWhisper(context: Context, id: String): Boolean {
+        fun startWhisper(context: Context, id: String, manual: Boolean = false): Boolean {
             val i = Intent(context, DownloadService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_KIND, KIND_WHISPER)
                 putExtra(EXTRA_ID, id)
+                putExtra(EXTRA_MANUAL, manual)
             }
             return runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i)
@@ -71,10 +73,13 @@ class DownloadService : Service() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val stateLock = Any()
     @Volatile private var job: Job? = null
     @Volatile private var active = false
     @Volatile private var lastNotif: Notification? = null
     @Volatile private var latestStartId = 0
+    /** Naik setiap start/cancel/timeout; penyelesaian run lama tidak boleh menutup run baru. */
+    @Volatile private var generation = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -85,12 +90,16 @@ class DownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        latestStartId = startId
         if (intent?.action == ACTION_CANCEL) {
             // Batalkan job + unduhan HTTP-nya, lepas foreground, berhenti.
-            active = false
-            job?.cancel()
-            job = null
+            val oldJob: Job?
+            synchronized(stateLock) {
+                generation++
+                active = false
+                oldJob = job
+                job = null
+            }
+            oldJob?.cancel()
             ModelManager.cancel()
             QwenManager.cancel()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -98,67 +107,94 @@ class DownloadService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        // Guard DULU: unduhan kedua tidak boleh menimpa job yang sedang
-        // berjalan, dan tidak boleh menghapus progres notification aktif.
-        if (active) {
-            startForegroundCompat(lastNotif ?: buildNotification(0f, UiText.preparingDownload, true))
-            return START_NOT_STICKY
-        }
         val activeKind = intent?.getStringExtra(EXTRA_KIND) ?: KIND_WHISPER
         val activeModelId = intent?.getStringExtra(EXTRA_ID) ?: ""
+        val manual = intent?.getBooleanExtra(EXTRA_MANUAL, false) ?: false
         if (activeKind == KIND_WHISPER && activeModelId.isBlank()) {
+            synchronized(stateLock) { latestStartId = startId }
             startForegroundCompat(buildNotification(0f, UiText.preparingDownload, true))
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        synchronized(stateLock) {
+            latestStartId = startId
+            if (active) {
+                // Tolak unduhan kedua dan beri tahu UI manajer yang diminta.
+                if (activeKind == KIND_QWEN) QwenManager.rejectBusy()
+                else ModelManager.rejectBusy(activeModelId)
+                startForegroundCompat(
+                    lastNotif ?: buildNotification(0f, UiText.preparingDownload, true)
+                )
+                return START_NOT_STICKY
+            }
+            val initial = buildNotification(0f, UiText.preparingDownload, true)
+            if (!startForegroundCompat(initial)) {
+                // Gagal jadi foreground (mis. dibatasi latar belakang): jangan
+                // hidup sebagai service latar yang akan dibunuh sistem.
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            lastNotif = initial
+            active = true
+            generation++
+            val gen = generation
+            job = scope.launch {
+                val ticker = launch {
+                    while (isActive && generation == gen) {
+                        val q = QwenManager.progress.value
+                        val m = ModelManager.progress.value
+                        // Jangan tampilkan 100% milik unduhan sebelumnya
+                        // sebelum downloadNow() mereset progres run baru.
+                        val running: Boolean
+                        val fraction: Float
+                        val downloaded: Long
+                        val total: Long
+                        val current: String
+                        if (activeKind == KIND_QWEN) {
+                            running = q.active
+                            fraction = if (running) q.fraction else 0f
+                            downloaded = if (running) q.downloaded else 0L
+                            total = if (running) q.total else 0L
+                            current = if (running) q.currentFile else ""
+                        } else {
+                            running = m.active
+                            fraction = if (running) m.fraction else 0f
+                            downloaded = if (running) m.downloaded else 0L
+                            total = if (running) m.total else 0L
+                            current = ""
+                        }
+                        val label = if (current.isNotBlank()) current
+                        else if (activeKind == KIND_QWEN) "Qwen3-ASR" else activeModelId
+                        val text = if (total > 0)
+                            "${downloaded / 1024 / 1024} / ${total / 1024 / 1024} MB · $label"
+                        else label
+                        updateNotification(fraction, text, !running)
+                        delay(700)
+                    }
+                }
 
-        val initial = buildNotification(0f, UiText.preparingDownload, true)
-        if (!startForegroundCompat(initial)) {
-            // Gagal jadi foreground (mis. dibatasi latar belakang): jangan
-            // hidup sebagai service latar yang akan dibunuh sistem.
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-        lastNotif = initial
-        active = true
+                val ok = runCatching {
+                    if (activeKind == KIND_QWEN) QwenManager.downloadNow(this@DownloadService)
+                    else ModelManager.downloadNow(this@DownloadService, activeModelId, manual = manual)
+                }.getOrDefault(false)
 
-        job = scope.launch {
-            val ticker = launch {
-                while (isActive) {
-                    val q = QwenManager.progress.value
-                    val m = ModelManager.progress.value
-                    val fraction = if (activeKind == KIND_QWEN) q.fraction else m.fraction
-                    val downloaded = if (activeKind == KIND_QWEN) q.downloaded else m.downloaded
-                    val total = if (activeKind == KIND_QWEN) q.total else m.total
-                    val current = if (activeKind == KIND_QWEN) q.currentFile else ""
-                    val label = if (current.isNotBlank()) current
-                    else if (activeKind == KIND_QWEN) "Qwen3-ASR" else activeModelId
-                    val text = if (total > 0)
-                        "${downloaded / 1024 / 1024} / ${total / 1024 / 1024} MB · $label"
-                    else label
-                    updateNotification(fraction, text, false)
-                    delay(700)
+                ticker.cancel()
+                if (!isActive) return@launch // dibatalkan: ACTION_CANCEL sudah membersihkan
+                synchronized(stateLock) {
+                    if (gen != generation) return@launch
+                    active = false
+                    if (ok) {
+                        postDoneNotification(1f, UiText.downloadDone)
+                    } else {
+                        val err = if (activeKind == KIND_QWEN) QwenManager.progress.value.error
+                        else ModelManager.progress.value.error
+                        postDoneNotification(0f, err ?: UiText.downloadFailedTap)
+                    }
+                    ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    stopSelf(latestStartId)
                 }
             }
-
-            val ok = runCatching {
-                if (activeKind == KIND_QWEN) QwenManager.downloadNow(this@DownloadService)
-                else ModelManager.downloadNow(this@DownloadService, activeModelId)
-            }.getOrDefault(false)
-
-            ticker.cancel()
-            if (!isActive) return@launch // dibatalkan: ACTION_CANCEL sudah membersihkan
-            active = false
-            if (ok) {
-                postDoneNotification(1f, UiText.downloadDone)
-            } else {
-                val err = if (activeKind == KIND_QWEN) QwenManager.progress.value.error
-                else ModelManager.progress.value.error
-                postDoneNotification(0f, err ?: UiText.downloadFailedTap)
-            }
-            ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf(latestStartId)
         }
         return START_NOT_STICKY
     }
@@ -168,9 +204,14 @@ class DownloadService : Service() {
      * ini sebelum membunuh proses.
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
-        active = false
-        job?.cancel()
-        job = null
+        val oldJob: Job?
+        synchronized(stateLock) {
+            generation++
+            active = false
+            oldJob = job
+            job = null
+        }
+        oldJob?.cancel()
         ModelManager.cancel()
         QwenManager.cancel()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -250,11 +291,20 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
-        if (job?.isActive == true) {
+        val wasActive: Boolean
+        val oldJob: Job?
+        synchronized(stateLock) {
+            generation++
+            wasActive = active
+            active = false
+            oldJob = job
+            job = null
+        }
+        if (wasActive && oldJob?.isActive == true) {
             ModelManager.cancel()
             QwenManager.cancel()
         }
-        active = false
+        oldJob?.cancel()
         scope.cancel()
         super.onDestroy()
     }

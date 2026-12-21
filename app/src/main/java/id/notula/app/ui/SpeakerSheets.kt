@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,6 +90,7 @@ import id.notula.app.ui.theme.VioletSoft
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -108,7 +110,7 @@ fun SpeakerRenameDialog(
     onConfirm: (String) -> Unit
 ) {
     val ctx = LocalContext.current
-    var name by remember { mutableStateOf(initial) }
+    var name by rememberSaveable { mutableStateOf(initial) }
     val profiles by History.voices.profiles.collectAsStateWithLifecycle()
     val speakerModelInstalled by produceState<Boolean?>(initialValue = null) {
         value = withContext(Dispatchers.IO) {
@@ -147,7 +149,7 @@ fun SpeakerRenameDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        profiles.take(4).forEach { p ->
+                        profiles.forEach { p ->
                             Box(
                                 Modifier
                                     .heightIn(min = 48.dp)
@@ -218,12 +220,12 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
     val captureBusy = sessionStatus == CaptureStatus.RUNNING ||
         sessionStatus == CaptureStatus.STARTING ||
         sessionStatus == CaptureStatus.STOPPING || fileBusy.active
-    var installed by remember { mutableStateOf(false) }
+    var installed by remember { mutableStateOf<Boolean?>(null) }
     var recording by remember { mutableStateOf(false) }
     var analyzing by remember { mutableStateOf(false) }
     var pendingEmb by remember { mutableStateOf<FloatArray?>(null) }
     var pendingGender by remember { mutableStateOf<String?>(null) }
-    var pendingName by remember { mutableStateOf("") }
+    var pendingName by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var deleteProfile by remember { mutableStateOf<VoiceProfile?>(null) }
 
@@ -237,7 +239,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
     androidx.compose.runtime.LaunchedEffect(progress.done) {
         if (progress.done) {
             installed = withContext(Dispatchers.IO) { SpeakerModel.installed(ctx) }
-            if (!doneToastShown && installed) {
+            if (!doneToastShown && installed == true) {
                 doneToastShown = true
                 Toast.makeText(ctx, UiStrings.s199, Toast.LENGTH_SHORT).show()
             }
@@ -275,6 +277,10 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
             return
         }
         if (recording || analyzing) return
+        if (!id.notula.app.core.SessionGuard.tryEnterLocal()) {
+            Toast.makeText(ctx, UiStrings.s110, Toast.LENGTH_SHORT).show()
+            return
+        }
         recording = true
         pendingEmb = null
         scope.launch {
@@ -336,6 +342,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
             } finally {
                 recording = false
                 analyzing = false
+                id.notula.app.core.SessionGuard.exitLocal()
             }
         }
     }
@@ -361,7 +368,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
             )
             Spacer(Modifier.height(12.dp))
 
-            if (!installed) {
+            if (installed == false) {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -501,7 +508,9 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                                     busy = true
                                     scope.launch {
                                         val ok = try {
-                                            History.voices.enroll(name, pendingGender ?: "?", emb) != null
+                                            withContext(NonCancellable) {
+                                                History.voices.enroll(name, pendingGender ?: "?", emb) != null
+                                            }
                                         } catch (e: CancellationException) {
                                             busy = false
                                             throw e
@@ -589,11 +598,11 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                     deleteProfile = null
                     scope.launch {
                         try {
-                            History.voices.delete(p.id)
+                            withContext(NonCancellable) { History.voices.delete(p.id) }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (t: Throwable) {
-                            Toast.makeText(ctx, UiStrings.s088, Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, UiText.deleteProfileFailed, Toast.LENGTH_SHORT).show()
                         }
                     }
                 }) { Text(UiStrings.s099, color = Coral) }
@@ -700,8 +709,21 @@ private suspend fun recordSample(seconds: Int): FloatArray? = withContext(Dispat
     }
     try {
         runCatching {
-            rec.startRecording()
-            synchronized(recLock) { started = true }
+            var startFailed = false
+            synchronized(recLock) {
+                if (!isActive) {
+                    released = true
+                    runCatching { rec.release() }
+                    return@withContext null
+                }
+                try {
+                    rec.startRecording()
+                    started = true
+                } catch (t: Throwable) {
+                    startFailed = true
+                }
+            }
+            if (startFailed) return@withContext null
             val chunkShorts = (min / 2).coerceAtLeast(1)
             while (off < total && isActive) {
                 val n = rec.read(out, off, minOf(chunkShorts, total - off))
@@ -712,9 +734,11 @@ private suspend fun recordSample(seconds: Int): FloatArray? = withContext(Dispat
     } finally {
         cancelHandle?.dispose()
         synchronized(recLock) {
-            released = true
-            runCatching { rec.stop() }
-            runCatching { rec.release() }
+            if (!released) {
+                released = true
+                runCatching { rec.stop() }
+                runCatching { rec.release() }
+            }
         }
     }
     if (!isActive || off < rate) return@withContext null

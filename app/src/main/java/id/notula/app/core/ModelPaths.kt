@@ -56,7 +56,7 @@ object ModelPaths {
     private val adoptLock = Any()
     private val migrateLock = Any()
 
-    private fun lockFor(relative: String): Any {
+    internal fun lockFor(relative: String): Any {
         val key = relative.lowercase(Locale.US)
         val fresh = Any()
         return pathLocks.putIfAbsent(key, fresh) ?: fresh
@@ -602,6 +602,54 @@ object ModelPaths {
         return null
     }
 
+    /**
+     * Salin berkas dari lokasi bersama (publik/kartu SD) yang sudah terverifikasi
+     * ke staging internal, menghitung ulang SHA-256 selama penyalinan. Path
+     * internal yang dikembalikan tidak bisa diubah aplikasi lain (menutup TOCTOU
+     * antara verifikasi hash dan pembacaan native).
+     */
+    private fun verifiedPrivateCopy(
+        context: Context,
+        relative: String,
+        source: File,
+        sha256: String,
+        wantSize: Long
+    ): File? {
+        val staged = File(internalRoot(context), relative)
+        synchronized(lockFor(relative)) {
+            val sizeOk = wantSize <= 0L ||
+                (source.length() == wantSize && staged.length() == wantSize)
+            if (staged.isFile && staged.length() > 0L && sizeOk &&
+                fileMatchesSha(staged, sha256, useCache = true)
+            ) {
+                return staged
+            }
+            if (wantSize > 0L && source.length() != wantSize) return null
+            val dir = staged.parentFile ?: internalRoot(context)
+            dir.mkdirs()
+            if (wantSize > 0L && dir.exists() && dir.usableSpace < wantSize) return null
+            val tmp = File(staged.absolutePath + ".tmp-" + System.nanoTime())
+            val copied = runCatching {
+                source.inputStream().use { inp ->
+                    FileOutputStream(tmp).use { out ->
+                        val result = copyWithDigest(inp, out)
+                        out.fd.sync()
+                        result
+                    }
+                }
+            }.getOrNull()
+            val ok = copied != null && copied.first > 0L &&
+                (wantSize <= 0L || copied.first == wantSize) &&
+                copied.second.equals(sha256, ignoreCase = true)
+            if (!ok || !replaceModelFile(tmp, staged)) {
+                runCatching { tmp.delete() }
+                return null
+            }
+            rememberVerified(staged, sha256)
+            return staged.takeIf { it.isFile && it.length() > 0L }
+        }
+    }
+
     fun openNative(
         context: Context,
         relative: String,
@@ -618,19 +666,24 @@ object ModelPaths {
         // Coba semua lokasi kandidat: salinan basi/rusak di satu lokasi
         // (mis. folder publik /sdcard yang diubah aplikasi lain) tidak
         // boleh menutupi salinan utuh di lokasi lain. Hash wajib cocok
-        // sebelum berkas diserahkan ke parser native.
+        // sebelum berkas diserahkan ke parser native. Penyimpanan bersama
+        // disalin dulu ke staging internal agar tidak ada jendela TOCTOU.
         val internalBase = internalRoot(context).absolutePath + File.separator
-        val f = candidates(context).asSequence()
+        for (candidate in candidates(context).asSequence()
             .map { File(it, relative) }
             .filter { it.isFile }
-            .firstOrNull { candidate ->
-                if (wantSize > 0 && candidate.length() != wantSize) return@firstOrNull false
-                // Penyimpanan bersama (publik/kartu SD) bisa diubah aplikasi
-                // lain dengan ukuran+mtime sama; selalu hash ulang tanpa cache.
-                val trustedInternal = candidate.absolutePath.startsWith(internalBase)
-                fileMatchesSha(candidate, sha, useCache = trustedInternal)
-            } ?: return null
-        return NativeHandle(f.absolutePath)
+        ) {
+            if (wantSize > 0 && candidate.length() != wantSize) continue
+            val trustedInternal = candidate.absolutePath.startsWith(internalBase)
+            // Penyimpanan bersama (publik/kartu SD) bisa diubah aplikasi
+            // lain dengan ukuran+mtime sama; selalu hash ulang tanpa cache.
+            if (!fileMatchesSha(candidate, sha, useCache = trustedInternal)) continue
+            if (trustedInternal) return NativeHandle(candidate.absolutePath)
+            val staged = verifiedPrivateCopy(context, relative, candidate, sha, wantSize)
+                ?: continue
+            return NativeHandle(staged.absolutePath)
+        }
+        return null
     }
 
     /** Folder tulis aktif (publik bila diizinkan, jika tidak internal). */
@@ -849,7 +902,23 @@ internal fun downloadModelPart(
                 if (!res.isSuccessful) throw ModelHttpException(res.code)
                 val body = res.body ?: throw IOException(UiText.emptyResponse)
                 val contentLength = body.contentLength()
+                val contentType = res.header("Content-Type")?.lowercase(Locale.ROOT).orEmpty()
                 val append = have > 0 && res.code == 206
+                if (contentType.startsWith("text/html") ||
+                    contentType.startsWith("application/xhtml")
+                ) {
+                    // Captive portal / halaman error HTML tidak boleh menjadi .part.
+                    runCatching { part.delete() }
+                    throw IOException(UiText.downloadFailed)
+                }
+                if (!append && expected > 0 && res.code == 200 &&
+                    contentLength > 0 && contentLength != expected
+                ) {
+                    // Respons 200 dengan panjang berbeda (halaman portal/proxy) tidak
+                    // boleh disimpan untuk di-resume sebagai awalan model.
+                    runCatching { part.delete() }
+                    throw IOException(UiText.modelFileIncomplete)
+                }
                 if (append) {
                     // Validasi Content-Range: "bytes <start>-<end>/<total>".
                     val range = res.header("Content-Range")

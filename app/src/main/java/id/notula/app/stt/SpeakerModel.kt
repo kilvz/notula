@@ -253,7 +253,9 @@ object SpeakerModel {
                 )
             }
         } finally {
-            if (gen == generation.get()) job = null
+            synchronized(lock) {
+                if (gen == generation.get()) job = null
+            }
         }
     }
 }

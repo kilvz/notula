@@ -1,6 +1,8 @@
 package id.notula.app.stt
 
+import id.notula.app.core.MemoryGuard
 import id.notula.app.core.UiText
+import id.notula.app.core.UiStrings
 import android.content.Context
 import android.media.AudioFormat
 import android.media.MediaCodec
@@ -54,7 +56,7 @@ object AudioFileDecoder {
      */
     private class StreamingResampler(
         private val fromRate: Int,
-        private val collector: PcmCollector
+        private val emit: (ShortArray, Int) -> Unit
     ) {
         private val ratio = fromRate.toDouble() / TARGET_RATE.toDouble()
         private var nextPos = 0.0       // posisi input global output berikutnya
@@ -65,7 +67,7 @@ object AudioFileDecoder {
         fun feed(mono: ShortArray, count: Int) {
             if (count <= 0) return
             if (fromRate == TARGET_RATE) {
-                collector.add(mono, count)
+                emit(mono, count)
                 inputStart += count
                 prev = mono[count - 1]
                 hasPrev = true
@@ -78,13 +80,13 @@ object AudioFileDecoder {
             // sisanya menunggu chunk berikutnya (atau flush()).
             while (nextPos.toLong() + 1L <= lastIdx) {
                 if (outCount == out.size) {
-                    collector.add(out, outCount)
+                    emit(out, outCount)
                     outCount = 0
                 }
                 out[outCount++] = sampleAt(mono, nextPos)
                 nextPos += ratio
             }
-            if (outCount > 0) collector.add(out, outCount)
+            if (outCount > 0) emit(out, outCount)
             prev = mono[count - 1]
             hasPrev = true
             inputStart += count
@@ -98,14 +100,14 @@ object AudioFileDecoder {
             var outCount = 0
             while (nextPos <= lastIdx.toDouble()) {
                 if (outCount == out.size) {
-                    collector.add(out, outCount)
+                    emit(out, outCount)
                     outCount = 0
                 }
                 // Di ekor, sampel berikutnya di-clamp ke sampel terakhir.
                 out[outCount++] = prev
                 nextPos += ratio
             }
-            if (outCount > 0) collector.add(out, outCount)
+            if (outCount > 0) emit(out, outCount)
         }
 
         private fun sampleAt(mono: ShortArray, pos: Double): Short {
@@ -123,11 +125,30 @@ object AudioFileDecoder {
         }
     }
 
+    /** API lama: hasilkan satu ShortArray penuh (dipakai test/pemanggil lama). */
     fun decode(
         context: Context,
         uri: Uri,
         isCancelled: () -> Boolean = { false }
     ): ShortArray {
+        val collector = PcmCollector()
+        decodeStream(context, uri, isCancelled) { chunk, count ->
+            collector.add(chunk, count)
+        }
+        return collector.toArray()
+    }
+
+    /**
+     * Decode streaming: setiap output PCM 16 kHz dikirim ke [onPcm] segera
+     * (tanpa menampung seluruh file di satu ShortArray). Return jumlah sampel
+     * total. Callback harus menyalin data bila ingin menyimpannya.
+     */
+    fun decodeStream(
+        context: Context,
+        uri: Uri,
+        isCancelled: () -> Boolean = { false },
+        onPcm: (ShortArray, Int) -> Unit
+    ): Int {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         var codecStarted = false
@@ -169,8 +190,15 @@ object AudioFileDecoder {
             var encoding = format.intOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
             validateFormat(sampleRate, channels, encoding)
 
-            val collector = PcmCollector()
-            var resampler = StreamingResampler(sampleRate, collector)
+            var totalOut = 0L
+            val emit: (ShortArray, Int) -> Unit = { arr, count ->
+                if (count > 0) {
+                    if (totalOut + count > MAX_SAMPLES.toLong()) error(UiText.audioTooLong)
+                    onPcm(arr, count)
+                    totalOut += count
+                }
+            }
+            var resampler = StreamingResampler(sampleRate, emit)
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
@@ -182,6 +210,9 @@ object AudioFileDecoder {
                 guard++
                 if (guard > 2_000_000 || SystemClock.elapsedRealtime() > deadline) {
                     error(UiText.audioDecodeTooSlow)
+                }
+                if ((guard and 0xFF) == 0 && MemoryGuard.info(context).availMb < 96L) {
+                    error(UiText.lowRamStopped)
                 }
 
                 if (!inputDone) {
@@ -215,7 +246,7 @@ object AudioFileDecoder {
                             // Format berubah di tengah stream (jarang): mulai
                             // resampler baru, kontinuitas fraksional direset.
                             resampler.flush()
-                            resampler = StreamingResampler(newRate, collector)
+                            resampler = StreamingResampler(newRate, emit)
                         }
                         sampleRate = newRate
                         channels = newChannels
@@ -224,9 +255,12 @@ object AudioFileDecoder {
                     else -> if (outIdx >= 0) {
                         try {
                             val buf = dec.getOutputBuffer(outIdx)
-                            if (buf != null && info.size > 0) {
-                                val end = minOf(info.offset + info.size, buf.capacity())
-                                if (end > info.offset) {
+                            if (buf != null && info.size > 0 && info.offset >= 0) {
+                                val cap = buf.capacity().toLong()
+                                val start = info.offset.toLong()
+                                val endLong = minOf(start + info.size.toLong(), cap)
+                                if (endLong > start && endLong <= Int.MAX_VALUE.toLong()) {
+                                    val end = endLong.toInt()
                                     buf.position(info.offset)
                                     buf.limit(end)
                                     val mono = decodeBufferToMono(buf, encoding, channels)
@@ -242,9 +276,8 @@ object AudioFileDecoder {
             }
             resampler.flush()
 
-            val pcm = collector.toArray()
-            if (pcm.size < 1600) error(UiText.audioTooShort)
-            return pcm
+            if (totalOut < 1600L) error(UiText.audioTooShort)
+            return totalOut.toInt()
         } finally {
             // Codec selalu stop+release (dulu bocor pada setiap exception
             // sampai kuota decoder perangkat habis), lalu extractor.

@@ -17,15 +17,12 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -56,7 +53,6 @@ object ModelManager {
     private val cancelEpoch = AtomicInteger(0)
     private val activeCall = AtomicReference<Call?>(null)
     /** Hanya untuk penghapusan tertunda setelah unduhan aktif dibatalkan. */
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val client = Http.client.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -90,10 +86,15 @@ object ModelManager {
         return LocalModels.fileFor(ctx, id)?.takeIf { it.isFile }?.length() ?: 0L
     }
 
-    fun download(ctx: Context, id: String) {
-        if (!DownloadService.startWhisper(ctx, id)) {
+    /** Tandai permintaan unduhan yang ditolak karena unduhan lain aktif. */
+    fun rejectBusy(id: String) {
+        _progress.value = Progress(active = false, modelId = id, error = UiText.downloadBusy)
+    }
+
+    fun download(ctx: Context, id: String, manual: Boolean = false) {
+        if (!DownloadService.startWhisper(ctx, id, manual)) {
             _progress.value = Progress(
-                active = false, modelId = id,
+                active = false, modelId = id, manual = manual,
                 error = if (UiStrings.isEnglish)
                     "Could not start background download — try again from the app"
                 else "Tidak bisa memulai unduhan latar — coba lagi dari aplikasi"

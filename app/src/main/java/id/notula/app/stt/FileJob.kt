@@ -12,6 +12,8 @@ import android.content.Context
 import android.net.Uri
 import id.notula.app.core.History
 import id.notula.app.core.LocalModels
+import id.notula.app.core.MemoryGuard
+import id.notula.app.core.Prefs
 import id.notula.app.core.Session
 import id.notula.app.core.SessionBus
 import id.notula.app.core.SourceApp
@@ -25,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** Transkripsi file audio yang diimpor pengguna (voice note, rekaman, dsb.). */
 object FileJob {
@@ -75,7 +78,8 @@ object FileJob {
         val appCtx = context.applicationContext
         // Klaim sesi secara atomik SEBELUM kembali: mencegah balapan dengan
         // live capture yang dimulai tepat setelah impor ditekan.
-        if (!SessionBus.tryStart(UiText.audioFileSourceLabel)) {
+        val sessionToken = SessionBus.tryStartToken(UiText.audioFileSourceLabel)
+        if (sessionToken == 0L) {
             running.set(false)
             _state.value = State(
                 active = false, error = id.notula.app.core.UiStrings.s365
@@ -91,6 +95,8 @@ object FileJob {
             var engineRef: SttEngine? = null
             var speakerRef: SpeakerIdentifier? = null
             var warmup: Deferred<Unit>? = null
+            val warmupFailure = AtomicReference<Throwable?>(null)
+            var activeModelId: String? = null
             var failedSegments = 0
             var lastError: String? = null
             var producedLines = 0
@@ -106,30 +112,34 @@ object FileJob {
                 val modelPath: String? = when (prefs.engine) {
                     id.notula.app.core.Engine.LOCAL -> {
                         if (prefs.localModelId == "custom" && prefs.customModelPath != null) {
+                            activeModelId = "custom"
                             prefs.customModelPath
                         } else {
-                            val choice = id.notula.app.core.MemoryGuard.resolveLocalModel(appCtx, prefs)
+                            val choice = MemoryGuard.resolveLocalModel(appCtx, prefs)
                                 ?: throw IllegalStateException(
-                                    UiText.noLocalModel(id.notula.app.core.MemoryGuard.summary(appCtx))
+                                    UiText.noLocalModel(MemoryGuard.summary(appCtx))
                                 )
                             if (!LocalModels.isInstalled(appCtx, choice.id)) {
                                 throw IllegalStateException(UiText.modelIncomplete)
                             }
+                            activeModelId = choice.id
                             if (id.notula.app.core.ModelPaths.isSafMode()) "saf://${choice.id}"
                             else LocalModels.fileFor(appCtx, choice.id)?.absolutePath
                         }
                     }
                     id.notula.app.core.Engine.QWEN -> {
-                        if (!id.notula.app.core.MemoryGuard.canRunQwen(appCtx, prefs)) {
+                        activeModelId = "qwen"
+                        if (!MemoryGuard.canRunQwen(appCtx, prefs)) {
                             val localPrefs = prefs.copy(engine = id.notula.app.core.Engine.LOCAL)
-                            val choice = id.notula.app.core.MemoryGuard.resolveLocalModel(appCtx, localPrefs)
+                            val choice = MemoryGuard.resolveLocalModel(appCtx, localPrefs)
                                 ?: throw IllegalStateException(
-                                    UiText.qwenLowRam(id.notula.app.core.MemoryGuard.info(appCtx).availMb)
+                                    UiText.qwenLowRam(MemoryGuard.info(appCtx).availMb)
                                 )
                             if (!LocalModels.isInstalled(appCtx, choice.id)) {
                                 throw IllegalStateException(UiText.modelIncomplete)
                             }
                             prefs = localPrefs
+                            activeModelId = choice.id
                             if (id.notula.app.core.ModelPaths.isSafMode()) "saf://${choice.id}"
                             else LocalModels.fileFor(appCtx, choice.id)?.absolutePath
                         } else History.prefs.modelPath(prefs.engine)
@@ -141,43 +151,25 @@ object FileJob {
                 checkCancelled()
                 warmup = if (prefs.engine == id.notula.app.core.Engine.LOCAL ||
                     prefs.engine == id.notula.app.core.Engine.QWEN
-                ) scope.async { engine.warmUp() } else null
+                ) scope.async {
+                    try {
+                        engine.warmUp()
+                    } catch (t: Throwable) {
+                        if (t !is CancellationException) warmupFailure.set(t)
+                        throw t
+                    }
+                } else null
                 SessionBus.setEngineLabel("${engine.label} · file")
                 SessionBus.running("Mendekode audio…")
 
-                var pcm: ShortArray? = withContext(Dispatchers.IO) {
-                    AudioFileDecoder.decode(appCtx, uri) { cancelled }
+                // Decode streaming -> VAD/sound detector: PCM penuh tidak pernah
+                // ditampung sebagai satu ShortArray besar (puncak heap turun).
+                val rawSegments = withContext(Dispatchers.IO) {
+                    decodeAndSegment(appCtx, uri, prefs, sessionToken, warmupFailure)
                 }
-                if (pcm == null) throw JobCancelled()
-                checkCancelled()
-                // Deteksi bunyi + split di dalam satu blok agar referensi PCM
-                // penuh tidak tertahan di frame coroutine setelah split.
-                val rawSegments = withContext(Dispatchers.Default) {
-                    val audio = pcm ?: throw JobCancelled()
-                    if (prefs.soundDetection) {
-                        runCatching {
-                            SoundDetector(appCtx, prefs.soundThreshold, UiText.soundLabelLanguage(prefs)).use { det ->
-                                var i = 0
-                                while (i < audio.size) {
-                                    checkCancelled()
-                                    val end = minOf(i + 1600, audio.size)
-                                    val chunk = audio.copyOfRange(i, end)
-                                    det.feed(chunk, i * 1000L / 16000).forEach { (label, at) ->
-                                        SessionBus.addSound(label, at)
-                                    }
-                                    i = end
-                                }
-                            }
-                        }.onFailure { if (it is JobCancelled) throw it }
-                    }
-                    checkCancelled()
-                    split(audio)
-                }
-                // Lepaskan PCM penuh sebelum denoise/transkripsi agar tidak ada
-                // 3 salinan penuh (pcm + hasil denoise + segmen) di heap.
-                pcm = null
                 if (rawSegments.isEmpty()) error(UiText.noSpeechInFile)
-                val segments: List<Pair<Long, ShortArray>> = if (prefs.denoise) {
+                val segments: ArrayList<Pair<Long, ShortArray>> = rawSegments
+                if (prefs.denoise) {
                     val handle = DenoiseModel.open(appCtx, prefs.denoiseModel)
                     if (handle != null) {
                         SessionBus.status(UiText.reducingNoise)
@@ -186,24 +178,32 @@ object FileJob {
                             enh = runCatching { SpeechEnhancer(prefs.denoiseModel, handle.paths) }.getOrNull()
                             checkCancelled()
                             if (enh?.available == true) {
-                                rawSegments.map { (offset, seg) ->
+                                // Ganti per segmen di tempat: segmen lama bisa
+                                // dibebaskan GC, bukan membuat salinan penuh.
+                                for (i in segments.indices) {
                                     checkCancelled()
+                                    warmupFailure.get()?.let { throw it }
+                                    if (MemoryGuard.info(appCtx).availMb < 120L) {
+                                        error(UiText.lowRamStopped)
+                                    }
+                                    val offset = segments[i].first
+                                    val seg = segments[i].second
                                     val out = runCatching { enh.process(seg) }.getOrNull()
-                                    offset to (out?.takeIf { it.isNotEmpty() } ?: seg)
+                                    segments[i] = offset to (out?.takeIf { it.isNotEmpty() } ?: seg)
                                 }
-                            } else rawSegments
+                            }
                         } finally {
                             runCatching { enh?.close() }
                             runCatching { handle.close() }
                         }
                     } else {
                         SessionBus.status(UiText.denoiseModelMissing)
-                        rawSegments
                     }
-                } else rawSegments
+                }
 
                 _state.value = _state.value.copy(total = segments.size)
                 checkCancelled()
+                warmupFailure.get()?.let { throw it }
                 val speaker = if (prefs.speakerId || prefs.diarize) {
                     runCatching { SpeakerIdentifier(appCtx) }.getOrNull()
                 } else null
@@ -222,14 +222,33 @@ object FileJob {
                 }
                 segments.forEachIndexed { index, (offsetMs, seg) ->
                     checkCancelled()
-                    if (id.notula.app.core.MemoryGuard.info(appCtx).availMb < 120) {
+                    warmupFailure.get()?.let { throw it }
+                    if (MemoryGuard.info(appCtx).availMb < 120L) {
                         error(UiText.lowRamStopped)
                     }
                     SessionBus.status(UiText.transcribingPart(index + 1, segments.size))
-                    val text = runCatching { engine.transcribe(seg, 16000) }.getOrElse { e ->
-                        if (e is CancellationException) throw e
+                    val text = try {
+                        engine.transcribe(seg, 16000)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        if (t is OutOfMemoryError) {
+                            // Model terlalu besar untuk heap: tolak agar tidak
+                            // OOM berulang di setiap segmen berikutnya.
+                            val bad = activeModelId
+                            if (prefs.engine == id.notula.app.core.Engine.LOCAL &&
+                                !bad.isNullOrBlank() && bad != "custom"
+                            ) {
+                                runCatching {
+                                    History.prefs.update {
+                                        it.copy(rejectedModels = it.rejectedModels + bad)
+                                    }
+                                }
+                            }
+                            throw t
+                        }
                         failedSegments++
-                        lastError = e.message ?: UiText.transcriptionFailed
+                        lastError = t.message ?: UiText.transcriptionFailed
                         SessionBus.status(lastError ?: UiText.transcriptionFailed)
                         ""
                     }
@@ -258,10 +277,13 @@ object FileJob {
                             speakerEmb = if (prefs.speakerId || prefs.diarize)
                                 turn?.emb?.let { VoiceStore.encodeEmb(it) } ?: guess?.embB64 else null,
                             speakerProfileId = if (prefs.speakerId)
-                                turn?.profileId ?: guess?.profile?.id else null
+                                turn?.profileId ?: guess?.profile?.id else null,
+                            token = sessionToken
                         )
                         producedLines++
                     }
+                    // Lepaskan PCM segmen yang sudah selesai ditranskripsi.
+                    segments[index] = offsetMs to ShortArray(0)
                     _state.value = _state.value.copy(done = index + 1)
                 }
 
@@ -272,9 +294,10 @@ object FileJob {
                 SessionBus.setLines(SessionBus.lines.value)
                 val lines = SessionBus.lines.value
                 if (lines.isNotEmpty()) {
-                    History.store.save(
+                    val savedOk = History.store.save(
                         Session(lines = lines, id = UUID.randomUUID().toString(), startedAt = started, endedAt = System.currentTimeMillis())
                     )
+                    if (!savedOk) error(UiText.historySaveFailed)
                 }
                 finishedOk = true
                 SessionBus.status(UiText.fileDone(lines.size))
@@ -287,7 +310,8 @@ object FileJob {
                     SessionBus.status(UiText.cancelled)
                     _state.value = _state.value.copy(active = false, error = UiText.cancelledByUser)
                 } else {
-                    val msg = t.message ?: UiStrings.s085
+                    val msg = if (t is OutOfMemoryError) UiText.modelTooBig
+                    else t.message ?: UiStrings.s085
                     SessionBus.fail(msg)
                     _state.value = _state.value.copy(active = false, error = msg)
                 }
@@ -318,80 +342,114 @@ object FileJob {
         }
     }
 
-    /** Proses denoise per 20 detik agar pembatalan terasa tanpa menunggu 1 jam. */
-    private suspend fun enhanceChunked(enh: SpeechEnhancer, pcm: ShortArray): ShortArray? {
-        val chunkSize = 16000 * 20
-        if (pcm.size <= chunkSize) {
-            checkCancelled()
-            return runCatching { enh.process(pcm) }.getOrNull()
-        }
-        val parts = ArrayList<ShortArray>()
-        var total = 0
-        var i = 0
-        while (i < pcm.size) {
-            checkCancelled()
-            val end = minOf(i + chunkSize, pcm.size)
-            val part = runCatching { enh.process(pcm.copyOfRange(i, end)) }.getOrNull()
-                ?: return null
-            if (part.isNotEmpty()) {
-                parts += part
-                total += part.size
-            }
-            i = end
-        }
-        val out = ShortArray(total)
-        var off = 0
-        for (p in parts) {
-            System.arraycopy(p, 0, out, off, p.size)
-            off += p.size
-        }
-        return out
-    }
-
     /**
-     * Potong audio mengikuti jeda bicara, maksimal 20 detik per potongan.
-     * Mengembalikan pasangan (offsetMs asli di file, sampel segmen).
-     *
-     * VadSegmenter tidak memberi offset, tetapi segmen yang dikembalikan
-     * push()/flush() adalah rentang sampel kontigu yang berakhir tepat di
-     * akhir chunk terakhir yang dimasukkan, jadi awal segmen =
-     * posisi akhir chunk − panjang segmen. Tidak perlu ubah VadSegmenter.
+     * Decode streaming lalu segmentasi on-the-fly: PCM 16 kHz masuk ke
+     * SoundDetector + VadSegmenter per potongan 100 ms; tidak ada ShortArray
+     * penuh sepanjang file yang ditahan di heap. Bila VAD tidak menghasilkan
+     * segmen sama sekali, fallback melakukan decode ulang dan memotong rata
+     * 20 detik (tanpa menahan PCM penuh + salinan sekaligus).
      */
-    private fun split(pcm: ShortArray): List<Pair<Long, ShortArray>> {
+    private fun decodeAndSegment(
+        context: Context,
+        uri: Uri,
+        prefs: Prefs,
+        token: Long,
+        warmupFailure: AtomicReference<Throwable?>
+    ): ArrayList<Pair<Long, ShortArray>> {
+        val out = ArrayList<Pair<Long, ShortArray>>()
         val vad = VadSegmenter(
             sampleRate = 16000,
             silenceMs = 480,
             minSpeechMs = 180,
             maxSegmentMs = 20000
         )
-        val out = ArrayList<Pair<Long, ShortArray>>()
-        val step = 1600 // 100 ms
-        var i = 0
-        while (i < pcm.size) {
-            checkCancelled()
-            val end = minOf(i + step, pcm.size)
-            val chunk = pcm.copyOfRange(i, end)
-            vad.push(chunk)?.let { seg ->
-                out += ((end - seg.size).coerceAtLeast(0)) * 1000L / 16000 to seg
-            }
-            i = end
-        }
-        vad.flushAll().forEach { seg ->
-            out += ((pcm.size - seg.size).coerceAtLeast(0)) * 1000L / 16000 to seg
-        }
-
-        if (out.isEmpty()) {
-            // fallback: file tanpa jeda jelas — potong rata 20 detik
-            var start = 0
-            while (start < pcm.size) {
+        val det = if (prefs.soundDetection &&
+            MemoryGuard.info(context).availMb > 250L
+        ) {
+            runCatching {
+                SoundDetector(context, prefs.soundThreshold, UiText.soundLabelLanguage(prefs))
+            }.getOrNull()
+        } else null
+        try {
+            val pending = ShortArray(1600)
+            var pendingCount = 0
+            var totalSamples = 0L
+            var chunks = 0
+            fun handleChunk(chunk: ShortArray, startSample: Long) {
                 checkCancelled()
-                val end = minOf(start + 320_000, pcm.size)
-                if (end - start >= 1600) {
-                    out += start * 1000L / 16000 to pcm.copyOfRange(start, end)
+                warmupFailure.get()?.let { throw it }
+                chunks++
+                if ((chunks and 15) == 0 && MemoryGuard.info(context).availMb < 96L) {
+                    error(UiText.lowRamStopped)
                 }
-                start = end
+                det?.let { d ->
+                    runCatching { d.feed(chunk, startSample * 1000L / 16000) }
+                        .getOrNull()
+                        ?.forEach { (label, at) -> SessionBus.addSound(label, at, token) }
+                }
+                vad.push(chunk)?.let { seg ->
+                    val endSample = startSample + chunk.size
+                    out += ((endSample - seg.size).coerceAtLeast(0L)) * 1000L / 16000 to seg
+                }
+            }
+            AudioFileDecoder.decodeStream(context, uri, { cancelled }) { data, count ->
+                checkCancelled()
+                var off = 0
+                while (off < count) {
+                    val take = minOf(1600 - pendingCount, count - off)
+                    System.arraycopy(data, off, pending, pendingCount, take)
+                    pendingCount += take
+                    off += take
+                    if (pendingCount == 1600) {
+                        val chunk = pending.copyOf(1600)
+                        handleChunk(chunk, totalSamples)
+                        totalSamples += 1600
+                        pendingCount = 0
+                    }
+                }
+            }
+            if (pendingCount > 0) {
+                val chunk = pending.copyOf(pendingCount)
+                handleChunk(chunk, totalSamples)
+                totalSamples += pendingCount
+            }
+            vad.flushAll().forEach { seg ->
+                out += ((totalSamples - seg.size).coerceAtLeast(0L)) * 1000L / 16000 to seg
+            }
+        } finally {
+            runCatching { det?.close() }
+        }
+        if (out.isNotEmpty()) return out
+
+        // Fallback: file tanpa jeda yang terdeteksi VAD -> potong rata 20 detik.
+        val fallback = ArrayList<Pair<Long, ShortArray>>()
+        var cur = ShortArray(0)
+        var filled = 0
+        var chunkStart = 0L
+        var total = 0L
+        AudioFileDecoder.decodeStream(context, uri, { cancelled }) { data, count ->
+            checkCancelled()
+            warmupFailure.get()?.let { throw it }
+            var off = 0
+            while (off < count) {
+                if (filled == 0) {
+                    cur = ShortArray(320_000)
+                    chunkStart = total
+                }
+                val take = minOf(320_000 - filled, count - off)
+                System.arraycopy(data, off, cur, filled, take)
+                filled += take
+                off += take
+                total += take
+                if (filled == 320_000) {
+                    fallback += chunkStart * 1000L / 16000 to cur
+                    filled = 0
+                }
             }
         }
-        return out
+        if (filled >= 1600) {
+            fallback += chunkStart * 1000L / 16000 to cur.copyOf(filled)
+        }
+        return fallback
     }
 }

@@ -4,6 +4,7 @@ import id.notula.app.core.History
 import id.notula.app.core.Session
 import id.notula.app.core.SessionBus
 import id.notula.app.core.TranscriptLine
+import id.notula.app.core.UiText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -48,26 +49,24 @@ object SpeakerActions {
                 session.lines, line, emb, profile, display, resolved.reassignOther
             )
             val updated = session.copy(lines = lines)
-            History.store.save(updated)
+            if (!History.store.save(updated)) throw IllegalStateException(UiText.historySaveFailed)
             updated
         }
 
-    /**
-     * Tentukan profil tujuan secara sinkron dengan kebijakan merge:
-     * bila nama baru sudah dimiliki profil lain dan baris ini berasal dari
-     * profil terdaftar yang berbeda, profil lama DIGABUNG ke pemilik nama
-     * (centroid+sampel menyatu, profil lama dihapus) — bukan ditinggalkan
-     * hidup terpisah sementara baris-barisnya menunjuk ke target.
-     */
     private data class Resolved(val profile: VoiceProfile?, val reassignOther: Boolean)
 
     private fun isClusterId(id: String): Boolean =
         id.startsWith("cluster:") || (id.length == 9 && id.startsWith("c"))
 
     /**
-     * Tentukan profil tujuan. Koreksi satu baris dari profil terdaftar lama
-     * ke profil terdaftar lain hanya memindahkan baris itu; profil lama tidak
-     * digabung/dihapus dan override klaster live lama tidak diubah.
+     * Tentukan profil tujuan:
+     * - Koreksi ke nama yang sudah dimiliki profil terdaftar lain: hanya
+     *   baris ini pindah ke pemilik nama; profil lama tetap utuh (tidak
+     *   digabung/dihapus dan override klaster live tidak diubah).
+     * - Nama baru untuk profil terdaftar: ganti nama profil tersebut (tanpa
+     *   menambah/mengaburkan centroid dengan embedding baris yang sama).
+     * - Nama baru untuk klaster/anonymous: buat/gabung profil dengan
+     *   embedding baris agar bisa dikenali di sesi berikutnya.
      */
     private suspend fun resolveProfile(
         line: TranscriptLine,
@@ -85,7 +84,10 @@ object SpeakerActions {
             // ke pemilik nama; profil lama tetap utuh untuk baris lainnya.
             return Resolved(owner, reassignOther = wasRegistered)
         }
-        return Resolved(History.voices.save(oldId, clean, gender, emb), reassignOther = false)
+        // Profil terdaftar yang diganti nama tidak perlu "belajar" ulang dari
+        // baris ini; klaster/anonymous tetap menyumbang embedding sampel.
+        val learnedEmb = if (oldProfile != null) null else emb
+        return Resolved(History.voices.save(oldId, clean, gender, learnedEmb), reassignOther = false)
     }
 
     /**

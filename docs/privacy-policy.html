@@ -47,12 +47,15 @@ does not show ads, and has no user accounts.</p>
   <li><strong>The cloud engine you choose</strong> — audio chunks are sent to the API provider
   you pick (OpenAI, Groq, Google Gemini, ElevenLabs, Deepgram, or your own server)
   using your API key. Audio is never sent to any other provider.</li>
-  <li><strong>Online translation</strong> — if the "Translation engine" is set to Google Translate
-  (or "Automatic" with internet available), transcript text is sent to Google
-  Translate to be translated. Audio is never sent for this feature. You can
-  choose "ML Kit (offline)" so translation happens fully on-device.</li>
+  <li><strong>Translation</strong> — translation runs on-device with ML Kit and
+  transcript text is never sent to a cloud translation service. The first use of a
+  language pair downloads its ML Kit model (over Wi-Fi) from Google Play Services.</li>
   <li><strong>Model downloads</strong> — when you download a model, your IP address is visible to
   the download provider (e.g. GitHub/Hugging Face), as with any internet download.</li>
+  <li><strong>Update check (direct-APK build only)</strong> — the GitHub APK variant
+  queries the GitHub Releases API (api.github.com) for the latest release and its
+  download links, as a normal HTTPS request; the Google Play variant does not perform
+  this check and updates through Google Play only.</li>
 </ul>
 <p>Apart from the above, Notula collects no analytics, installs no ad trackers,
 and does not share your data for marketing.</p>
@@ -84,9 +87,10 @@ and does not share your data for marketing.</p>
 </ul>
 
 <h2>5. Security</h2>
-<p>Communication leaving the app uses HTTPS. API keys you enter are stored
-encrypted with a key protected by the Android Keystore. The app never backs up
-data to the cloud automatically.</p>
+<p>Communication leaving the app uses HTTPS. Cleartext HTTP is allowed only for
+localhost / 127.0.0.1 custom endpoints on your own device. API keys you enter
+are stored encrypted with a key protected by the Android Keystore. The app
+never backs up data to the cloud automatically.</p>
 
 <h2>6. Children</h2>
 <p>Notula is not designed for children and does not knowingly collect children's data.</p>
@@ -96,13 +100,15 @@ data to the cloud automatically.</p>
 its updated date.</p>
 
 <h2>8. Contact</h2>
-<p>Privacy questions can be sent via the project repository:
-<a href="https://github.com/kilvz/notula">github.com/kilvz/notula</a>.</p>
+<p>For privacy or data-deletion questions, email
+<a href="mailto:android@xil.me">android@xil.me</a> (private) or open an issue at
+<a href="https://github.com/kilvz/notula">github.com/kilvz/notula</a> without
+including personal data or API keys.</p>
 
 <hr>
 <p style="font-size:.85rem;color:#666">In short: Notula processes voice mostly on-device. Audio leaves
-the device only when you choose a cloud speech provider with your own API key; transcript text is sent to
-Google Translate only when online translation is enabled. Voice profiles store embeddings, not recordings.
+the device only when you choose a cloud speech provider with your own API key; translation runs on-device
+with ML Kit and transcript text is not sent to a cloud translation service. Voice profiles store embeddings, not recordings.
 No ads, no accounts, no trackers. Everything can be deleted in-app or by uninstalling.</p>
 </body>
 </html>

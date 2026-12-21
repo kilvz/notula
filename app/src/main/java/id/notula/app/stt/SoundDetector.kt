@@ -3,10 +3,11 @@ package id.notula.app.stt
 import android.content.Context
 import org.tensorflow.lite.Interpreter
 import java.io.Closeable
+import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.util.Locale
 
@@ -121,14 +122,36 @@ class SoundDetector(
             // Aset terkompresi tidak bisa di-mmap; jatuh ke salinan stream.
             debugLog("SoundDetector") { "mmap yamnet gagal, salin stream: ${e.message}" }
         }
-        appCtx.assets.open("yamnet.tflite").use { stream ->
-            val bytes = stream.readBytes()
-            require(bytes.isNotEmpty()) { "yamnet.tflite kosong" }
-            return ByteBuffer.allocateDirect(bytes.size)
-                .order(ByteOrder.nativeOrder())
-                .put(bytes)
-                .apply { flip() }
+        // Aset terkompresi tidak bisa di-mmap; salin ke berkas cache sementara
+        // lalu mmap (tanpa ByteArray heap seukuran model), lalu hapus berkas.
+        val tmp = try {
+            File.createTempFile("yamnet", ".tflite", appCtx.cacheDir)
+        } catch (t: Throwable) {
+            debugLog("SoundDetector") { "gagal buat cache yamnet: ${t.message}" }
+            null
         }
+        if (tmp != null) {
+            try {
+                appCtx.assets.open("yamnet.tflite").use { input ->
+                    FileOutputStream(tmp).use { out ->
+                        input.copyTo(out, 64 * 1024)
+                        out.flush()
+                        runCatching { out.fd.sync() }
+                    }
+                }
+                require(tmp.length() > 0L) { "yamnet.tflite kosong" }
+                FileInputStream(tmp).use { input ->
+                    return input.channel.map(
+                        FileChannel.MapMode.READ_ONLY, 0L, tmp.length()
+                    ).order(ByteOrder.nativeOrder())
+                }
+            } catch (t: Throwable) {
+                debugLog("SoundDetector") { "salin stream yamnet gagal: ${t.message}" }
+            } finally {
+                runCatching { tmp.delete() }
+            }
+        }
+        error("Tidak bisa memuat yamnet.tflite")
     }
 
     /**

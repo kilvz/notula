@@ -67,7 +67,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.widget.Toast
 import androidx.compose.ui.draw.alpha
-import id.notula.app.capture.Tracker
 import id.notula.app.core.CaptureMode
 import id.notula.app.core.CaptureStatus
 import id.notula.app.core.Engine
@@ -111,8 +110,8 @@ fun LiveScreen(
     onDownloadModel: () -> Unit,
     onToggleOverlay: () -> Unit = {},
     overlayActive: Boolean = false,
-    tuningMessage: String? = null,
     onRequestPermissions: () -> Unit = {},
+    onRequestPermission: (String) -> Unit = { onRequestPermissions() },
     permTick: Int = 0
 ) {
     val ctx = LocalContext.current
@@ -120,7 +119,6 @@ fun LiveScreen(
     val status by SessionBus.status.collectAsStateWithLifecycle()
     val statusText by SessionBus.statusText.collectAsStateWithLifecycle()
     val interim by SessionBus.interim.collectAsStateWithLifecycle()
-    val currentApp by Tracker.foreground.collectAsStateWithLifecycle()
     val fallbackNote by SessionBus.fallbackNote.collectAsStateWithLifecycle()
     val fileJob by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
@@ -257,13 +255,15 @@ fun LiveScreen(
         }
 
         // ---------------------------------------------------------- controls
+        val modeLocked = running || stopping || fileBusy ||
+            id.notula.app.core.SessionGuard.isBusy()
         Column(Modifier.padding(horizontal = 16.dp)) {
-            Box(Modifier.alpha(if (running || fileBusy) 0.55f else 1f)) {
+            Box(Modifier.alpha(if (modeLocked) 0.55f else 1f)) {
                 ModeChips(
                     selected = prefs.mode,
                     enabled = true,
                     onSelect = { m ->
-                        if (running || fileBusy) {
+                        if (modeLocked) {
                             Toast.makeText(
                                 ctx,
                                 UiStrings.s105,
@@ -345,7 +345,9 @@ fun LiveScreen(
                     body = UiStrings.s210,
                     tone = Coral,
                     actionLabel = UiStrings.s189,
-                    onAction = onRequestPermissions
+                    onAction = {
+                        onRequestPermission(android.Manifest.permission.RECORD_AUDIO)
+                    }
                 )
             }
             if (!engineReady) {
@@ -411,13 +413,6 @@ fun LiveScreen(
                     tone = Amber
                 )
             }
-            if (tuningMessage != null) {
-                InfoBanner(
-                    title = UiStrings.s176,
-                    body = tuningMessage,
-                    tone = VioletSoft
-                )
-            }
             if (fileJob.active) {
                 InfoBanner(
                     title = UiStrings.s363.format(fileJob.fileName),
@@ -445,7 +440,7 @@ fun LiveScreen(
                 )
             }
             if (prefs.mode != CaptureMode.MIC && prefs.filterApps && prefs.selectedApps.isEmpty() &&
-                currentApp != null && status == CaptureStatus.IDLE
+                status == CaptureStatus.IDLE
             ) {
                 InfoBanner(
                     title = UiStrings.s079,
@@ -626,7 +621,7 @@ fun LiveScreen(
                 TextButton(onClick = {
                     if (id.notula.app.core.SessionGuard.isBusy()) {
                         // Jangan hapus riwayat saat rekaman/FileJob aktif.
-                        Toast.makeText(ctx, UiStrings.s105, Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, UiText.stopTranscriptionToDeleteHistory, Toast.LENGTH_SHORT).show()
                     } else {
                         confirmClear = false
                         scope.launch {

@@ -75,6 +75,7 @@ import id.notula.app.ui.theme.Amber
 import id.notula.app.ui.theme.Coral
 import id.notula.app.ui.theme.Line
 import id.notula.app.ui.theme.Mint
+import id.notula.app.ui.theme.Surface1
 import id.notula.app.ui.theme.Surface2
 import id.notula.app.ui.theme.TextHigh
 import id.notula.app.ui.theme.TextLow
@@ -103,8 +104,10 @@ fun LocalModelsCard(
     val ctx = LocalContext.current
     val progress by ModelManager.progress.collectAsStateWithLifecycle()
     val qwen by QwenManager.progress.collectAsStateWithLifecycle()
+    val importingCustom by CustomModelImportState.importing.collectAsStateWithLifecycle()
 
     var deleteRequest by remember { mutableStateOf<LocalModels.Model?>(null) }
+    var customDelete by remember { mutableStateOf(false) }
     var modelsRev by remember { mutableIntStateOf(0) }
     var confirmQwenDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -120,7 +123,9 @@ fun LocalModelsCard(
         }
     }
     fun downloadsActive(): Boolean =
-        ModelManager.progress.value.active || QwenManager.progress.value.active
+        ModelManager.progress.value.active || QwenManager.progress.value.active ||
+            id.notula.app.stt.DenoiseModel.progress.value.active ||
+            id.notula.app.stt.SpeakerModel.progress.value.active
     fun guardedStorage(action: () -> Unit) {
         if (id.notula.app.core.SessionGuard.isBusy()) {
             Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
@@ -255,6 +260,16 @@ fun LocalModelsCard(
         }
     }
     val safFolderName = uiState.safFolderName
+    val customExists by produceState<Boolean?>(
+        initialValue = null,
+        prefs.customModelPath, modelsRev, importingCustom
+    ) {
+        value = withContext(Dispatchers.IO) {
+            prefs.customModelPath?.let { path ->
+                java.io.File(path).let { it.isFile && it.length() > 0L }
+            } ?: false
+        }
+    }
 
     val recommended by produceState(
         initialValue = LocalModels.byId("base") ?: LocalModels.ALL.first(),
@@ -454,12 +469,40 @@ fun LocalModelsCard(
                 .background(Mint.copy(alpha = 0.10f))
                 .clickable {
                     guarded {
-                        val recInstalled = uiState.models[recommended.id]?.installed == true
-                        History.prefs.update {
-                            it.copy(engine = Engine.LOCAL, localModelId = recommended.id, autoModel = false)
-                        }
-                        if (!recInstalled && !(progress.active && progress.modelId == recommended.id)) {
-                            onDownloadModel(recommended.id)
+                        if (downloadsActive()) {
+                            Toast.makeText(
+                                ctx,
+                                if (UiStrings.isEnglish)
+                                    "Wait for the active download to finish or cancel it first"
+                                else "Tunggu unduhan selesai atau batalkan dulu",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else {
+                            val target = recommended
+                            scope.launch {
+                                if (downloadsActive()) {
+                                    Toast.makeText(
+                                        ctx,
+                                        if (UiStrings.isEnglish)
+                                            "Wait for the active download to finish or cancel it first"
+                                        else "Tunggu unduhan selesai atau batalkan dulu",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    return@launch
+                                }
+                                val recInstalled = withContext(Dispatchers.IO) {
+                                    ModelManager.isInstalled(ctx, target.id)
+                                }
+                                History.prefs.update {
+                                    it.copy(engine = Engine.LOCAL, localModelId = target.id, autoModel = false)
+                                }
+                                if (!recInstalled &&
+                                    !(ModelManager.progress.value.active &&
+                                        ModelManager.progress.value.modelId == target.id)
+                                ) {
+                                    onDownloadModel(target.id)
+                                }
+                            }
                         }
                     }
                 }
@@ -473,24 +516,6 @@ fun LocalModelsCard(
                 color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold
             )
         }
-        if (progress.active) {
-            Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(
-                progress = { progress.fraction },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(4.dp)),
-                color = Violet,
-                trackColor = Surface2
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "${mbText(progress.downloaded)} / ${mbText(progress.total)} MB · ${progress.modelId}",
-                color = TextLow, fontSize = 10.sp
-            )
-        }
-
         Spacer(Modifier.height(10.dp))
         DividerLine()
         Spacer(Modifier.height(8.dp))
@@ -547,15 +572,19 @@ fun LocalModelsCard(
                     Modifier
                         .weight(1f)
                         .combinedClickable(
-                            enabled = installed && !downloading,
+                            enabled = (installed || corrupt) && !downloading,
                             onClick = {
-                                guarded {
+                                if (installed) guarded {
                                     History.prefs.update {
                                         it.copy(engine = Engine.LOCAL, localModelId = m.id, autoModel = false)
                                     }
                                 }
                             },
-                            onLongClick = { if (installed && !downloading) guarded { deleteRequest = m } }
+                            onLongClick = {
+                                if ((installed || corrupt) && !downloading) {
+                                    guarded { deleteRequest = m }
+                                }
+                            }
                         )
                         .padding(vertical = 3.dp)
                 ) {
@@ -622,17 +651,31 @@ fun LocalModelsCard(
                             .clickable { ModelManager.cancel() }
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     )
-                    corrupt -> Text(
-                        UiStrings.s327,
-                        color = Amber,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Amber.copy(alpha = 0.12f))
-                            .clickable { guarded { onDownloadModel(m.id) } }
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                    )
+                    corrupt -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            UiStrings.s327,
+                            color = Amber,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Amber.copy(alpha = 0.12f))
+                                .clickable { guarded { onDownloadModel(m.id) } }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            UiStrings.s099,
+                            color = Coral,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Coral.copy(alpha = 0.10f))
+                                .clickable { guarded { deleteRequest = m } }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
                     partial -> Text(
                         UiStrings.s150,
                         color = Amber,
@@ -841,7 +884,84 @@ fun LocalModelsCard(
 
         Spacer(Modifier.height(6.dp))
         DividerLine()
-        Spacer(Modifier.height(10.dp))
+        prefs.customModelPath?.let { customPath ->
+            val customActive = prefs.engine == Engine.LOCAL &&
+                (if (prefs.autoModel) {
+                    prefs.bestModelId?.takeIf { it.isNotBlank() } ?: prefs.localModelId
+                } else prefs.localModelId) == "custom"
+            val customReady = customExists != false && !importingCustom
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .combinedClickable(
+                        enabled = customReady,
+                        onClick = {
+                            guarded {
+                                History.prefs.update {
+                                    it.copy(engine = Engine.LOCAL, localModelId = "custom", autoModel = false)
+                                }
+                            }
+                        },
+                        onLongClick = { if (customReady) guarded { customDelete = true } }
+                    )
+                    .padding(vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(
+                    selected = customActive,
+                    onClick = {
+                        guarded {
+                            History.prefs.update {
+                                it.copy(engine = Engine.LOCAL, localModelId = "custom", autoModel = false)
+                            }
+                        }
+                    },
+                    enabled = customReady,
+                    colors = RadioButtonDefaults.colors(
+                        selectedColor = Violet, unselectedColor = TextLow
+                    ),
+                    modifier = Modifier.size(36.dp)
+                )
+                Spacer(Modifier.width(2.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            UiText.customModelTitle, color = TextHigh,
+                            fontSize = 13.sp, fontWeight = FontWeight.SemiBold
+                        )
+                        if (customActive) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                UiStrings.s003,
+                                color = Mint, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Mint.copy(alpha = 0.14f))
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        if (customExists == false) UiText.customFileMissing
+                        else customPath.substringAfterLast('/'),
+                        color = if (customExists == false) Coral else TextLow,
+                        fontSize = 10.5.sp
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    UiStrings.s099,
+                    color = Coral, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Coral.copy(alpha = 0.10f))
+                        .clickable { guarded { customDelete = true } }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         Row(
             Modifier
                 .fillMaxWidth()
@@ -855,11 +975,74 @@ fun LocalModelsCard(
             Column {
                 Text(UiStrings.s114, color = TextHigh, fontSize = 12.5.sp)
                 Text(
-                    prefs.customModelPath?.let { UiText.activeFile(it.substringAfterLast('/')) }
-                        ?: UiStrings.s083,
+                    when {
+                        importingCustom -> UiText.importingCustomModel
+                        prefs.customModelPath != null -> prefs.customModelPath!!.substringAfterLast('/')
+                        else -> UiStrings.s083
+                    },
                     color = TextLow, fontSize = 10.5.sp
                 )
             }
+        }
+        if (customDelete) {
+            AlertDialog(
+                onDismissRequest = { customDelete = false },
+                title = { Text(UiStrings.s099) },
+                text = {
+                    Text(
+                        if (UiStrings.isEnglish) "Delete the imported custom model file?"
+                        else "Hapus berkas model kustom yang diimpor?"
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (id.notula.app.core.SessionGuard.isBusy()) {
+                            Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+                        } else {
+                            customDelete = false
+                            scope.launch {
+                                withContext(NonCancellable) {
+                                    val oldPath = History.prefs.prefs.customModelPath
+                                    val deleted = withContext(Dispatchers.IO) {
+                                        val f = oldPath?.let { java.io.File(it) }
+                                        f == null || !f.exists() || f.delete()
+                                    }
+                                    if (deleted) {
+                                        val next = withContext(Dispatchers.IO) {
+                                            LocalModels.ALL.firstOrNull {
+                                                ModelManager.isInstalled(ctx, it.id)
+                                            }?.id ?: "base"
+                                        }
+                                        History.prefs.update {
+                                            it.copy(
+                                                customModelPath = null,
+                                                localModelId = if (it.localModelId == "custom") next
+                                                else it.localModelId,
+                                                autoModel = if (it.localModelId == "custom") false
+                                                else it.autoModel
+                                            )
+                                        }
+                                    } else {
+                                        withContext(Dispatchers.Main) {
+                                            Toast.makeText(
+                                                ctx,
+                                                if (UiStrings.isEnglish) "Could not delete the model file"
+                                                else "Gagal menghapus berkas model",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    }
+                                }
+                                modelsRev++
+                            }
+                        }
+                    }) { Text(UiStrings.s099, color = Coral) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { customDelete = false }) { Text(UiStrings.s029) }
+                },
+                containerColor = Surface1
+            )
         }
         if (progress.error != null) {
             Spacer(Modifier.height(6.dp))

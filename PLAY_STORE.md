@@ -28,8 +28,9 @@ The app **has no login**. Core functionality can be tested without any API key:
    it, drag the grip at the panel's bottom-right corner to resize it.
 5. Per-app restriction (optional): enable "Restrict to specific apps" in
    Settings → Audio source, pick apps from the list, then grant **Usage
-   access** if prompted (system settings). Without that permission the
-   restriction stays inactive.
+   access** if prompted (system settings). Without that permission filtered
+   app-audio capture fails closed (it asks for Usage Access and records no
+   app audio rather than transcribing unfiltered audio).
 6. Speaker recognition (optional): download the voice-recognition model in
    **Settings → Speakers → Voice profiles** (±30 MB, once). Recordings get
    automatic "Male/Female Voice" labels; tap a label on a transcript line to
@@ -63,13 +64,13 @@ path above covers all core functionality.
 
 | Data type | Collected | Shared | Processed on-device | For ads | User-deletable |
 |---|---|---|---|---|---|
-| Audio (voice recordings) | Yes | Only to the cloud provider the user themselves chooses (optional) | Yes (default for local engines) | No | Yes (delete session / uninstall) |
-| Transcript text | Yes | To Google Translate only if online translation is enabled | Yes (offline ML Kit available) | No | Yes |
-| Imported audio files | Yes | Only if a cloud engine is selected | Yes | No | Yes |
-| User API keys | Yes (stored encrypted on-device) | No | N/A | No | Yes (clear the key in settings) |
+| Audio (voice recordings) | Yes (only when a cloud STT engine is selected) | Only to the cloud provider the user themselves chooses | Yes (default for local engines) | No | Yes (delete session / uninstall) |
+| Transcript text | Yes (only when a cloud STT engine is selected) | Only to the cloud STT provider the user themselves chooses | Yes (on-device ML Kit translation; never sent to a translation service) | No | Yes |
+| Imported audio files | Yes (only when a cloud STT engine is selected) | Only to the cloud STT provider the user themselves chooses | Yes | No | Yes |
+| User API keys (BYOK) | Yes (entered by user, stored encrypted on-device; sent only as auth headers to the provider the user selects) | No | N/A | No | Yes (clear the key in settings) |
 | Device/ad IDs | No | — | — | — | — |
-| Voice-profile embeddings (optional) | Yes, on-device only | No | Yes | No | Yes (delete profile / uninstall) |
-| Foreground app package (Usage Access, optional) | Yes, on-device only; no screen content | No | Yes | No | Yes (revoke Usage Access / uninstall) |
+| Voice-profile embeddings (optional) | No (on-device only) | No | Yes | No | Yes (delete profile / uninstall) |
+| Foreground app package (Usage Access, optional) | No (on-device only; no screen content) | No | Yes | No | Yes (revoke Usage Access / uninstall) |
 | Analytics/crash SDKs | None | — | — | — | — |
 
 - Data encrypted in transit: **Yes** (HTTPS; cleartext only for localhost).
@@ -89,7 +90,8 @@ path above covers all core functionality.
   via `<queries>` ACTION_MAIN/LAUNCHER declarations.
   Foreground-app detection uses **Usage Access** granted by the user in
   system Settings (without reading screen content); without that permission
-  per-app filtering stays inactive and audio is still transcribed.
+  filtered app-audio capture fails closed and does not record app audio
+  (unfiltered microphone/app-audio capture is unaffected).
 - Sound detection (YAMNet) runs via LiteRT, the successor of TensorFlow
   Lite. The LiteRT native libraries used here already support 16 KB page
   size, so the feature remains available without blocking Play release

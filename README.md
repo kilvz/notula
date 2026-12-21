@@ -46,7 +46,7 @@ Please don't include API keys or personal data in reports.
   - **Automatic model picker**: after you paste an API key, the model list is fetched directly from the provider (labelled Free/Recommended) — no manual typing needed.
 - **Sound detection (on-device)** — YAMNet sound events (rain, doorbell, applause, dog barking, …) appear in the transcript as small sound markers with timing instead of confusing words. Toggleable, with a sensitivity slider.
 - **Speaker recognition** — Notula labels voices as Male/Female from pitch, groups unknown speakers (Man 1, Woman 2, …), and lets you name recurring voices; named profiles are recognized in later sessions. Embeddings stay on-device.
-- **App language (output)** — transcripts can be translated into your display language (Indonesian/English/Malay). Translation defaults to Google Translate online with on-device ML Kit as the offline fallback; pick ML Kit-only for fully offline translation. Non-Latin text (Chinese, Russian, Arabic, Thai) is automatically converted to Latin script.
+- **App language (output)** — transcripts can be translated on-device into your display language (Indonesian/English/Malay) with ML Kit; the language model downloads once over Wi-Fi and transcript text stays on the device. Non-Latin text (Chinese, Russian, Arabic, Thai) is automatically converted to Latin script.
 - **Audio file import** (wav/mp3/m4a/ogg/opus) for voice notes that cannot be captured directly.
 - **Transcript typography**: 14 font choices (Inter, Poppins, Plus Jakarta, Space Grotesk, Lexend, Rubik, Nunito, Quicksand, JetBrains Mono, Lora, Merriweather, Playfair, Caveat + system) with size, weight, letter-spacing, and line-height controls.
 - Automatic session history, copy/share, edge-to-edge dark mode, waveform animation, and a foreground-service notification.
@@ -68,7 +68,7 @@ While recording, Notula picks an engine that is actually available:
 
 1. **Chosen engine** (e.g. a cloud engine) if the internet is available.
 2. **Local Whisper** if the internet is down/unstable and a local model exists.
-3. **Built-in Android** (microphone mode only) if no local model exists yet.
+3. **Built-in Android on-device** (microphone mode only) when an on-device speech recognizer is available and no local model exists yet.
 
 The fallback is shown as a **“Fallback mode”** banner on the Transcript screen and stays visible for the whole session. The default source mode is **Microphone**; for app-audio mode, falling back to Android is not used because Android can only recognize the microphone.
 

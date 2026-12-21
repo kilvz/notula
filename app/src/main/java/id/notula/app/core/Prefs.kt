@@ -37,9 +37,13 @@ class PrefsStore(context: Context) {
     private fun loadKeys(): Map<String, String> {
         val enc = sp.getString("keys_enc_v2", null)
         if (enc != null) {
-            // gagal dekripsi (keystore reset dsb.): mulai kosong, jangan crash
-            return KeystoreCrypto.decryptKeys(enc)?.filterValues { it.isNotBlank() }
-                ?: emptyMap()
+            // gagal dekripsi (keystore reset / IPC sementara): mulai kosong,
+            // jangan crash. keysLoadFailed mencegah setKey() menimpa ciphertext
+            // lama dengan hanya satu kunci baru.
+            val decrypted = KeystoreCrypto.decryptKeys(enc)?.filterValues { it.isNotBlank() }
+            if (decrypted == null) keysLoadFailed = true
+            else keysLoadFailed = false
+            return decrypted ?: emptyMap()
         }
         val legacy = Engine.entries.associate { it.name to (sp.getString("key_${it.name}", "") ?: "") }
             .filterValues { it.isNotBlank() }
@@ -68,7 +72,9 @@ class PrefsStore(context: Context) {
             outputLanguage = sp.getString("output_language", "id") ?: "id",
             uiLanguage = sp.getString("ui_language", "auto") ?: "auto",
             translateAlways = sp.getBoolean("translate_always", true),
-            translationEngine = sp.getString("translation_engine", "mlkit") ?: "mlkit",
+            // Terjemahan selalu on-device (ML Kit). Nilai lama "auto"/"google"
+            // dari versi sebelumnya dimigrasikan tanpa mengirim teks keluar.
+            translationEngine = "mlkit",
             mode = CaptureMode.entries.firstOrNull { it.name == sp.getString("mode", null) } ?: CaptureMode.MIC,
             filterApps = sp.getBoolean("filter_apps", false),
             selectedApps = sp.getStringSet("selected_apps", emptySet())?.toSet() ?: emptySet(),
@@ -129,6 +135,15 @@ class PrefsStore(context: Context) {
     }
 
     private val writeLock = Any()
+    /** Ciphertext lama ada tetapi gagal didekripsi saat startup. */
+    private var keysLoadFailed = false
+
+    private fun retryKeysLoadLocked(): Map<String, String>? {
+        val enc = sp.getString("keys_enc_v2", null) ?: return emptyMap()
+        val decrypted = KeystoreCrypto.decryptKeys(enc)?.filterValues { it.isNotBlank() }
+        if (decrypted != null) keysLoadFailed = false
+        return decrypted
+    }
 
     fun update(block: (Prefs) -> Prefs) {
         applyUpdate(block)
@@ -140,17 +155,35 @@ class PrefsStore(context: Context) {
         var ok = false
         synchronized(writeLock) {
             val prev = _state.value
-            val updated = block(prev)
-            if (updated == prev) {
+            val requested = block(prev)
+            val keysChanged = requested.keys != prev.keys
+            // Bila startup gagal mendekripsi kunci lama, coba lagi SEBELUM
+            // menulis kunci baru; gabungkan kunci lama + perubahan agar kunci
+            // provider lain tidak terhapus.
+            val updated = if (keysChanged && keysLoadFailed) {
+                val old = retryKeysLoadLocked()
+                if (old != null) {
+                    requested.copy(keys = old + requested.keys)
+                } else {
+                    // Masih gagal: jangan sentuh ciphertext; simpan field non-kunci.
+                    val safe = requested.copy(keys = prev.keys)
+                    if (safe != prev && persist(safe, keysChanged = false)) {
+                        _state.value = safe
+                        next = safe
+                    }
+                    return@synchronized
+                }
+            } else requested
+            val changedNow = updated.keys != prev.keys
+            if (updated == prev && !changedNow) {
                 next = prev
                 ok = true
             } else {
-                val keysChanged = updated.keys != prev.keys
-                if (persist(updated, keysChanged)) {
+                if (persist(updated, changedNow)) {
                     _state.value = updated
                     next = updated
                     ok = true
-                } else if (keysChanged) {
+                } else if (changedNow) {
                     // Enkripsi kunci gagal: jangan ubah kunci di memori,
                     // simpan bagian non-kunci saja, dan laporkan false.
                     val safe = updated.copy(keys = prev.keys)
@@ -268,17 +301,9 @@ class PrefsStore(context: Context) {
             return if (ModelPaths.isSafMode()) "saf://qwen" else QwenManager.dir(ctx).absolutePath
         }
         if (engine != Engine.LOCAL) return null
-        if (prefs.localModelId == "custom") {
-            return prefs.customModelPath?.takeIf { java.io.File(it).exists() }
-        }
-        val autoId = prefs.bestModelId
-        if (prefs.autoModel && autoId != null && LocalModels.isInstalled(ctx, autoId)) {
-            return if (ModelPaths.isSafMode()) "saf://$autoId"
-            else LocalModels.fileFor(ctx, autoId)?.absolutePath
-        }
-        if (!LocalModels.isInstalled(ctx, prefs.localModelId)) return null
-        return if (ModelPaths.isSafMode()) "saf://${prefs.localModelId}"
-        else LocalModels.fileFor(ctx, prefs.localModelId)?.absolutePath
+        // Sama dengan pipeline/CaptureService: corruptModels, rejectedModels,
+        // kustom kosong/direktori, dan model terpasang lain ikut dihitung.
+        return EngineResolver.localPath(ctx, prefs)
     }
 }
 

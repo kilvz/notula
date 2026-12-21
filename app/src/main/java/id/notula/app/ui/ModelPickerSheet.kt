@@ -41,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,7 +86,7 @@ fun ModelPickerSheet(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var models by remember { mutableStateOf<List<ApiModel>>(emptyList()) }
-    var manual by remember { mutableStateOf("") }
+    var manual by rememberSaveable { mutableStateOf("") }
     var reload by remember { mutableStateOf(0) }
 
     LaunchedEffect(engine, apiKey, baseUrl, reload) {

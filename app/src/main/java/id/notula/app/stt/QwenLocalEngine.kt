@@ -30,6 +30,7 @@ class QwenLocalEngine(
     private val languageName: String? = null
 ) : SttEngine {
 
+    @Volatile
     private var recognizer: OfflineRecognizer? = null
     private val mutex = Mutex()
 

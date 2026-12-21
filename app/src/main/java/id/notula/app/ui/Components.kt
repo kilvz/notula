@@ -463,6 +463,7 @@ fun TranscriptRow(
                 color = TextMid,
                 fontSize = (prefs.fontSize.coerceIn(10f, 40f) * 0.8f).sp,
                 fontFamily = Fonts.family(prefs.fontId),
+                fontWeight = FontWeight(prefs.fontWeight.coerceIn(100, 900)),
                 fontStyle = FontStyle.Italic,
                 letterSpacing = prefs.letterSpacing.coerceIn(-0.5f, 2.5f).sp,
                 modifier = Modifier.weight(1f, fill = false)

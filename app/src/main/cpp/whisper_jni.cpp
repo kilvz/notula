@@ -21,6 +21,7 @@ namespace {
 struct WhisperHandle {
     whisper_context *ctx = nullptr;
     std::mutex callMutex; // serialisasi transcribe pada handle yang sama
+    std::atomic<bool> aborted{false};
     ~WhisperHandle() {
         if (ctx) {
             whisper_free(ctx);
@@ -28,6 +29,11 @@ struct WhisperHandle {
         }
     }
 };
+
+bool whisperAbortCb(void *user_data) {
+    auto *flag = static_cast<std::atomic<bool> *>(user_data);
+    return flag && flag->load(std::memory_order_relaxed);
+}
 
 std::mutex g_mutex;
 std::unordered_map<jlong, std::shared_ptr<WhisperHandle>> g_live;
@@ -82,11 +88,29 @@ jbyteArray emptyBytes(JNIEnv *env) {
 } // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_id_notula_app_stt_WhisperLib_nativeInit(JNIEnv *env, jobject, jstring modelPath) {
+Java_id_notula_app_stt_WhisperLib_nativeInit(
+        JNIEnv *env, jobject, jbyteArray modelPathUtf8) {
     try {
-        if (!env || !modelPath) return 0;
-        std::string path = jstr(env, modelPath);
-        if (path.empty()) return 0;
+        if (!env || !modelPathUtf8) return 0;
+        jsize n = env->GetArrayLength(modelPathUtf8);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return 0;
+        }
+        // Path berkas bisa berisi karakter 4-byte (emoji di nama folder):
+        // terima UTF-8 standar dari Kotlin, bukan Modified UTF-8 JNI.
+        if (n <= 0 || n > 8192) return 0;
+        std::vector<jbyte> buf(static_cast<size_t>(n));
+        env->GetByteArrayRegion(modelPathUtf8, 0, n, buf.data());
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return 0;
+        }
+        std::string path(reinterpret_cast<const char *>(buf.data()), static_cast<size_t>(n));
+        if (path.empty() ||
+            path.find('\0') != std::string::npos) {
+            return 0;
+        }
         whisper_context_params cp = whisper_context_default_params();
         cp.use_gpu = false;
         cp.flash_attn = false;
@@ -173,6 +197,11 @@ Java_id_notula_app_stt_WhisperLib_nativeTranscribe(
             std::lock_guard<std::mutex> callLock(handle->callMutex);
             whisper_context *ctx = handle->ctx;
             if (!ctx) return emptyBytes(env);
+            // nativeFree() mengeset flag ini agar whisper_full berhenti cepat
+            // dan memori model bisa dibebaskan saat ganti model/sesi.
+            if (handle->aborted.load(std::memory_order_relaxed)) return emptyBytes(env);
+            params.abort_callback = whisperAbortCb;
+            params.abort_callback_user_data = &handle->aborted;
             auto t0 = std::chrono::steady_clock::now();
             LOGI("whisper_full start: samples=%d threads=%d lang=%s", (int) pcm.size(),
                  params.n_threads, params.language ? params.language : "(null)");
@@ -219,6 +248,8 @@ Java_id_notula_app_stt_WhisperLib_nativeFree(JNIEnv *, jobject, jlong ptr) {
             std::lock_guard<std::mutex> lock(g_mutex);
             auto it = g_live.find(ptr);
             if (it == g_live.end()) return;
+            // Minta whisper_full yang sedang berjalan berhenti di kesempatan pertama.
+            it->second->aborted.store(true, std::memory_order_relaxed);
             handle = it->second;
             g_live.erase(it);
         }

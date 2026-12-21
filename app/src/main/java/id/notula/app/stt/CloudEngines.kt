@@ -49,6 +49,18 @@ internal object Http {
     }
 
     /**
+     * Klien untuk API (bukan unduhan model): redirect dimatikan agar header
+     * kredensial kustom (x-goog-api-key, xi-api-key, Authorization) tidak
+     * pernah diteruskan ke host lain. Model download tetap memakai [client].
+     */
+    val apiClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
+    /**
      * Endpoint kustom wajib HTTPS. Cleartext HTTP hanya diizinkan untuk
      * loopback (localhost/127.0.0.1) yang memang dikecualikan di
      * network_security_config.xml.
@@ -93,6 +105,19 @@ internal object Http {
     }
 }
 
+/** Baca body respons dengan batas byte agar respons raksasa tidak OOM. */
+internal fun Response.readBodyBounded(maxBytes: Int = 4 * 1024 * 1024): String {
+    val b = body ?: return ""
+    val source = b.source()
+    val buf = okio.Buffer()
+    val limit = maxBytes.toLong()
+    while (buf.size <= limit) {
+        if (source.read(buf, 64L * 1024L) == -1L) break
+    }
+    if (buf.size > limit) throw IOException(UiText.cloudResponseTooLarge)
+    return buf.readString(Charsets.UTF_8)
+}
+
 /** OpenAI, Groq, dan endpoint apa pun yang kompatibel dengan /audio/transcriptions. */
 class OpenAiCompatibleEngine(
     private val baseUrl: String,
@@ -132,8 +157,8 @@ class OpenAiCompatibleEngine(
                 .post(body)
                 .build()
 
-            Http.client.newCall(req).await().use { res ->
-                val text = res.body?.string().orEmpty()
+            Http.apiClient.newCall(req).await().use { res ->
+                val text = res.readBodyBounded()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 Http.parseJsonObject(text).optString("text").trim()
             }
@@ -172,15 +197,17 @@ class GeminiEngine(
             }
 
             val payload = JSONObject().apply {
+                // Instruksi sistem di systemInstruction, terpisah dari audio
+                // pengguna yang tidak dipercaya (mitigasi prompt injection).
+                put("systemInstruction", JSONObject().put(
+                    "parts", JSONArray().put(JSONObject().put("text", instruction))
+                ))
                 put("contents", JSONArray().put(JSONObject().apply {
                     put("role", "user")
-                    put("parts", JSONArray().apply {
-                        put(JSONObject().put("text", instruction))
-                        put(JSONObject().put("inline_data", JSONObject().apply {
-                            put("mime_type", "audio/wav")
-                            put("data", b64)
-                        }))
-                    })
+                    put("parts", JSONArray().put(JSONObject().put("inline_data", JSONObject().apply {
+                        put("mime_type", "audio/wav")
+                        put("data", b64)
+                    })))
                 }))
                 put("generationConfig", JSONObject().apply {
                     put("temperature", 0.0)
@@ -198,8 +225,8 @@ class GeminiEngine(
                 .post(payload.toString().toRequestBody("application/json".toMediaType()))
                 .build()
 
-            Http.client.newCall(req).await().use { res ->
-                val text = res.body?.string().orEmpty()
+            Http.apiClient.newCall(req).await().use { res ->
+                val text = res.readBodyBounded()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 val root = Http.parseJsonObject(text)
                 val candidates = root.optJSONArray("candidates") ?: return@use ""
@@ -246,8 +273,8 @@ class ElevenLabsEngine(
                 .post(body)
                 .build()
 
-            Http.client.newCall(req).await().use { res ->
-                val text = res.body?.string().orEmpty()
+            Http.apiClient.newCall(req).await().use { res ->
+                val text = res.readBodyBounded()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 Http.parseJsonObject(text).optString("text").trim()
             }
@@ -281,8 +308,8 @@ class DeepgramEngine(
                 .post(wav.toRequestBody("audio/wav".toMediaType()))
                 .build()
 
-            Http.client.newCall(req).await().use { res ->
-                val text = res.body?.string().orEmpty()
+            Http.apiClient.newCall(req).await().use { res ->
+                val text = res.readBodyBounded()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 val root = Http.parseJsonObject(text)
                 val channel = root.optJSONObject("results")?.optJSONArray("channels")?.optJSONObject(0)

@@ -6,6 +6,7 @@ import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.os.Build
 import android.os.Process
+import android.os.SystemClock
 import id.notula.app.core.SourceApp
 import java.util.concurrent.atomic.AtomicReference
 
@@ -29,7 +30,7 @@ object UsageTracker {
     private val lastSeenPkg = AtomicReference<String?>(null)
 
     @Volatile private var lastRegisterAt = 0L
-    @Volatile private var lastPollAt = 0L
+    @Volatile private var lastPollElapsed = 0L
     @Volatile private var lastQueryAt = 0L
 
     private fun appOpsAllowed(context: Context): Boolean = runCatching {
@@ -77,17 +78,24 @@ object UsageTracker {
 
     fun currentPackage(context: Context): String? {
         if (!hasAccess(context)) {
+            // Izin dicabut: jangan biarkan sumber aplikasi lama tertinggal di UI.
             lastSeenPkg.set(null)
+            cached.set(null)
+            lastPollElapsed = 0L
+            Tracker.clear()
             return null
         }
+        // Throttle pakai jam monoton; perubahan jam dinding mundur tidak
+        // boleh membekukan deteksi.
+        val elapsed = SystemClock.elapsedRealtime()
+        val prevElapsed = lastPollElapsed
+        if (prevElapsed > 0L && elapsed - prevElapsed < 750L) return lastSeenPkg.get()
         val now = System.currentTimeMillis()
-        val prev = lastPollAt
-        if (prev > 0L && now - prev < 750L) return lastSeenPkg.get()
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE)
             as? UsageStatsManager ?: return lastSeenPkg.get()
-        val from = if (lastQueryAt > 0L) (lastQueryAt - 2_000L).coerceAtLeast(0L)
+        val from = if (lastQueryAt in 1L..now) (lastQueryAt - 2_000L).coerceAtLeast(0L)
             else now - 2 * 60 * 60 * 1000L
-        lastPollAt = now
+        lastPollElapsed = elapsed
         lastQueryAt = now
         val events = runCatching { usm.queryEvents(from, now) }
             .getOrNull() ?: return lastSeenPkg.get()

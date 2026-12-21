@@ -17,7 +17,9 @@ object WhisperLib {
         System.loadLibrary("notula_whisper")
     }
 
-    external fun nativeInit(modelPath: String): Long
+    // Path diterima sebagai byte UTF-8 standar agar path dengan karakter
+    // Unicode 4-byte (di luar BMP) tidak rusak oleh Modified UTF-8 JNI.
+    external fun nativeInit(modelPathUtf8: ByteArray): Long
 
     // Byte UTF-8 mentah, bukan String: NewStringUTF di native akan abort
     // pada byte tidak valid / karakter 4-byte dari output Whisper.
@@ -104,7 +106,7 @@ class WhisperLocalEngine(
         // dengan handle SAF yang sudah ditutup.
         if (freed) throw IOException(UiText.whisperLoadFailed)
         val loaded = try {
-            WhisperLib.nativeInit(modelPath)
+            WhisperLib.nativeInit(modelPath.toByteArray(Charsets.UTF_8))
         } catch (t: Throwable) {
             freeLocked()
             throw t

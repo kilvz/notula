@@ -9,7 +9,7 @@ import org.junit.Test
 class UiLanguageTest {
 
     @Test
-    fun uiFollowsSpokenLanguage() {
+    fun uiFollowsUiLanguageSetting() {
         try {
             UiStrings.syncLanguage("id")
             assertFalse(UiStrings.isEnglish)
@@ -52,6 +52,7 @@ class UiLanguageTest {
         } finally {
             java.util.Locale.setDefault(prev)
             UiStrings.syncLanguage("auto")
+            UiStrings.refreshLocale()
         }
     }
 }

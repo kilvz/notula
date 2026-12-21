@@ -32,11 +32,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Key
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -127,7 +129,8 @@ fun OnboardingWizard(
     onRequestPermissions: () -> Unit,
     onOpenApps: () -> Unit,
     onPickModel: () -> Unit,
-    onDownloadModel: (String) -> Unit
+    onDownloadModel: (String) -> Unit,
+    onRequestPermission: (String) -> Unit = { onRequestPermissions() }
 ) {
     val ctx = LocalContext.current
     var step by rememberSaveable { mutableIntStateOf(0) }
@@ -136,6 +139,7 @@ fun OnboardingWizard(
     val scrollState = rememberScrollState()
     var finishing by remember { mutableStateOf(false) }
     LaunchedEffect(step) { scrollState.scrollTo(0) }
+    BackHandler(enabled = step > 0) { step-- }
 
     // Praseleksi bahasa audio dari bahasa perangkat HANYA sekali (instalasi
     // baru). Membuka ulang wizard dari Settings tidak boleh menimpa pilihan
@@ -162,17 +166,9 @@ fun OnboardingWizard(
         finishing = true
         scope.launch {
             try {
-                val cur = History.prefs.prefs
-                val effective = if (cur.autoModel) {
-                    cur.bestModelId?.takeIf { it.isNotBlank() } ?: cur.localModelId
-                } else cur.localModelId
-                val shouldDownload = cur.autoDownloadLocal &&
-                    cur.engine == Engine.LOCAL &&
-                    effective != "custom" &&
-                    !withContext(Dispatchers.IO) {
-                        LocalModels.isInstalled(ctx, effective)
-                    }
-                if (shouldDownload) onDownloadModel(effective)
+                // Auto-download model dijalankan terpusat oleh AppRoot setelah
+                // onboardingDone=true (menghormati engine pilihan, model efektif,
+                // SAF, dan jaringan unmetered) — jangan mulai unduhan di sini.
                 History.prefs.update {
                     it.copy(
                         onboardingDone = true,
@@ -259,10 +255,10 @@ fun OnboardingWizard(
                 4 -> SourceStep(prefs = prefs, permTick = permTick, onOpenApps = onOpenApps)
                 5 -> PermissionStep(
                     permTick = permTick,
-                    onRequestPermissions = onRequestPermissions
+                    onRequestPermission = onRequestPermission
                 )
                 6 -> FeaturesStep(prefs, permTick)
-                else -> SummaryStep(prefs)
+                else -> SummaryStep(prefs, permTick)
             }
         }
 
@@ -379,22 +375,6 @@ private fun OutputLanguageStep(prefs: Prefs) {
                 onChange = { v -> History.prefs.update { it.copy(translateAlways = v) } }
             )
             Spacer(Modifier.height(10.dp))
-            Text(UiStrings.s183, color = TextMid, fontSize = 11.5.sp)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                listOf(
-                    "auto" to UiStrings.s212,
-                    "google" to UiStrings.s094,
-                    "mlkit" to UiStrings.s162
-                ).forEach { (id, label) ->
-                    WizardChip(
-                        label = label,
-                        active = prefs.translationEngine == id,
-                        onClick = { History.prefs.update { it.copy(translationEngine = id) } }
-                    )
-                }
-            }
-            Spacer(Modifier.height(6.dp))
             Text(
                 UiText.translationEngineNote,
                 color = TextLow, fontSize = 10.5.sp, lineHeight = 15.sp
@@ -587,7 +567,7 @@ private fun SourceStep(prefs: Prefs, permTick: Int, onOpenApps: () -> Unit) {
 }
 
 @Composable
-private fun PermissionStep(permTick: Int, onRequestPermissions: () -> Unit) {
+private fun PermissionStep(permTick: Int, onRequestPermission: (String) -> Unit) {
     val ctx = LocalContext.current
     // permTick dibaca agar status izin segar setiap kembali dari Pengaturan sistem.
     val tick = permTick
@@ -603,14 +583,14 @@ private fun PermissionStep(permTick: Int, onRequestPermissions: () -> Unit) {
             title = UiText.microphone,
             granted = micGranted,
             actionLabel = UiStrings.s042,
-            onAction = onRequestPermissions
+            onAction = { onRequestPermission(Manifest.permission.RECORD_AUDIO) }
         )
         if (Build.VERSION.SDK_INT >= 33) {
             WizardPermRow(
                 title = UiStrings.s208,
                 granted = notifGranted,
                 actionLabel = UiStrings.s042,
-                onAction = onRequestPermissions
+                onAction = { onRequestPermission(Manifest.permission.POST_NOTIFICATIONS) }
             )
         }
         WizardPermRow(
@@ -731,11 +711,14 @@ private fun FeaturesStep(prefs: Prefs, permTick: Int) {
 }
 
 @Composable
-private fun SummaryStep(prefs: Prefs) {
+private fun SummaryStep(prefs: Prefs, permTick: Int) {
     val ctx = LocalContext.current
+    val modelProgress by id.notula.app.stt.ModelManager.progress.collectAsStateWithLifecycle()
+    val qwenProgress by id.notula.app.stt.QwenManager.progress.collectAsStateWithLifecycle()
     val localReady by produceState<Boolean?>(
         initialValue = null,
-        prefs.localModelId, prefs.autoModel, prefs.bestModelId, prefs.customModelPath
+        prefs.localModelId, prefs.autoModel, prefs.bestModelId, prefs.customModelPath,
+        modelProgress.done, modelProgress.active
     ) {
         value = withContext(Dispatchers.IO) {
             if (prefs.localModelId == "custom") {
@@ -750,11 +733,12 @@ private fun SummaryStep(prefs: Prefs) {
     }
     val qwenInstalled by produceState<Boolean?>(
         initialValue = null,
-        prefs.engine
+        prefs.engine, qwenProgress.done, qwenProgress.active
     ) {
         value = withContext(Dispatchers.IO) { QwenManager.isInstalled(ctx) }
     }
     SectionCard(title = UiStrings.s233, accent = Mint) {
+        val overlayPerm = remember(permTick) { Settings.canDrawOverlays(ctx) }
         val rows = listOf(
             UiStrings.s021 to languageLabel(prefs.language),
             UiStrings.s023 to when (prefs.outputLanguage) {
@@ -773,10 +757,9 @@ private fun SummaryStep(prefs: Prefs) {
             } else UiText.off,
             UiStrings.s068 to if (prefs.soundDetection) UiText.on else UiText.off,
             UiStrings.s139 to if (prefs.speakerId) UiText.on else UiText.off,
-            UiStrings.s058 to if (prefs.overlayEnabled && Settings.canDrawOverlays(ctx)) {
+            UiStrings.s058 to if (prefs.overlayEnabled && overlayPerm) {
                 UiText.on
             } else UiText.off,
-            UiText.denoiseTitle to if (prefs.denoise) UiText.on else UiText.off,
             UiStrings.s265 to if (prefs.outputLanguage != "same" && prefs.translateAlways) {
                 UiText.on
             } else UiText.off

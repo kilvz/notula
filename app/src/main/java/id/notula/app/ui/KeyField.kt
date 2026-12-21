@@ -12,7 +12,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +37,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import id.notula.app.core.Engine
 import id.notula.app.core.History
 import id.notula.app.core.Prefs
+import id.notula.app.core.UiStrings
+import id.notula.app.core.UiText
 import id.notula.app.ui.theme.Line
 import id.notula.app.ui.theme.Surface2
 import id.notula.app.ui.theme.TextLow
@@ -58,18 +59,20 @@ fun ApiKeyField(
     val ctx = LocalContext.current
     val focusManager = LocalFocusManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var text by remember(engine) { mutableStateOf(prefs.keyOf(engine)) }
+    // Semua state dikunci per engine: saat engine berganti, efek onDispose
+    // untuk engine lama harus commit nilai milik engine lama — BUKAN nilai
+    // engine baru (mencegah kunci API terhapus/tercampur antar-provider).
+    val textState = remember(engine) { mutableStateOf(prefs.keyOf(engine)) }
     var visible by remember(engine) { mutableStateOf(false) }
-    var focused by remember { mutableStateOf(false) }
-    val latestText = rememberUpdatedState(text)
+    var focused by remember(engine) { mutableStateOf(false) }
 
-    fun commit(raw: String = latestText.value) {
+    fun commit(raw: String = textState.value) {
         if (raw.trim() != History.prefs.prefs.keyOf(engine)) {
             val ok = History.prefs.setKey(engine, raw)
             if (!ok) {
                 Toast.makeText(
                     ctx,
-                    if (id.notula.app.core.UiStrings.isEnglish)
+                    if (UiStrings.isEnglish)
                         "Could not store API key securely — try again"
                     else "Gagal menyimpan API key dengan aman — coba lagi",
                     Toast.LENGTH_LONG
@@ -91,20 +94,20 @@ fun ApiKeyField(
     }
 
     // Debounce: simpan otomatis sesudah berhenti mengetik ~500ms.
-    LaunchedEffect(text) {
+    LaunchedEffect(engine, textState.value) {
         delay(500)
-        commit(text)
+        commit(textState.value)
     }
 
     // Sinkronkan bila key berubah dari luar saat field tidak fokus.
     val externalKey = prefs.keyOf(engine)
-    LaunchedEffect(externalKey) {
-        if (!focused && externalKey != text) text = externalKey
+    LaunchedEffect(engine, externalKey) {
+        if (!focused && externalKey != textState.value) textState.value = externalKey
     }
 
     OutlinedTextField(
-        value = text,
-        onValueChange = { text = it },
+        value = textState.value,
+        onValueChange = { textState.value = it },
         label = { Text("API key", fontSize = 12.sp) },
         placeholder = { Text(engine.keyHint, fontSize = 12.sp) },
         leadingIcon = {
@@ -123,7 +126,7 @@ fun ApiKeyField(
         }),
         trailingIcon = {
             Text(
-                if (visible) "Hide" else "Show",
+                if (visible) UiText.apiKeyHide else UiText.apiKeyShow,
                 color = VioletSoft,
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.SemiBold,

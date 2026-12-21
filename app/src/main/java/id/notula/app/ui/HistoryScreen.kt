@@ -78,6 +78,7 @@ import id.notula.app.core.UiStrings
 @Suppress("UNUSED_PARAMETER") // onBack dipertahankan: API publik dipanggil AppRoot (tab bar menangani navigasi).
 @Composable
 fun HistoryScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
     val sessions by History.store.sessions.collectAsStateWithLifecycle()
     // Simpan id saja agar detail selalu sinkron dengan daftar sessions terbaru.
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -98,7 +99,7 @@ fun HistoryScreen(onBack: () -> Unit) {
         ) {
             Text(UiStrings.s252, color = TextHigh, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
-            Text(if (UiStrings.isEnglish) "${sessions.size} sessions" else "${sessions.size} sesi", color = TextLow, fontSize = 12.sp)
+            Text(UiText.sessionCount(sessions.size), color = TextLow, fontSize = 12.sp)
         }
 
         if (sessions.isEmpty()) {
@@ -148,7 +149,12 @@ fun HistoryScreen(onBack: () -> Unit) {
             onUpdated = { },
             onDelete = { id ->
                 // NonCancellable: delete tetap selesai walau sheet/layar ditutup.
-                deleteScope.launch { withContext(NonCancellable) { History.store.delete(id) } }
+                deleteScope.launch {
+                    val ok = withContext(NonCancellable) {
+                        runCatching { History.store.delete(id) }.getOrDefault(false)
+                    }
+                    if (!ok) Toast.makeText(ctx, UiText.historySaveFailed, Toast.LENGTH_SHORT).show()
+                }
                 selectedId = null
             }
         )
@@ -174,7 +180,7 @@ private fun SessionCard(session: Session, onClick: () -> Unit) {
         }
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (UiStrings.isEnglish) "${session.lines.size} lines" else "${session.lines.size} baris", color = VioletSoft, fontSize = 11.sp)
+            Text(UiText.lineCount(session.lines.size), color = VioletSoft, fontSize = 11.sp)
             Text(" · ", color = TextLow, fontSize = 11.sp)
             Text(Fmt.duration(duration), color = TextLow, fontSize = 11.sp)
             Spacer(Modifier.weight(1f))
@@ -217,7 +223,7 @@ private fun SessionDetail(
         Column(Modifier.padding(horizontal = 16.dp)) {
             Text(Fmt.fullStamp(session.startedAt), color = TextHigh, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Text(
-                (if (UiStrings.isEnglish) "${session.lines.size} lines" else "${session.lines.size} baris") +
+                UiText.lineCount(session.lines.size) +
                     " · ${Fmt.duration((session.endedAt - session.startedAt).coerceAtLeast(0))}",
                 color = TextLow, fontSize = 11.5.sp
             )
@@ -243,6 +249,8 @@ private fun SessionDetail(
                         }
                 }
                 ActionPill(UiStrings.s018, Icons.Rounded.Share, Mint) {
+                    val full = session.plainText
+                    val truncated = full.length > 100_000
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_SUBJECT, UiText.transcriptSubject(Fmt.fullStamp(session.startedAt)))
@@ -250,12 +258,26 @@ private fun SessionDetail(
                         // TransactionTooLargeException (belum ada FileProvider di app).
                         putExtra(
                             Intent.EXTRA_TEXT,
-                            if (session.plainText.length > 100_000)
-                                session.plainText.take(100_000) + "\u2026"
-                            else session.plainText
+                            if (truncated) full.take(100_000) + "\u2026" else full
                         )
                     }
                     runCatching { ctx.startActivity(Intent.createChooser(send, UiStrings.s019)) }
+                        .onSuccess {
+                            if (truncated) {
+                                Toast.makeText(
+                                    ctx,
+                                    if (UiStrings.isEnglish) "Shared (truncated)" else "Dibagikan (dipotong)",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                        .onFailure {
+                            Toast.makeText(
+                                ctx,
+                                if (UiStrings.isEnglish) "Share failed" else "Gagal membagikan",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                 }
                 ActionPill(UiStrings.s099, Icons.Rounded.Delete, Coral) {
                     confirmDelete = true

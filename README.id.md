@@ -46,7 +46,7 @@ Jangan sertakan API key atau data pribadi dalam laporan.
   - **Pemilih model otomatis**: setelah API key ditempel, daftar model diambil langsung dari penyedia (dengan label Gratis/Rekomendasi) — tidak perlu mengetik manual.
 - **Deteksi bunyi (on-device)** — peristiwa bunyi dari YAMNet (hujan, bel pintu, tepuk tangan, gonggongan anjing, …) tampil di transkrip sebagai penanda bunyi kecil dengan timing, bukan sebagai kata yang membingungkan. Bisa dimatikan, lengkap dengan slider sensitivitas.
 - **Pengenalan pembicara** — Notula memberi label suara Pria/Wanita dari pitch, mengelompokkan pembicara tak dikenal (Pria 1, Wanita 2, …), dan bisa memberi nama pada suara yang berulang; profil bernama dikenali pada sesi berikutnya. Embedding tersimpan di perangkat.
-- **Bahasa aplikasi (output)** — transkrip bisa diterjemahkan ke bahasa tampilan (Indonesia/English/Melayu). Terjemahan default memakai Google Translate online dengan ML Kit on-device sebagai fallback offline; pilih ML Kit saja untuk terjemahan yang sepenuhnya offline. Teks non-Latin (Cina, Rusia, Arab, Thailand) otomatis diubah ke huruf Latin.
+- **Bahasa aplikasi (output)** — transkrip bisa diterjemahkan on-device ke bahasa tampilan (Indonesia/English/Melayu) dengan ML Kit; model bahasanya diunduh sekali lewat Wi-Fi dan teks transkrip tetap di perangkat. Teks non-Latin (Cina, Rusia, Arab, Thailand) otomatis diubah ke huruf Latin.
 - **Impor file audio** (wav/mp3/m4a/ogg/opus) untuk voice note yang tidak bisa ditangkap langsung.
 - **Tipografi transkrip**: 14 pilihan huruf (Inter, Poppins, Plus Jakarta, Space Grotesk, Lexend, Rubik, Nunito, Quicksand, JetBrains Mono, Lora, Merriweather, Playfair, Caveat + sistem) dengan pengatur ukuran, ketebalan, jarak huruf, dan tinggi baris.
 - Riwayat sesi otomatis, salin/bagikan, mode gelap edge-to-edge, animasi waveform, dan notifikasi foreground service.
@@ -68,7 +68,7 @@ Saat merekam, Notula memilih mesin yang benar-benar tersedia:
 
 1. **Mesin pilihan** (mis. mesin cloud) jika internet ada.
 2. **Whisper lokal** jika internet mati/tidak stabil dan model lokal sudah ada.
-3. **Android bawaan** (khusus mode mikrofon) jika model lokal belum ada.
+3. **Android bawaan on-device** (khusus mode mikrofon) jika pengenal suara on-device tersedia dan model lokal belum ada.
 
 Fallback ditampilkan sebagai banner **“Mode fallback”** di layar Transkrip dan tetap terlihat selama sesi. Mode sumber default adalah **Mikrofon**; untuk mode audio aplikasi, fallback ke Android tidak dipakai karena Android hanya bisa mengenali mikrofon.
 

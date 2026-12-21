@@ -5,6 +5,7 @@ import android.content.Context
 import id.notula.app.core.History
 import id.notula.app.core.LocalModels
 import id.notula.app.core.MemoryGuard
+import id.notula.app.core.ModelPaths
 import id.notula.app.core.SessionGuard
 import id.notula.app.core.UiStrings
 import kotlinx.coroutines.CancellationException
@@ -295,9 +296,16 @@ object LocalAutoTuner {
     /** Ukur satu inferensi (setelah pemanasan) memakai sampel uji bawaan. */
     private suspend fun measure(context: Context, id: String, sample: ShortArray): Long? =
         withContext(Dispatchers.Default) {
-            val path = LocalModels.fileFor(context, id)?.absolutePath
+            val handle = ModelPaths.openNativeModel(context, id)
                 ?: return@withContext null
-            val engine = WhisperLocalEngine(path, language = "id", label = id)
+            val engine = try {
+                WhisperLocalEngine(
+                    handle.path, language = "id", label = id, keepAlive = handle
+                )
+            } catch (t: Throwable) {
+                runCatching { handle.close() }
+                throw t
+            }
             try {
                 engine.transcribe(sample, 16000) // pemanasan + muat model
                 checkCancelled()

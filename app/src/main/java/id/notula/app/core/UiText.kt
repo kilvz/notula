@@ -213,6 +213,10 @@ object UiText {
     }
 
     fun activeFile(name: String): String = t("Active: $name", "Aktif: $name")
+    val customModelTitle: String get() = t("Custom model", "Model kustom")
+    val customFileMissing: String get() = t("File not found", "Berkas tidak ditemukan")
+    val importingCustomModel: String get() = t("Importing custom model…", "Mengimpor model kustom…")
+    val deleteProfileFailed: String get() = t("Failed to delete profile", "Gagal menghapus profil")
 
     fun downloadingModel(pct: Int): String = t("Downloading model… $pct%", "Mengunduh model… $pct%")
 
@@ -228,8 +232,8 @@ object UiText {
     )
 
     val translationEngineNote: String get() = t(
-        "Automatic: Google Translate (needs internet), then offline ML Kit if that fails. Only text is sent, not audio.",
-        "Otomatis: Google Translate (butuh internet) lalu ML Kit offline bila gagal. Hanya teks yang dikirim, bukan audio."
+        "Translation runs on-device with ML Kit (downloads the language model once, then works offline). Transcript text never leaves the device for translation.",
+        "Terjemahan berjalan on-device dengan ML Kit (unduh model bahasa sekali, lalu offline). Teks transkrip tidak pernah meninggalkan perangkat untuk diterjemahkan."
     )
     val translationUnavailable: String get() = t(
         "Translation unavailable — showing the original text.",
@@ -320,10 +324,10 @@ object UiText {
 
     // ------------------------------------------------------------ settings
     val translationEngineNoteLong: String get() = t(
-        "Automatic: Google Translate (more natural, needs internet), then offline ML Kit if that fails. " +
-            "Only text is sent, not audio.",
-        "Otomatis: Google Translate (lebih natural, butuh internet) lalu ML Kit offline bila gagal. " +
-            "Teks saja yang dikirim, bukan audio."
+        "Translation runs on-device with ML Kit (downloads the language model once over Wi-Fi, then works offline). " +
+            "Only text on your device is translated; it is never sent to a cloud translation service.",
+        "Terjemahan berjalan on-device dengan ML Kit (unduh model bahasa sekali lewat Wi-Fi, lalu offline). " +
+            "Hanya teks di perangkat yang diterjemahkan; tidak pernah dikirim ke layanan terjemahan cloud."
     )
 
     val appAudioLimitNote: String get() = t(
@@ -378,13 +382,13 @@ object UiText {
 
     val aboutTextPlay: String get() = t(
         "Notula turns speech into text live, including floating captions over movies or videos. " +
-            "Choose a local engine that runs offline on your phone, or a cloud API " +
-            "(Gemini, OpenAI, ElevenLabs, Deepgram, your own server) with your own API key " +
+            "Choose a local engine that runs offline on your phone, built-in Android, or a cloud API " +
+            "(Groq, Gemini, OpenAI, ElevenLabs, Deepgram, your own server) with your own API key " +
             "for the best accuracy in many languages. Includes non-speech sound detection, " +
             "speaker recognition, and a first-run setup wizard — no account, no ads.",
         "Notula mengubah suara menjadi teks secara langsung, termasuk caption mengambang di atas " +
-            "film atau video. Pilih mesin lokal yang berjalan offline di HP, atau API cloud " +
-            "(Gemini, OpenAI, ElevenLabs, Deepgram, server sendiri) dengan kunci API milikmu " +
+            "film atau video. Pilih mesin lokal yang berjalan offline di HP, Android bawaan, atau API cloud " +
+            "(Groq, Gemini, OpenAI, ElevenLabs, Deepgram, server sendiri) dengan kunci API milikmu " +
             "untuk akurasi terbaik di banyak bahasa. Termasuk deteksi bunyi non-ucapan, " +
             "pengenalan pembicara, dan wizard pengaturan awal — tanpa akun, tanpa iklan."
     )
@@ -430,6 +434,29 @@ object UiText {
     fun overlayLines(count: Int): String = t(
         if (count == 1) "1 line" else "$count lines",
         "$count baris"
+    )
+
+    fun sessionCount(count: Int): String = t(
+        if (count == 1) "1 session" else "$count sessions",
+        "$count sesi"
+    )
+
+    fun lineCount(count: Int): String = t(
+        if (count == 1) "1 line" else "$count lines",
+        "$count baris"
+    )
+
+    val stopTranscriptionToRecord: String get() = t(
+        "Stop the current transcription before recording.",
+        "Hentikan transkripsi yang sedang berjalan sebelum merekam."
+    )
+    val stopTranscriptionToDeleteHistory: String get() = t(
+        "Stop transcription first to delete history.",
+        "Hentikan transkripsi dulu untuk menghapus riwayat."
+    )
+    val permissionOpenSettings: String get() = t(
+        "Permission is disabled — enable it in App Settings.",
+        "Izin dimatikan — aktifkan di Pengaturan aplikasi."
     )
 
     val appListEmptyNote: String get() = t(
@@ -675,6 +702,26 @@ object UiText {
         "This device has no system speech-recognition service. Choose another engine.",
         "Perangkat ini tidak punya layanan pengenalan suara sistem. Pilih mesin lain."
     )
+    val usageAccessRequiredForFilter: String get() = t(
+        "Usage Access is required for app audio filtering. Grant it in Settings or turn off filtering.",
+        "Akses penggunaan dibutuhkan untuk filter suara aplikasi. Berikan di Pengaturan atau matikan filter."
+    )
+    val androidNetworkNote: String get() = t(
+        "On-device Android speech recognition is unavailable; system recognition may use the network.",
+        "Pengenalan suara on-device Android tidak tersedia; pengenalan sistem dapat memakai jaringan."
+    )
+    val historySaveFailed: String get() = t(
+        "Could not save history. Free up storage and try again.",
+        "Gagal menyimpan riwayat. Kosongkan ruang penyimpanan lalu coba lagi."
+    )
+    val cloudResponseTooLarge: String get() = t(
+        "The server response is too large.",
+        "Respons server terlalu besar."
+    )
+    val downloadBusy: String get() = t(
+        "Another download is already in progress.",
+        "Unduhan lain sedang berjalan."
+    )
     val customUrlInvalidTitle: String get() = t(
         "Custom server URL is invalid", "URL server kustom tidak valid"
     )
@@ -682,6 +729,8 @@ object UiText {
         "Enter a valid HTTPS Base URL (HTTP only for localhost/127.0.0.1) in Settings.",
         "Isi Base URL HTTPS yang valid (HTTP hanya untuk localhost/127.0.0.1) di Pengaturan."
     )
+    val apiKeyShow: String get() = t("Show", "Tampilkan")
+    val apiKeyHide: String get() = t("Hide", "Sembunyikan")
     val modelFileIncomplete: String get() = t("Model file is incomplete", "Berkas model tidak lengkap")
     val checksumMismatch: String get() = t(
         "Checksum mismatch — file is corrupt, download again.",

@@ -19,15 +19,12 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -85,7 +82,6 @@ object QwenManager {
     private val cancelEpoch = AtomicInteger(0)
     private val activeCall = AtomicReference<Call?>(null)
     /** Hanya untuk penghapusan tertunda setelah unduhan aktif dibatalkan. */
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val client = Http.client.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -281,48 +277,65 @@ object QwenManager {
      * provider 0 tidak lagi dianggap sukses. Penulisan lewat berkas
      * sementara + rename yang dicek, staging lama tidak hilang bila gagal.
      */
+    private fun prepareTokenizerFile(
+        context: Context,
+        staged: File,
+        spec: Remote
+    ): Boolean {
+        val name = spec.path.removePrefix("tokenizer/")
+        val out = File(staged, name)
+        if (out.isFile && out.length() == spec.bytes &&
+            ModelPaths.fileMatchesSha(out, spec.sha256)
+        ) {
+            return true
+        }
+        val doc = ModelPaths.safDocument(context, "qwen3-asr/${spec.path}") ?: return false
+        val docSize = ModelPaths.documentSize(context, doc)
+        if (docSize > 0 && docSize != spec.bytes) return false
+        staged.mkdirs()
+        val tmp = File(out.absolutePath + ".tmp-" + System.nanoTime())
+        val copied = runCatching {
+            val input = context.contentResolver.openInputStream(doc.uri)
+                ?: return@runCatching null
+            input.use { inp ->
+                FileOutputStream(tmp).use { o ->
+                    val buf = ByteArray(64 * 1024)
+                    var read: Int
+                    var sum = 0L
+                    var zeroReads = 0
+                    while (inp.read(buf).also { read = it } != -1) {
+                        if (read <= 0) {
+                            if (++zeroReads >= 100) return@runCatching null
+                            continue
+                        }
+                        zeroReads = 0
+                        if (sum + read > spec.bytes) return@runCatching null
+                        o.write(buf, 0, read)
+                        sum += read
+                    }
+                    o.flush()
+                    o.fd.sync()
+                    sum
+                }
+            }
+        }.getOrNull()
+        val ok = copied == spec.bytes && ModelPaths.fileMatchesSha(tmp, spec.sha256)
+        if (!ok || !replaceModelFile(tmp, out)) {
+            runCatching { tmp.delete() }
+            return false
+        }
+        ModelPaths.rememberVerified(out, spec.sha256)
+        return true
+    }
+
     private fun prepareTokenizer(context: Context): File? {
         val staged = File(ModelPaths.internalRoot(context), "qwen3-asr/tokenizer")
         val specs = FILES.filter { it.path.startsWith("tokenizer/") }
         for (spec in specs) {
-            val name = spec.path.removePrefix("tokenizer/")
-            val out = File(staged, name)
-            if (out.isFile && out.length() == spec.bytes &&
-                ModelPaths.fileMatchesSha(out, spec.sha256)
-            ) {
-                continue
+            val ok = synchronized(ModelPaths.lockFor("qwen3-asr/${spec.path}")) {
+                prepareTokenizerFile(context, staged, spec)
             }
-            val doc = ModelPaths.safDocument(context, "qwen3-asr/${spec.path}") ?: return null
-            val docSize = ModelPaths.documentSize(context, doc)
-            if (docSize > 0 && docSize != spec.bytes) return null
-            staged.mkdirs()
-            val tmp = File(out.absolutePath + ".tmp-" + System.nanoTime())
-            val copied = runCatching {
-                val input = context.contentResolver.openInputStream(doc.uri)
-                    ?: return@runCatching null
-                input.use { inp ->
-                    FileOutputStream(tmp).use { o ->
-                        val buf = ByteArray(64 * 1024)
-                        var read: Int
-                        var sum = 0L
-                        while (inp.read(buf).also { read = it } != -1) {
-                            if (read <= 0) continue
-                            if (sum + read > spec.bytes) return@runCatching null
-                            o.write(buf, 0, read)
-                            sum += read
-                        }
-                        o.flush()
-                        o.fd.sync()
-                        sum
-                    }
-                }
-            }.getOrNull()
-            val ok = copied == spec.bytes && ModelPaths.fileMatchesSha(tmp, spec.sha256)
-            if (!ok || !replaceModelFile(tmp, out)) {
-                runCatching { tmp.delete() }
-                return null
-            }
-            ModelPaths.rememberVerified(out, spec.sha256)
+            if (!ok) return null
         }
         return staged
     }
@@ -344,15 +357,34 @@ object QwenManager {
             val enc = open("encoder.int8.onnx")
             val dec = open("decoder.int8.onnx")
             val tok = if (conv != null && enc != null && dec != null) {
-                if (ModelPaths.isSafMode()) prepareTokenizer(context)
-                else File(dir(context), "tokenizer").takeIf { tokDir ->
-                    tokDir.isDirectory && FILES
-                        .filter { it.path.startsWith("tokenizer/") }
-                        .all { spec ->
-                            val f = File(tokDir, spec.path.removePrefix("tokenizer/"))
-                            f.isFile && f.length() == spec.bytes &&
-                                ModelPaths.fileMatchesSha(f, spec.sha256)
+                if (ModelPaths.isSafMode()) {
+                    prepareTokenizer(context)
+                } else {
+                    // Tokenizer juga diverifikasi + di-staging lewat openNative
+                    // agar tidak memakai cache hash di penyimpanan bersama dan
+                    // direktorinya selalu berasal dari salinan terverifikasi.
+                    var tokDir: File? = null
+                    var tokOk = true
+                    for (spec in FILES.filter { it.path.startsWith("tokenizer/") }) {
+                        val h = ModelPaths.openNative(
+                            context, "qwen3-asr/${spec.path}",
+                            expectedSha256 = spec.sha256, expectedSize = spec.bytes
+                        )
+                        if (h == null) {
+                            tokOk = false
+                            break
                         }
+                        handles += h
+                        val parent = File(h.path).parentFile
+                        if (parent == null ||
+                            (tokDir != null && parent.absolutePath != tokDir.absolutePath)
+                        ) {
+                            tokOk = false
+                            break
+                        }
+                        tokDir = parent
+                    }
+                    if (tokOk && tokDir != null && tokDir.isDirectory) tokDir else null
                 }
             } else {
                 null
@@ -367,6 +399,11 @@ object QwenManager {
             handles.forEach { runCatching { it.close() } }
             throw t
         }
+    }
+
+    /** Tandai permintaan unduhan yang ditolak karena unduhan lain aktif. */
+    fun rejectBusy() {
+        _progress.value = Progress(active = false, error = UiText.downloadBusy)
     }
 
     fun download(context: Context) {

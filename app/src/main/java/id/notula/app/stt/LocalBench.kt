@@ -131,11 +131,19 @@ object LocalBench {
                         _state.value = _state.value.copy(done = index + 1)
                         return@forEachIndexed
                     }
-                    val path = withContext(Dispatchers.IO) {
-                        LocalModels.fileFor(appCtx, model.id)?.absolutePath
+                    val handle = withContext(Dispatchers.IO) {
+                        id.notula.app.core.ModelPaths.openNativeModel(appCtx, model.id)
                     }
-                    if (path != null) {
-                        val engine = WhisperLocalEngine(path, language = "id", label = model.title)
+                    if (handle != null) {
+                        val engine = try {
+                            WhisperLocalEngine(
+                                handle.path, language = "id", label = model.title,
+                                keepAlive = handle
+                            )
+                        } catch (t: Throwable) {
+                            runCatching { handle.close() }
+                            throw t
+                        }
                         try {
                             // Pemanasan dulu: muat model/nativeInit tidak
                             // boleh ikut terukur sebagai waktu inferensi.

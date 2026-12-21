@@ -152,7 +152,7 @@ object DenoiseModel {
     private val activeCall = AtomicReference<Call?>(null)
     private val lock = Any()
 
-    private val client = OkHttpClient.Builder()
+    private val client = Http.client.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(180, TimeUnit.SECONDS)
         .build()
@@ -210,15 +210,15 @@ object DenoiseModel {
 
 
     fun download(ctx: Context, modelId: String? = null) {
-        if (SessionGuard.isBusy()) {
-            _progress.value = Progress(active = false, error = UiStrings.s366)
-            return
-        }
         val sp = spec(modelId)
         val appCtx = ctx.applicationContext
         synchronized(lock) {
             val prev = job
             if (prev?.isActive == true && _progress.value.active) return
+            if (SessionGuard.isBusy() && (prev == null || prev.isCompleted)) {
+                _progress.value = Progress(active = false, error = UiStrings.s366)
+                return
+            }
             val gen = generation.incrementAndGet()
             _progress.value = Progress(active = true, modelId = sp.id, total = sp.totalBytes)
             job = scope.launch {
@@ -226,7 +226,16 @@ object DenoiseModel {
                 // dulu (blocking I/O: hash/ekstrak) sebelum run baru menyentuh
                 // .part yang sama.
                 runCatching { prev?.join() }
-                if (gen == generation.get()) run(appCtx, sp, gen)
+                if (gen != generation.get()) return@launch
+                if (!SessionGuard.tryEnterLocal()) {
+                    emit(gen, Progress(active = false, error = UiStrings.s366))
+                    return@launch
+                }
+                try {
+                    run(appCtx, sp, gen)
+                } finally {
+                    SessionGuard.exitLocal()
+                }
             }
         }
     }
@@ -245,7 +254,9 @@ object DenoiseModel {
     }
 
     private fun emit(gen: Int, progress: Progress) {
-        if (gen == generation.get()) _progress.value = progress
+        synchronized(lock) {
+            if (gen == generation.get()) _progress.value = progress
+        }
     }
 
     private fun checkCancelled(gen: Int) {
@@ -330,7 +341,8 @@ object DenoiseModel {
                         allLocalReady = false
                         break
                     }
-                    runCatching { target.delete() }
+                    // Staging lokal dipertahankan agar sesi berikutnya tidak
+                    // menyalin ulang arsip puluhan MB dari SAF.
                 }
             } else {
                 allLocalReady = false
@@ -429,7 +441,7 @@ object DenoiseModel {
                     if (!ModelPaths.copyToSaf(ctx, f.rel, target)) {
                         error(UiText.copyToFolderFailed)
                     }
-                    runCatching { target.delete() }
+                    // Pertahankan salinan staging internal (hindari salin ulang).
                 }
                 doneBytes += f.size
                 emit(
@@ -507,7 +519,7 @@ object DenoiseModel {
         ModelPaths.rememberVerified(actual, sha256)
         if (ModelPaths.isSafMode()) {
             if (!ModelPaths.copyToSaf(ctx, rel, actual)) error(UiText.copyToFolderFailed)
-            runCatching { actual.delete() }
+            // Salinan staging internal dipertahankan (sama seperti ModelManager).
         }
     }
 

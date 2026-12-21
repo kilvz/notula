@@ -137,12 +137,15 @@ fun SettingsScreen(
     onOpenOverlay: () -> Unit = {},
     overlayActive: Boolean = false,
     overlayPermitted: Boolean = true,
-    onRequestPermissions: () -> Unit = {}
+    onRequestPermissions: () -> Unit = {},
+    onRequestPermission: (String) -> Unit = { onRequestPermissions() },
+    permTick: Int = 0
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var confirmReset by rememberSaveable { mutableStateOf(false) }
     var showModelPicker by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(prefs.engine) { showModelPicker = false }
     var showSpeakers by rememberSaveable { mutableStateOf(false) }
     var showLicenses by rememberSaveable { mutableStateOf(false) }
     var enginesExpanded by rememberSaveable { mutableStateOf(false) }
@@ -176,13 +179,13 @@ fun SettingsScreen(
     // unduhan/lokasi penyimpanan berubah (bukan tiap recomposition/progres).
     val denoiseInstalledState by produceState(
         initialValue = false,
-        prefs.denoiseModel, denoiseProgress.done, prefs.storageChoice, prefs.storageTreeUri, permRev
+        prefs.denoiseModel, denoiseProgress.done, prefs.storageChoice, prefs.storageTreeUri, permRev, permTick
     ) {
         value = withContext(Dispatchers.IO) { DenoiseModel.installed(ctx, prefs.denoiseModel) }
     }
     val speakerInstalledState by produceState(
         initialValue = false,
-        speakerProgress.done, prefs.storageChoice, prefs.storageTreeUri, permRev
+        speakerProgress.done, prefs.storageChoice, prefs.storageTreeUri, permRev, permTick
     ) {
         value = withContext(Dispatchers.IO) { SpeakerModel.installed(ctx) }
     }
@@ -259,11 +262,12 @@ fun SettingsScreen(
                                     switchJob?.cancel()
                                     val currentEngine = prefs.engine
                                     val current = prefs.localModelId
-                                    val customOk = current == "custom" &&
-                                        prefs.customModelPath?.let { path ->
-                                            java.io.File(path).let { it.isFile && it.length() > 0L }
-                                        } == true
+                                    val customPath = prefs.customModelPath
                                     switchJob = scope.launch {
+                                        val customOk = current == "custom" && customPath != null &&
+                                            withContext(Dispatchers.IO) {
+                                                java.io.File(customPath).let { it.isFile && it.length() > 0L }
+                                            }
                                         val fallback = if (customOk) "custom" else withContext(Dispatchers.IO) {
                                             if (LocalModels.isInstalled(ctx, current)) current else {
                                                 val rec = LocalModels.recommended(ctx).id
@@ -343,13 +347,10 @@ fun SettingsScreen(
                                 .background(Surface2.copy(alpha = 0.55f))
                                 .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
                                 .clickable {
-                                    if (engine == Engine.CUSTOM &&
-                                        !id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl)
-                                    ) {
-                                        Toast.makeText(ctx, UiStrings.s086, Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        showModelPicker = true
-                                    }
+                                    // Input manual tetap harus bisa dibuka walau
+                                    // Base URL kustom belum valid; ModelPickerSheet
+                                    // menampilkan error/daftar cadangan dan kolom manual.
+                                    showModelPicker = true
                                 }
                                 .padding(horizontal = 12.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -471,7 +472,7 @@ fun SettingsScreen(
         // ------------------------------------------------------ output language
         item {
             SectionCard(
-                title = UiStrings.s020,
+                title = UiStrings.s023,
                 subtitle = UiStrings.s310,
                 accent = Mint
             ) {
@@ -562,33 +563,6 @@ fun SettingsScreen(
                 }
                 if (prefs.outputLanguage != "same") {
                     Spacer(Modifier.height(10.dp))
-                    Text(UiStrings.s183, color = TextMid, fontSize = 11.5.sp)
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        listOf(
-                            "auto" to UiStrings.s212,
-                            "google" to UiStrings.s094,
-                            "mlkit" to UiStrings.s162
-                        ).forEach { (id, label) ->
-                            val active = prefs.translationEngine == id
-                            Text(
-                                label,
-                                color = if (active) VioletSoft else TextMid,
-                                fontSize = 10.5.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(if (active) Violet.copy(alpha = 0.16f) else Surface2)
-                                    .border(
-                                        1.dp,
-                                        if (active) Violet.copy(alpha = 0.55f) else Line.copy(alpha = 0.6f),
-                                        RoundedCornerShape(9.dp)
-                                    )
-                                    .clickable { History.prefs.update { it.copy(translationEngine = id) } }
-                                    .padding(horizontal = 9.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
                     Text(
                         UiText.translationEngineNoteLong,
                         color = TextLow, fontSize = 10.sp, lineHeight = 14.sp
@@ -661,7 +635,7 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.ArrowOutward, null, tint = TextLow, modifier = Modifier.size(15.dp))
                     }
                     Spacer(Modifier.height(10.dp))
-                    val detectOn = remember(permRev) { UsageTracker.hasAccess(ctx) }
+                    val detectOn = remember(permRev, permTick) { UsageTracker.hasAccess(ctx) }
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -722,19 +696,23 @@ fun SettingsScreen(
                 val notifOk = Build.VERSION.SDK_INT < 33 ||
                     ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
                     PackageManager.PERMISSION_GRANTED
-                val overlayOk = remember(permRev) { AndroidSettings.canDrawOverlays(ctx) }
-                val storageOk = remember(permRev) { ModelPaths.isPublicActive() }
-                val usageOk = remember(permRev) { UsageTracker.hasAccess(ctx) }
+                val overlayOk = remember(permRev, permTick) { AndroidSettings.canDrawOverlays(ctx) }
+                val storageOk by produceState(
+                    initialValue = false, permRev, permTick
+                ) {
+                    value = withContext(Dispatchers.IO) { ModelPaths.isPublicActive() }
+                }
+                val usageOk = remember(permRev, permTick) { UsageTracker.hasAccess(ctx) }
 
                 PermissionRow(
                     title = UiText.microphone,
                     granted = micOk,
-                    onAction = onRequestPermissions
+                    onAction = { onRequestPermission(Manifest.permission.RECORD_AUDIO) }
                 )
                 if (Build.VERSION.SDK_INT >= 33) PermissionRow(
                     title = UiStrings.s208,
                     granted = notifOk,
-                    onAction = onRequestPermissions
+                    onAction = { onRequestPermission(Manifest.permission.POST_NOTIFICATIONS) }
                 )
                 PermissionRow(
                     title = UiStrings.s289,
@@ -1136,8 +1114,8 @@ fun SettingsScreen(
                         Text(UiStrings.s015, color = TextHigh, fontSize = 12.5.sp)
                         Text(
                             "${Fonts.choices.firstOrNull { it.id == prefs.overlayFontId }?.title ?: "Inter"} · " +
-                                "${prefs.overlayFontSize.roundToInt()} sp · ${prefs.overlayLines} " +
-                                if (UiStrings.isEnglish) "lines" else "baris",
+                                "${prefs.overlayFontSize.roundToInt()} sp · " +
+                                UiText.overlayLines(prefs.overlayLines),
                             color = TextLow, fontSize = 10.5.sp
                         )
                     }
@@ -1476,7 +1454,7 @@ fun SettingsScreen(
         }
     }
 
-    if (showModelPicker) {
+    if (showModelPicker && prefs.engine.needsKey) {
         val engine = prefs.engine
         ModelPickerSheet(
             engine = engine,
@@ -1535,23 +1513,10 @@ fun SettingsScreen(
                         confirmReset = false
                         scope.launch {
                             withContext(kotlinx.coroutines.NonCancellable) {
+                                // Hanya hapus riwayat transkrip; JANGAN sentuh
+                                // API key, pengaturan mesin/model, atau onboarding.
                                 withContext(Dispatchers.IO) { History.store.clearAllSync() }
                                 SessionBus.clearLines()
-                                History.prefs.update {
-                                    it.copy(
-                                        onboardingDone = false,
-                                        engine = Engine.LOCAL,
-                                        localModelId = "base",
-                                        keys = emptyMap(),
-                                        customBaseUrl = "",
-                                        customModelPath = null,
-                                        autoModel = false,
-                                        bestModelId = null,
-                                        verifiedModels = emptySet(),
-                                        corruptModels = emptySet(),
-                                        rejectedModels = emptySet()
-                                    )
-                                }
                             }
                         }
                     }
@@ -1603,12 +1568,13 @@ private fun appVersion(context: android.content.Context): String = runCatching {
 @Composable
 private fun EngineRow(engine: Engine, prefs: Prefs, selected: Boolean, onSelect: () -> Unit) {
     val configured by produceState(
-        initialValue = false,
+        initialValue = !engine.needsKey,
         engine, prefs.engine, prefs.localModelId, prefs.models, prefs.keys,
         prefs.customBaseUrl, prefs.storageChoice, prefs.storageTreeUri,
         prefs.corruptModels, prefs.verifiedModels
     ) {
-        value = withContext(Dispatchers.IO) { History.prefs.isConfigured(engine) }
+        value = if (!engine.needsKey) true
+        else withContext(Dispatchers.IO) { History.prefs.isConfigured(engine) }
     }
     Row(
         Modifier

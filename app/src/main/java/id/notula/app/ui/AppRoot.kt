@@ -3,6 +3,8 @@ package id.notula.app.ui
 import id.notula.app.core.UiText
 import android.Manifest
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
@@ -10,8 +12,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.StatFs
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
@@ -89,6 +93,19 @@ import java.io.File
 import id.notula.app.core.UiStrings
 
 private val customModelImporting = java.util.concurrent.atomic.AtomicBoolean(false)
+/** Status impor model kustom agar kartu model bisa menampilkan progres. */
+internal object CustomModelImportState {
+    val importing = kotlinx.coroutines.flow.MutableStateFlow(false)
+}
+
+private fun Context.findActivity(): Activity? {
+    var c: Context? = this
+    while (c is ContextWrapper) {
+        if (c is Activity) return c
+        c = c.baseContext
+    }
+    return null
+}
 
 private const val TAB_LIVE = 0
 private const val TAB_HISTORY = 1
@@ -102,6 +119,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     val modelProgress by ModelManager.progress.collectAsStateWithLifecycle()
 
     var tab by rememberSaveable { mutableStateOf(TAB_LIVE) }
+    var wasOnboarding by rememberSaveable { mutableStateOf(!prefs.onboardingDone) }
     var settingsScrollRequest by remember { mutableStateOf(0) }
     var showApps by rememberSaveable { mutableStateOf(false) }
     var showFont by rememberSaveable { mutableStateOf(false) }
@@ -132,21 +150,68 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
+    BackHandler(enabled = tab != TAB_LIVE) { tab = TAB_LIVE }
+
     fun toast(msg: String) {
         scope.launch { snackbar.showSnackbar(msg) }
     }
 
-    // Hanya dari aksi eksplisit pengguna (tombol izin / wizard), TIDAK otomatis
-    // di ON_RESUME: penolakan permanen membuat dialog muncul lagi tiap resume.
-    fun requestMissingPermissions() {
-        val missing = missingPermissions()
+    val permSp = remember {
+        ctx.getSharedPreferences("notula_prefs", Context.MODE_PRIVATE)
+    }
+    fun permFlagKey(permission: String): String = when (permission) {
+        Manifest.permission.RECORD_AUDIO -> "perm_requested_mic_v1"
+        Manifest.permission.POST_NOTIFICATIONS -> "perm_requested_notif_v1"
+        else -> "perm_requested_" + permission.hashCode()
+    }
+    fun wasPermRequested(permission: String): Boolean = runCatching {
+        permSp.getBoolean(permFlagKey(permission), false)
+    }.getOrDefault(false)
+    fun markPermRequested(perms: Collection<String>) {
+        runCatching {
+            val e = permSp.edit()
+            perms.forEach { e.putBoolean(permFlagKey(it), true) }
+            e.apply()
+        }
+    }
+    fun isPermPermanentlyDenied(permission: String): Boolean {
+        if (ContextCompat.checkSelfPermission(ctx, permission) ==
+            PackageManager.PERMISSION_GRANTED
+        ) return false
+        val activity = ctx.findActivity() ?: return false
+        return wasPermRequested(permission) &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
+    }
+    fun openAppSettings() {
+        runCatching {
+            ctx.startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + ctx.packageName)
+                )
+            )
+        }.onFailure { toast(UiStrings.s122) }
+    }
+    fun launchPermissionRequest(perms: Array<String>) {
+        val missing = perms.filter {
+            ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED
+        }
         if (missing.isEmpty()) return
+        // Sudah ditolak permanen (dialog sistem tidak muncul lagi): buka
+        // halaman izin aplikasi di Pengaturan sistem.
+        if (missing.any { isPermPermanentlyDenied(it) }) {
+            openAppSettings()
+            return
+        }
         val now = System.currentTimeMillis()
         if (now - lastPermRequest < 1500) return
         lastPermRequest = now
-        runCatching { fixPermLauncher.launch(missing) }
+        markPermRequested(missing)
+        runCatching { fixPermLauncher.launch(missing.toTypedArray()) }
             .onFailure { toast(it.message ?: UiStrings.s122) }
     }
+    fun requestPermission(permission: String) = launchPermissionRequest(arrayOf(permission))
+    fun requestMissingPermissions() = launchPermissionRequest(missingPermissions())
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -173,6 +238,15 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         }
     }
 
+    LaunchedEffect(prefs.onboardingDone) {
+        if (!prefs.onboardingDone) {
+            wasOnboarding = true
+        } else if (wasOnboarding) {
+            wasOnboarding = false
+            tab = TAB_LIVE
+        }
+    }
+
     // Cek update GitHub: hanya build non-Play, dan dievaluasi ulang saat
     // onboarding selesai (bukan hanya komposisi pertama).
     LaunchedEffect(prefs.onboardingDone) {
@@ -188,10 +262,24 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     }
 
     // Unduh model sesuai profil perangkat (tanpa uji kecepatan yang lama).
-    LaunchedEffect(prefs.autoDownloadLocal, prefs.storageChoice, prefs.storageTreeUri, prefs.onboardingDone) {
+    // Satu-satunya tempat auto-download: hanya untuk engine LOCAL non-custom,
+    // menghormati model efektif pilihan pengguna, SAF, dan jaringan unmetered.
+    LaunchedEffect(
+        prefs.autoDownloadLocal, prefs.engine, prefs.localModelId,
+        prefs.autoModel, prefs.bestModelId,
+        prefs.storageChoice, prefs.storageTreeUri, prefs.onboardingDone
+    ) {
         if (!prefs.autoDownloadLocal) return@LaunchedEffect
         if (!prefs.onboardingDone) return@LaunchedEffect
-        if (ModelManager.progress.value.active) return@LaunchedEffect
+        if (prefs.engine != Engine.LOCAL || prefs.localModelId == "custom") return@LaunchedEffect
+        val effective = if (prefs.autoModel) {
+            prefs.bestModelId?.takeIf { it.isNotBlank() } ?: prefs.localModelId
+        } else prefs.localModelId
+        if (effective == "custom") return@LaunchedEffect
+        if (ModelManager.progress.value.active || QwenManager.progress.value.active ||
+            id.notula.app.stt.DenoiseModel.progress.value.active ||
+            id.notula.app.stt.SpeakerModel.progress.value.active
+        ) return@LaunchedEffect
         // Adopsi model yang sudah ada di folder pilihan sebelum memutuskan
         // untuk mengunduh (mis. setelah reinstall atau setelah folder dipilih).
         if (id.notula.app.core.ModelPaths.isSafMode()) {
@@ -205,13 +293,16 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 return@LaunchedEffect
             }
         }
-        val anyInstalled = withContext(Dispatchers.IO) {
-            LocalModels.ALL.any { ModelManager.isInstalled(ctx, it.id) }
-        }
-        if (anyInstalled) return@LaunchedEffect
+        val targetId = withContext(Dispatchers.IO) {
+            val chosen = LocalModels.byId(effective)
+            if (chosen != null && ModelManager.isInstalled(ctx, chosen.id)) {
+                null
+            } else {
+                chosen?.id ?: LocalModels.recommended(ctx).id
+            }
+        } ?: return@LaunchedEffect
         if (!isUnmetered(ctx)) return@LaunchedEffect
-        val recommendedId = withContext(Dispatchers.IO) { LocalModels.recommended(ctx).id }
-        ModelManager.download(ctx, recommendedId)
+        ModelManager.download(ctx, targetId, manual = false)
     }
 
     LaunchedEffect(prefs.keepScreenOn, status) {
@@ -338,7 +429,10 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         if (micOk) launchCapture()
-        else toast(UiStrings.s122)
+        else if (isPermPermanentlyDenied(Manifest.permission.RECORD_AUDIO)) {
+            toast(UiText.permissionOpenSettings)
+            openAppSettings()
+        } else toast(UiStrings.s122)
     }
 
     fun start() {
@@ -348,7 +442,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             return
         }
         if (FileJob.state.value.active) {
-            toast(UiStrings.s365)
+            toast(UiText.stopTranscriptionToRecord)
             return
         }
         starting = true
@@ -392,18 +486,28 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                     tab = TAB_SETTINGS
                     return@launch
                 }
+                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) !=
+                        PackageManager.PERMISSION_GRANTED &&
+                    isPermPermanentlyDenied(Manifest.permission.RECORD_AUDIO)
+                ) {
+                    toast(UiText.permissionOpenSettings)
+                    openAppSettings()
+                    return@launch
+                }
                 val toAsk = mutableListOf<String>()
                 if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                     toAsk += Manifest.permission.RECORD_AUDIO
                 }
                 if (Build.VERSION.SDK_INT >= 33 &&
-                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+                    !isPermPermanentlyDenied(Manifest.permission.POST_NOTIFICATIONS)
                 ) {
                     toAsk += Manifest.permission.POST_NOTIFICATIONS
                 }
                 if (toAsk.isEmpty()) {
                     launchCapture()
                 } else {
+                    markPermRequested(toAsk)
                     runCatching { permissionLauncher.launch(toAsk.toTypedArray()) }
                         .onFailure { toast(it.message ?: UiStrings.s122) }
                 }
@@ -476,22 +580,28 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             toast(UiText.busyWaiting)
             return@rememberLauncherForActivityResult
         }
+        if (!id.notula.app.core.SessionGuard.tryEnterLocal()) {
+            customModelImporting.set(false)
+            toast(UiStrings.s108)
+            return@rememberLauncherForActivityResult
+        }
+        CustomModelImportState.importing.value = true
         val appCtx = ctx.applicationContext
         // Proses-level appScope: rotasi/destruksi UI tidak membatalkan atau
         // mereset flag impor saat salinan NonCancellable masih berjalan.
         NotulaApp.appScope.launch {
             val result = withContext(Dispatchers.IO) {
                 withContext(NonCancellable) {
+                    try {
                     runCatching {
-                        val dir = File(appCtx.filesDir, "models").apply { mkdirs() }
+                        // Ikuti lokasi penyimpanan model aktif (publik/external/
+                        // internal); SAF tetap memakai staging internal.
+                        val dir = id.notula.app.core.ModelPaths.root(appCtx).apply { mkdirs() }
                         val stamp = System.currentTimeMillis()
                         val tmp = File(dir, "custom-$stamp.bin.tmp")
                         val target = File(dir, "custom-$stamp.bin")
                         var committed = false
                         try {
-                            if (id.notula.app.core.SessionGuard.isBusy()) {
-                                error(UiStrings.s108)
-                            }
                             val sourceSize = runCatching {
                                 appCtx.contentResolver.query(
                                     uri,
@@ -543,10 +653,6 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                             if (tmp.length() < 1_000_000) error(UiStrings.s045)
                             if (!tmp.renameTo(target)) error(UiStrings.s087)
                             committed = true
-                            if (id.notula.app.core.SessionGuard.isBusy()) {
-                                runCatching { target.delete() }
-                                error(UiStrings.s108)
-                            }
                             dir.listFiles()?.forEach { old ->
                                 if (old != target &&
                                     (old.name.startsWith("custom-") &&
@@ -569,9 +675,13 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                             throw e
                         }
                     }
+                    } finally {
+                        id.notula.app.core.SessionGuard.exitLocal()
+                        customModelImporting.set(false)
+                        CustomModelImportState.importing.value = false
+                    }
                 }
             }
-            customModelImporting.set(false)
             withContext(Dispatchers.Main) {
                 result.onSuccess { toast(UiStrings.s195) }
                     .onFailure { e ->
@@ -602,9 +712,10 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 prefs = prefs,
                 permTick = permTick,
                 onRequestPermissions = { requestMissingPermissions() },
+                onRequestPermission = { perm -> requestPermission(perm) },
                 onOpenApps = { showApps = true },
                 onPickModel = { pickCustomModel() },
-                onDownloadModel = { id -> ModelManager.download(ctx, id) }
+                onDownloadModel = { id -> ModelManager.download(ctx, id, manual = true) }
             )
         } else {
         Column(Modifier.fillMaxSize()) {
@@ -625,13 +736,14 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                         onToggleOverlay = { toggleOverlay(autoStart = true) },
                         overlayActive = overlayActive,
                         onRequestPermissions = { requestMissingPermissions() },
+                        onRequestPermission = { perm -> requestPermission(perm) },
                         permTick = permTick,
 
                         onDownloadModel = {
                             if (id.notula.app.core.SessionGuard.isBusy() ||
                                 customModelImporting.get()
                             ) {
-                                toast(UiStrings.s365)
+                                toast(UiStrings.s366)
                             } else {
                                 scope.launch {
                                     val id = withContext(Dispatchers.IO) {
@@ -641,7 +753,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                                             LocalModels.recommended(ctx).id
                                         }
                                     }
-                                    ModelManager.download(ctx, id)
+                                    ModelManager.download(ctx, id, manual = true)
                                     tab = TAB_SETTINGS
                                 }
                             }
@@ -657,11 +769,13 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                         onOpenApps = { showApps = true },
                         onToggleOverlay = { toggleOverlay() },
                         onRequestPermissions = { requestMissingPermissions() },
+                        onRequestPermission = { perm -> requestPermission(perm) },
+                        permTick = permTick,
                         onOpenOverlay = { showOverlay = true },
                         overlayActive = overlayActive,
                         overlayPermitted = overlayPermitted,
                         onPickModel = { pickCustomModel() },
-                        onDownloadModel = { id -> ModelManager.download(ctx, id) },
+                        onDownloadModel = { id -> ModelManager.download(ctx, id, manual = true) },
                         onBack = { tab = TAB_LIVE }
                     )
                 }

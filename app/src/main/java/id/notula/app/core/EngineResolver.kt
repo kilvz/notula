@@ -3,6 +3,7 @@ package id.notula.app.core
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.speech.SpeechRecognizer
 import id.notula.app.stt.QwenManager
 
@@ -27,10 +28,17 @@ object EngineResolver {
         caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }.getOrDefault(false)
 
+    /** Android 12+ dengan recognizer on-device yang benar-benar offline. */
+    fun isAndroidOnDeviceAvailable(context: Context): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && runCatching {
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        }.getOrDefault(false)
+
     fun resolve(context: Context, prefs: Prefs): Choice {
         val localReady = localPath(context, prefs) != null
         val androidReady = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }
             .getOrDefault(false)
+        val androidOnDeviceReady = isAndroidOnDeviceAvailable(context)
         val micOnly = prefs.mode == CaptureMode.MIC
         val online = hasNetwork(context)
 
@@ -46,7 +54,9 @@ object EngineResolver {
                 Engine.LOCAL,
                 UiText.engineNotAvailableLocal(UiText.engineTitle(from))
             )
-            micOnly && androidReady -> Choice(
+            // Otomatis ke Android hanya bila recognizer on-device tersedia:
+            // fallback dari LOCAL/QWEN tidak boleh diam-diam memakai cloud.
+            micOnly && androidOnDeviceReady -> Choice(
                 Engine.ANDROID,
                 UiText.engineNotAvailableAndroid(UiText.engineTitle(from))
             )
@@ -76,21 +86,18 @@ object EngineResolver {
 
     /** Path model lokal yang siap dipakai (mengikuti autoModel/bestModelId). */
     fun localPath(context: Context, prefs: Prefs): String? {
-        if (prefs.localModelId == "custom") {
+        // Satu sumber kebenaran dengan pipeline: menghormati corruptModels /
+        // rejectedModels, validasi berkas kustom, RAM, dan fallback ke model
+        // terpasang lain yang masih muat sebelum menyatakan lokal tidak siap.
+        val choice = MemoryGuard.resolveLocalModel(context, prefs) ?: return null
+        if (choice.id == "custom") {
             return prefs.customModelPath?.takeIf {
                 java.io.File(it).let { f -> f.isFile && f.length() > 0 }
             }
         }
-        fun resolveId(id: String): String? {
-            if (id.isBlank() || id == "custom") return null
-            if (prefs.corruptModels.contains(id) || prefs.rejectedModels.contains(id)) return null
-            if (!LocalModels.isInstalled(context, id)) return null
-            return if (ModelPaths.isSafMode()) "saf://$id"
-            else LocalModels.fileFor(context, id)?.absolutePath
-        }
-        if (prefs.autoModel) {
-            prefs.bestModelId?.let { resolveId(it) }?.let { return it }
-        }
-        return resolveId(prefs.localModelId)
+        if (choice.id.isBlank() || choice.id == "custom") return null
+        if (!LocalModels.isInstalled(context, choice.id)) return null
+        return if (ModelPaths.isSafMode()) "saf://${choice.id}"
+        else LocalModels.fileFor(context, choice.id)?.absolutePath
     }
 }

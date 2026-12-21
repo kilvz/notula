@@ -59,7 +59,7 @@ class VoiceStore(context: Context) {
     private val bakFile = File(file.parentFile, file.name + ".bak")
 
     private val mutex = Mutex()
-    private var loaded = false
+    @Volatile private var loaded = false
     private var preserveCorrupt = false
 
     private val _profiles = MutableStateFlow<List<VoiceProfile>>(emptyList())
@@ -71,6 +71,7 @@ class VoiceStore(context: Context) {
 
     /** Muat sekali; juga dipanggil sebelum mutasi agar load() yang belum
      *  selesai tidak pernah menimpa profil tersimpan dengan daftar kosong. */
+    @Synchronized
     private fun ensureLoadedLocked() {
         if (loaded) return
         loaded = true
@@ -134,6 +135,7 @@ class VoiceStore(context: Context) {
         threshold: Float = MATCH_THRESHOLD,
         genderHint: String? = null
     ): VoiceProfile? {
+        ensureLoadedLocked()
         val g = normalizeGender(genderHint)
         var best: VoiceProfile? = null
         var bestEffective = threshold
@@ -154,14 +156,20 @@ class VoiceStore(context: Context) {
     }
 
     /** Skor profil terbaik untuk embedding (diagnostik/pencocokan lembut). */
-    fun bestScore(emb: FloatArray): Float =
-        _profiles.value.maxOfOrNull { cosine(emb, it.emb) } ?: 0f
+    fun bestScore(emb: FloatArray): Float {
+        ensureLoadedLocked()
+        return _profiles.value.maxOfOrNull { cosine(emb, it.emb) } ?: 0f
+    }
 
-    fun byName(name: String): VoiceProfile? =
-        _profiles.value.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+    fun byName(name: String): VoiceProfile? {
+        ensureLoadedLocked()
+        return _profiles.value.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+    }
 
-    fun byId(id: String): VoiceProfile? =
-        _profiles.value.firstOrNull { it.id == id }
+    fun byId(id: String): VoiceProfile? {
+        ensureLoadedLocked()
+        return _profiles.value.firstOrNull { it.id == id }
+    }
 
     /**
      * Tambahkan sampel ke profil dengan nama tersebut (atau buat baru).
@@ -434,6 +442,8 @@ class VoiceStore(context: Context) {
             }
             return true
         } catch (e: Exception) {
+            runCatching { tmpFile.delete() }
+            runCatching { File(file.parentFile, bakFile.name + ".tmp").delete() }
             debugLog("VoiceStore") { "persist gagal: ${e.message}" }
             return false
         }
