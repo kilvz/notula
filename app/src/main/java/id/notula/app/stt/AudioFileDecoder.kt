@@ -34,7 +34,7 @@ object AudioFileDecoder {
         fun add(src: ShortArray, count: Int) {
             require(count >= 0 && count <= src.size)
             // Guard overflow + batas anti-OOM sebelum alokasi apa pun.
-            if (count > MAX_SAMPLES - size) error("Audio terlalu panjang (maks 1 jam)")
+            if (count > MAX_SAMPLES - size) error(UiText.audioTooLong)
             val needed = size + count
             if (needed > data.size) {
                 val doubled = data.size.toLong() * 2L
@@ -153,7 +153,7 @@ object AudioFileDecoder {
                 val durationUs = runCatching { format.getLong(MediaFormat.KEY_DURATION) }
                     .getOrDefault(0L)
                 if (durationUs > MAX_DURATION_MS * 1000L) {
-                    error("Audio terlalu panjang (maks 1 jam)")
+                    error(UiText.audioTooLong)
                 }
             }
 
@@ -181,7 +181,7 @@ object AudioFileDecoder {
                 if (isCancelled()) error(UiText.cancelled)
                 guard++
                 if (guard > 2_000_000 || SystemClock.elapsedRealtime() > deadline) {
-                    error("Decode audio terlalu lama")
+                    error(UiText.audioDecodeTooSlow)
                 }
 
                 if (!inputDone) {
@@ -243,7 +243,7 @@ object AudioFileDecoder {
             resampler.flush()
 
             val pcm = collector.toArray()
-            if (pcm.size < 1600) error("Audio terlalu pendek")
+            if (pcm.size < 1600) error(UiText.audioTooShort)
             return pcm
         } finally {
             // Codec selalu stop+release (dulu bocor pada setiap exception

@@ -1,5 +1,7 @@
 package id.notula.app.core
 
+import java.util.Locale
+
 /** Engine transkripsi yang tersedia. */
 enum class Engine(
     val title: String,
@@ -96,7 +98,7 @@ enum class Engine(
     );
 
     /** Nama model default, bisa ditimpa di pengaturan. */
-    val key: String get() = name.lowercase()
+    val key: String get() = name.lowercase(Locale.ROOT)
 
     /** Model display name. */
     fun displayModel(model: String): String = model

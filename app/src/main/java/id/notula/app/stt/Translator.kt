@@ -6,17 +6,14 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
 import id.notula.app.core.Prefs
-import com.google.mlkit.nl.translate.TranslateLanguage as MLTranslateLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import java.net.URLEncoder
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -33,10 +30,17 @@ object Translator {
             .build()
     )
 
-    private val cache = LinkedHashMap<String, com.google.mlkit.nl.translate.Translator>()
+    private class CachedTranslator(val client: com.google.mlkit.nl.translate.Translator) {
+        var activeCalls = 0
+        var pendingClose = false
+        var evicted = false
+    }
+
+    // true = accessOrder LRU.
+    private val cache = LinkedHashMap<String, CachedTranslator>(16, 0.75f, true)
     private const val CACHE_LIMIT = 6
 
-    private val http = OkHttpClient.Builder()
+    private val http = Http.client.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .build()
@@ -60,31 +64,60 @@ object Translator {
     /** Tutup semua client ML Kit yang di-cache (mis. saat aplikasi keluar). */
     fun close() {
         synchronized(cache) {
-            cache.values.forEach { runCatching { it.close() } }
+            for (h in cache.values) {
+                h.evicted = true
+                if (h.activeCalls <= 0) {
+                    h.pendingClose = false
+                    runCatching { h.client.close() }
+                } else {
+                    h.pendingClose = true
+                }
+            }
             cache.clear()
         }
     }
 
-    private fun cachedTranslator(
-        key: String,
-        source: String,
-        target: String
-    ): com.google.mlkit.nl.translate.Translator = synchronized(cache) {
-        cache[key]?.let { return it }
-        if (cache.size >= CACHE_LIMIT) {
-            val oldest = cache.entries.iterator()
-            if (oldest.hasNext()) {
-                val e = oldest.next()
-                oldest.remove()
-                runCatching { e.value.close() }
+    private fun acquireTranslator(key: String, source: String, target: String): CachedTranslator =
+        synchronized(cache) {
+            var h = cache[key]
+            if (h == null) {
+                h = CachedTranslator(
+                    Translation.getClient(
+                        TranslatorOptions.Builder()
+                            .setSourceLanguage(source)
+                            .setTargetLanguage(target)
+                            .build()
+                    )
+                )
+                cache[key] = h
+                // Evict least-recently-used entries di atas batas.
+                while (cache.size > CACHE_LIMIT) {
+                    val it = cache.entries.iterator()
+                    if (!it.hasNext()) break
+                    val oldest = it.next()
+                    if (oldest.key == key) break
+                    it.remove()
+                    val old = oldest.value
+                    old.evicted = true
+                    if (old.activeCalls <= 0) {
+                        runCatching { old.client.close() }
+                    } else {
+                        old.pendingClose = true
+                    }
+                }
+            }
+            h.activeCalls++
+            h
+        }
+
+    private fun releaseTranslator(h: CachedTranslator) {
+        synchronized(cache) {
+            h.activeCalls = (h.activeCalls - 1).coerceAtLeast(0)
+            if (h.activeCalls == 0 && (h.pendingClose || h.evicted)) {
+                h.pendingClose = false
+                runCatching { h.client.close() }
             }
         }
-        Translation.getClient(
-            TranslatorOptions.Builder()
-                .setSourceLanguage(source)
-                .setTargetLanguage(target)
-                .build()
-        ).also { cache[key] = it }
     }
 
     fun needsTranslation(text: String, prefs: Prefs): Boolean {
@@ -116,25 +149,45 @@ object Translator {
         }
     }
 
-    /** Pecah teks panjang untuk GET agar tidak kena HTTP 414 URI Too Long. */
+    /** Pecah teks panjang untuk GET di batas kata/kalimat, aman surrogate pair. */
     private fun splitForGet(text: String): List<String> {
         if (text.length <= 200) return listOf(text)
         val out = ArrayList<String>()
-        val sb = StringBuilder()
-        fun flush() {
-            if (sb.isNotEmpty()) {
-                out += sb.toString()
-                sb.clear()
+        var start = 0
+        while (start < text.length) {
+            var end = minOf(start + 200, text.length)
+            if (end < text.length) {
+                // Jangan memotong di tengah pasangan surrogate.
+                if (end > start + 1 && Character.isHighSurrogate(text[end - 1]) &&
+                    Character.isLowSurrogate(text[end])
+                ) {
+                    end--
+                }
+                // Utamakan batas kalimat lalu spasi sebelum batas 200.
+                var cut = -1
+                for (i in end - 1 downTo start + 1) {
+                    val c = text[i]
+                    if (c == '.' || c == '!' || c == '?' || c == '\n' ||
+                        c == '。' || c == '！' || c == '？'
+                    ) {
+                        cut = i + 1
+                        break
+                    }
+                }
+                if (cut < 0) {
+                    for (i in end - 1 downTo start + 1) {
+                        if (text[i].isWhitespace()) {
+                            cut = i + 1
+                            break
+                        }
+                    }
+                }
+                if (cut > start) end = cut
             }
+            if (end <= start) end = minOf(start + 1, text.length)
+            out += text.substring(start, end)
+            start = end
         }
-        for (ch in text) {
-            if (sb.length >= 200) flush()
-            sb.append(ch)
-            if (ch == '.' || ch == '!' || ch == '?' || ch == '\n' || ch == '。' || ch == '！' || ch == '？') {
-                flush()
-            }
-        }
-        flush()
         return out
     }
 
@@ -171,8 +224,9 @@ object Translator {
                     val sb = StringBuilder()
                     for (i in 0 until segs.length()) {
                         val seg = segs.optJSONArray(i) ?: continue
+                        if (seg.isNull(0)) continue
                         val part = seg.optString(0)
-                        if (part.isNotEmpty()) sb.append(part)
+                        if (part.isNotEmpty() && part != "null") sb.append(part)
                     }
                     sb.toString().trim().takeIf { it.isNotBlank() }
                 }
@@ -190,18 +244,31 @@ object Translator {
         // aksara bersama (Cyrillic/Arabic/Devanagari/Han) pakai ML Kit ID,
         // dengan heuristik aksara hanya sebagai cadangan bila ML Kit gagal.
         val scriptTag = guessScriptLanguage(text)
-        val detected = detectLanguage(text)
+        // Jalankan ML Kit Language ID hanya bila aksara khas belum menentukan
+        // bahasa; error/timeout Language ID jangan menggagalkan terjemahan.
+        val detected = if (scriptTag != null) null else try {
+            detectLanguage(text)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            debugLog("Translator") { "detectLanguage gagal: ${t.message}" }
+            null
+        }
         val sourceTag = scriptTag ?: detected ?: fallbackScriptLanguage(text) ?: return null
         val source = TranslateLanguage.fromLanguageTag(sourceTag) ?: return null
         if (source == target) return text
 
         val key = "$source>$target"
-        val translator = cachedTranslator(key, source, target)
-        // Unduh model sekali saja; setelah itu berjalan offline.
-        val conditions = com.google.mlkit.common.model.DownloadConditions.Builder().build()
-        translator.downloadModelIfNeeded(conditions).await()
-        val result = translator.translate(text).await()
-        return result.trim()
+        val holder = acquireTranslator(key, source, target)
+        try {
+            // Unduh model sekali saja; setelah itu berjalan offline.
+            val conditions = com.google.mlkit.common.model.DownloadConditions.Builder().build()
+            holder.client.downloadModelIfNeeded(conditions).await()
+            val result = holder.client.translate(text).await()
+            return result.trim()
+        } finally {
+            releaseTranslator(holder)
+        }
     }
 
     private fun guessScriptLanguage(text: String): String? {

@@ -63,8 +63,7 @@ class OfflineSpeechDenoiser(
         check(it != 0L) { "OfflineSpeechDenoiser already released" }
     }
 
-    @Synchronized
-    protected fun finalize() {
+    protected fun finalize() = synchronized(lock) {
         val p = ptr
         if (p != 0L) {
             ptr = 0

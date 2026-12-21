@@ -23,6 +23,10 @@ class VadSegmenter(
     private val ready = ArrayDeque<ShortArray>()
 
     private var noiseFloor = 0.006f
+    // Rolling minimum RMS (~2.5 dtk) untuk menaikkan noiseFloor saat derau
+    // latar berkelanjutan tetap voiced.
+    private var noiseWindowMin = Float.MAX_VALUE
+    private var noiseWindowSamples = 0L
 
     private var silenceRunSamples = 0L
     @Volatile private var speechSamples = 0L
@@ -50,6 +54,8 @@ class VadSegmenter(
         speechSamples = 0
         level = 0f
         instantLevel = 0f
+        noiseWindowMin = Float.MAX_VALUE
+        noiseWindowSamples = 0L
     }
 
     /** Masukkan potongan PCM 16 kHz (boleh beberapa ms). Kembalikan segmen selesai. */
@@ -80,6 +86,20 @@ class VadSegmenter(
         val voiced = rms > threshold
 
         if (voiced) {
+            // Derau latar yang stabil dapat membuat semua frame voiced saat
+            // noiseFloor terlalu rendah; rolling minimum perlahan menaikkan
+            // noiseFloor agar tidak mengeluarkan segmen derau tanpa henti.
+            noiseWindowMin = minOf(noiseWindowMin, rms)
+            noiseWindowSamples += chunk.size
+            val windowSamples = (rate * 2.5f).toLong().coerceAtLeast(1L)
+            if (noiseWindowSamples >= windowSamples) {
+                if (noiseWindowMin > noiseFloor) {
+                    noiseFloor = (noiseFloor * 0.75f + noiseWindowMin * 0.25f)
+                        .coerceIn(0.0015f, 0.05f)
+                }
+                noiseWindowMin = Float.MAX_VALUE
+                noiseWindowSamples = 0L
+            }
             if (speechSamples == 0L) len = 0
             append(chunk)
             silenceRunSamples = 0
@@ -110,6 +130,18 @@ class VadSegmenter(
             return null
         }
         return finish()
+    }
+
+    /** Kuras SEMUA segmen tertunda + segmen terakhir yang masih di buffer. */
+    fun flushAll(): List<ShortArray> {
+        val out = ArrayList<ShortArray>()
+        while (ready.isNotEmpty()) out += ready.removeFirst()
+        if (speechSamples >= minSpeechSamples && len > 0) {
+            finish()?.let { out += it }
+        } else {
+            resetSegment()
+        }
+        return out
     }
 
     private fun append(chunk: ShortArray) {

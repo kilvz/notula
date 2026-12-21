@@ -12,4 +12,10 @@ class DenoisedAudio(
         samples: FloatArray,
         sampleRate: Int
     ): Boolean
+
+    companion object {
+        init {
+            System.loadLibrary("sherpa-onnx-jni")
+        }
+    }
 }

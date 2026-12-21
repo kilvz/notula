@@ -59,13 +59,14 @@ class SessionDiarizerTest {
     fun clusterCountIsCapped() {
         val d = SessionDiarizer(0.42f)
         val ids = HashSet<String>()
-        // 40 arah berbeda (sudut makin besar) -> tidak boleh melebihi MAX_CLUSTERS
-        for (i in 0 until 40) {
-            val angle = i * 0.02f
-            val emb = floatArrayOf(kotlin.math.cos(angle), kotlin.math.sin(angle))
-            d.assign(guess(emb, if (i % 2 == 0) "M" else "W")).profileId?.let { ids += it }
+        val n = SessionDiarizer.MAX_CLUSTERS + 10
+        // Vektor one-hot ortogonal (cosine 0 < 0.42) memaksa klaster baru
+        // sampai batas, lalu sisanya dipaksa menempel ke klaster anonim.
+        for (i in 0 until n) {
+            val emb = FloatArray(n) { j -> if (j == i) 1f else 0f }
+            d.assign(guess(emb, "M")).profileId?.let { ids += it }
         }
-        assertTrue("clusters=${ids.size} exceeds cap", ids.size <= SessionDiarizer.MAX_CLUSTERS)
+        assertEquals(SessionDiarizer.MAX_CLUSTERS, ids.size)
     }
 
     @Test

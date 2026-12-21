@@ -46,27 +46,27 @@ class DownloadService : Service() {
         private const val KIND_WHISPER = "whisper"
         private const val KIND_QWEN = "qwen"
 
-        fun startWhisper(context: Context, id: String) {
+        fun startWhisper(context: Context, id: String): Boolean {
             val i = Intent(context, DownloadService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_KIND, KIND_WHISPER)
                 putExtra(EXTRA_ID, id)
             }
-            runCatching {
+            return runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i)
                 else context.startService(i)
-            }
+            }.isSuccess
         }
 
-        fun startQwen(context: Context) {
+        fun startQwen(context: Context): Boolean {
             val i = Intent(context, DownloadService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_KIND, KIND_QWEN)
             }
-            runCatching {
+            return runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i)
                 else context.startService(i)
-            }
+            }.isSuccess
         }
     }
 
@@ -74,6 +74,7 @@ class DownloadService : Service() {
     @Volatile private var job: Job? = null
     @Volatile private var active = false
     @Volatile private var lastNotif: Notification? = null
+    @Volatile private var latestStartId = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -84,6 +85,7 @@ class DownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         if (intent?.action == ACTION_CANCEL) {
             // Batalkan job + unduhan HTTP-nya, lepas foreground, berhenti.
             active = false
@@ -156,7 +158,7 @@ class DownloadService : Service() {
                 postDoneNotification(0f, err ?: UiText.downloadFailedTap)
             }
             ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf(startId)
+            stopSelf(latestStartId)
         }
         return START_NOT_STICKY
     }

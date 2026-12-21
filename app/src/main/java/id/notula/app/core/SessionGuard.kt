@@ -5,7 +5,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Apakah ada sesi transkripsi/berkas atau tugas model eksklusif yang berjalan. */
 object SessionGuard {
-    private val lock = Any()
+    /** Kunci bersama dengan SessionBus.start/tryStart/stop (anti-TOCTOU). */
+    internal val gate = Any()
     private val localTasks = AtomicInteger(0)
 
     /** Versi murni untuk unit test. */
@@ -13,12 +14,12 @@ object SessionGuard {
         status == CaptureStatus.RUNNING || status == CaptureStatus.STARTING ||
             status == CaptureStatus.STOPPING || fileJobActive
 
-    fun isBusy(): Boolean = synchronized(lock) {
+    fun isBusy(): Boolean = synchronized(gate) {
         localTasks.get() > 0 || isBusy(SessionBus.status.value, FileJob.state.value.active)
     }
 
     /** Daftarkan tugas model eksklusif (benchmark/tuner/unduh model). */
-    fun tryEnterLocal(): Boolean = synchronized(lock) {
+    fun tryEnterLocal(): Boolean = synchronized(gate) {
         if (localTasks.get() > 0 || isBusy(SessionBus.status.value, FileJob.state.value.active)) {
             false
         } else {
@@ -27,7 +28,7 @@ object SessionGuard {
         }
     }
 
-    fun exitLocal() = synchronized(lock) {
+    fun exitLocal() = synchronized(gate) {
         localTasks.updateAndGet { if (it > 0) it - 1 else 0 }
     }
 

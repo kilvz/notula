@@ -135,9 +135,7 @@ class OverlayService : Service() {
         }
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         prefs = History.prefs.prefs
-        panelWidthPx = if (prefs.overlayWidth in dp(200)..maxPanelWidthPx())
-            prefs.overlayWidth else dp(300)
-        panelHeightPx = if (prefs.overlayHeight > dp(70)) prefs.overlayHeight else 0
+        clampPanelSize()
 
         if (!build()) {
             OverlayState.active.value = false
@@ -149,8 +147,8 @@ class OverlayService : Service() {
 
         scope.launch {
             combine(
-                SessionBus.lines, SessionBus.interim, SessionBus.status
-            ) { a, b, c -> listOf(a, b, c) }
+                SessionBus.lines, SessionBus.interim, SessionBus.status, SessionBus.statusText
+            ) { a, b, c, d -> listOf(a, b, c, d) }
                 .collect { runCatching { render() } }
         }
         scope.launch {
@@ -471,15 +469,8 @@ class OverlayService : Service() {
         val card = panel ?: return
         val p = params ?: return
         expanded = true
-        // pastikan panel tidak keluar layar
-        val metrics = resources.displayMetrics
-        if (p.x + panelWidthPx > metrics.widthPixels - dp(8)) {
-            p.x = (metrics.widthPixels - panelWidthPx - dp(8)).coerceAtLeast(dp(4))
-        }
-        val estH = if (panelHeightPx > 0) panelHeightPx else card.height
-        if (estH > 0 && p.y + estH + dp(56) > metrics.heightPixels) {
-            p.y = (metrics.heightPixels - estH - dp(56)).coerceAtLeast(dp(4))
-        }
+        clampExpandedPosition(p, card)
+        runCatching { wm.updateViewLayout(root, p) }
         layoutPanel()
 
         card.visibility = View.VISIBLE
@@ -516,6 +507,21 @@ class OverlayService : Service() {
     private fun savePosition() {
         val p = params ?: return
         History.prefs.update { it.copy(overlayX = p.x, overlayY = p.y) }
+    }
+
+    private fun clampExpandedPosition(p: WindowManager.LayoutParams, card: LinearLayout) {
+        val metrics = resources.displayMetrics
+        if (p.x + panelWidthPx > metrics.widthPixels - dp(8)) {
+            p.x = (metrics.widthPixels - panelWidthPx - dp(8)).coerceAtLeast(dp(4))
+        }
+        // Saat pertama kali dibuka, card.height masih 0 (belum diukur): pakai
+        // perkiraan tinggi berdasarkan font/baris agar panel tidak keluar layar.
+        val lineH = captionLineHeightPx().coerceAtLeast(dp(18).toFloat())
+        val estimated = dp(72) + (lineH * prefs.overlayLines.coerceIn(1, 6)).toInt()
+        val estH = if (panelHeightPx > 0) panelHeightPx else maxOf(card.height, estimated)
+        if (estH > 0 && p.y + estH + dp(56) > metrics.heightPixels) {
+            p.y = (metrics.heightPixels - estH - dp(56)).coerceAtLeast(dp(4))
+        }
     }
 
     private fun captionLineHeightPx(): Float {
@@ -575,6 +581,15 @@ class OverlayService : Service() {
         pendingLayout?.let { sv.removeCallbacks(it) }
         val r = Runnable {
             if (panelHeightPx <= 0) layoutPanel()
+            if (expanded) {
+                params?.let { p ->
+                    val h = card.height
+                    if (h > 0 && p.y + h + dp(56) > resources.displayMetrics.heightPixels) {
+                        p.y = (resources.displayMetrics.heightPixels - h - dp(56)).coerceAtLeast(dp(4))
+                        runCatching { wm.updateViewLayout(root, p) }
+                    }
+                }
+            }
             sv.post {
                 when {
                     toTop -> sv.scrollTo(0, 0)
@@ -777,10 +792,7 @@ class OverlayService : Service() {
     private fun applyStyle() {
         val caption = captionView ?: return
         // Ukuran dari Pengaturan diterapkan ke overlay yang sedang terbuka.
-        panelWidthPx = if (prefs.overlayWidth in dp(200)..maxPanelWidthPx()) {
-            prefs.overlayWidth
-        } else dp(300)
-        panelHeightPx = if (prefs.overlayHeight > dp(70)) prefs.overlayHeight else 0
+        clampPanelSize()
         (panel?.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
             lp.width = panelWidthPx
             panel?.layoutParams = lp
@@ -934,6 +946,22 @@ class OverlayService : Service() {
 
     private fun maxPanelWidthPx(): Int =
         (resources.displayMetrics.widthPixels - dp(24)).coerceAtLeast(dp(200))
+
+    private fun maxPanelHeightPx(): Int =
+        (resources.displayMetrics.heightPixels - dp(72)).coerceAtLeast(dp(72))
+
+    private fun clampPanelSize() {
+        val maxW = maxPanelWidthPx()
+        val maxH = maxPanelHeightPx()
+        panelWidthPx = if (prefs.overlayWidth > 0) {
+            prefs.overlayWidth.coerceIn(dp(200), maxW)
+        } else {
+            dp(300).coerceAtMost(maxW)
+        }
+        panelHeightPx = if (prefs.overlayHeight > dp(70)) {
+            prefs.overlayHeight.coerceAtMost(maxH)
+        } else 0
+    }
 
     override fun onDestroy() {
         OverlayState.active.value = false

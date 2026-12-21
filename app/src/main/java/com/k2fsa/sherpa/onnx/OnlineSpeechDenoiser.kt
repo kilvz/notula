@@ -28,8 +28,7 @@ class OnlineSpeechDenoiser(
         check(it != 0L) { "OnlineSpeechDenoiser already released" }
     }
 
-    @Synchronized
-    protected fun finalize() {
+    protected fun finalize() = synchronized(lock) {
         val p = ptr
         if (p != 0L) {
             ptr = 0

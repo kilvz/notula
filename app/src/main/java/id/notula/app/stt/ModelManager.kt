@@ -70,6 +70,7 @@ object ModelManager {
      */
     fun isInstalled(ctx: Context, id: String): Boolean {
         val model = LocalModels.byId(id) ?: return false
+        if (model.sha256.isBlank()) return false
         if (History.prefs.prefs.corruptModels.contains(id)) return false
         if (ModelPaths.isSafMode()) {
             val len = ModelPaths.safLength(ctx, model.file)
@@ -90,7 +91,14 @@ object ModelManager {
     }
 
     fun download(ctx: Context, id: String) {
-        DownloadService.startWhisper(ctx, id)
+        if (!DownloadService.startWhisper(ctx, id)) {
+            _progress.value = Progress(
+                active = false, modelId = id,
+                error = if (UiStrings.isEnglish)
+                    "Could not start background download — try again from the app"
+                else "Tidak bisa memulai unduhan latar — coba lagi dari aplikasi"
+            )
+        }
     }
 
     private enum class Check { OK, BAD, IO_ERROR, MISSING }
@@ -114,13 +122,25 @@ object ModelManager {
     }
 
     /** Unduh dan tunggu sampai selesai (dipakai auto-tuner). */
-    suspend fun downloadNow(ctx: Context, id: String, manual: Boolean = false): Boolean =
-        withContext(Dispatchers.IO) {
-            // Epoch ditangkap SEBELUM menunggu lock: cancel() yang datang saat
-            // unduhan ini antre tidak boleh tertimpa reset di dalam lock.
-            val epoch = cancelEpoch.get()
-            lock.withLock { downloadLocked(ctx, id, manual, epoch) }
+    suspend fun downloadNow(
+        ctx: Context,
+        id: String,
+        manual: Boolean = false,
+        alreadyGuarded: Boolean = false
+    ): Boolean = withContext(Dispatchers.IO) {
+        // Epoch ditangkap SEBELUM menunggu lock: cancel() yang datang saat
+        // unduhan ini antre tidak boleh tertimpa reset di dalam lock.
+        val epoch = cancelEpoch.get()
+        if (!alreadyGuarded && !SessionGuard.tryEnterLocal()) {
+            _progress.value = Progress(active = false, modelId = id, error = UiStrings.s366)
+            return@withContext false
         }
+        try {
+            lock.withLock { downloadLocked(ctx, id, manual, epoch) }
+        } finally {
+            if (!alreadyGuarded) SessionGuard.exitLocal()
+        }
+    }
 
     private suspend fun downloadLocked(
         ctx: Context,
@@ -134,8 +154,8 @@ object ModelManager {
             _progress.value = Progress(active = false, modelId = id, error = UiText.cancelled)
             return false
         }
-        if (SessionGuard.isBusy()) {
-            _progress.value = Progress(active = false, modelId = id, error = UiStrings.s366)
+        if (model.sha256.isBlank()) {
+            _progress.value = Progress(active = false, modelId = id, error = UiText.downloadFailed)
             return false
         }
         val target = LocalModels.fileFor(ctx, id) ?: return false
@@ -178,15 +198,17 @@ object ModelManager {
                 }
             }
             if (corrupt) {
-                // Pembersihan model korup hanya di jalur unduh ulang (bukan
-                // lagi efek samping hasPartial()). Flag corrupt dibersihkan
-                // setelah unduhan sukses, bukan sebelumnya.
+                // Bersihkan hanya berkas yang benar-benar rusak; staging lokal
+                // yang sudah cocok ukuran+SHA-256 dipertahankan agar retry
+                // setelah gagal copyToSaf tidak mengunduh ulang ratusan MB.
                 if (ModelPaths.isSafMode()) ModelPaths.deleteSaf(ctx, model.file)
-                runCatching { target.delete() }
+                val localOk = target.isFile && target.length() == model.bytes &&
+                    ModelPaths.fileMatchesSha(target, model.sha256)
+                if (!localOk) runCatching { target.delete() }
                 runCatching { part.delete() }
             }
             if (ModelPaths.isSafMode() && target.isFile && target.length() == model.bytes &&
-                (model.sha256.isBlank() || ModelPaths.fileMatchesSha(target, model.sha256))
+                model.sha256.isNotBlank() && ModelPaths.fileMatchesSha(target, model.sha256)
             ) {
                 // Salinan staging lokal sudah terverifikasi: jangan unduh ulang
                 // hanya karena salin ke SAF sebelumnya gagal.
@@ -373,18 +395,25 @@ object ModelManager {
         }
     }
 
-    suspend fun delete(ctx: Context, id: String) = withContext(Dispatchers.IO) {
-        // Jangan hapus berkas model saat sesi memakainya (crash native),
-        // dan jangan pernah blokir UI thread dengan I/O/SAF.
-        if (SessionGuard.isBusy()) return@withContext
-        val appCtx = ctx.applicationContext
-        // Hanya batalkan unduhan bila yang aktif adalah model ini.
-        val p = _progress.value
-        if (p.active && p.modelId == id) cancel()
-        lock.withLock {
-            if (!SessionGuard.isBusy()) deleteLocked(appCtx, id)
+    suspend fun delete(ctx: Context, id: String, alreadyGuarded: Boolean = false) =
+        withContext(Dispatchers.IO) {
+            // Jangan hapus berkas model saat sesi memakainya (crash native).
+            if (!alreadyGuarded && !SessionGuard.tryEnterLocal()) return@withContext
+            try {
+                val appCtx = ctx.applicationContext
+                // Hanya batalkan unduhan bila yang aktif adalah model ini.
+                val p = _progress.value
+                if (p.active && p.modelId == id) cancel()
+                lock.withLock {
+                    if (alreadyGuarded || SessionGuard.isBusy()) {
+                        // token kita sendiri membuat isBusy true; sudah aman.
+                        deleteLocked(appCtx, id)
+                    }
+                }
+            } finally {
+                if (!alreadyGuarded) SessionGuard.exitLocal()
+            }
         }
-    }
 
     private fun deleteLocked(ctx: Context, id: String) {
         val model = LocalModels.byId(id) ?: return

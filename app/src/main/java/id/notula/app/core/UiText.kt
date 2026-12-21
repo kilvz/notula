@@ -654,6 +654,34 @@ object UiText {
     fun httpDownloadFailed(code: Int): String =
         t("Download failed (HTTP $code)", "Unduhan gagal (HTTP $code)")
     val emptyResponse: String get() = t("Empty response", "Respons kosong")
+    val audioTooLong: String get() = t(
+        "Audio is too long (max 1 hour)", "Audio terlalu panjang (maks 1 jam)"
+    )
+    val audioDecodeTooSlow: String get() = t(
+        "Audio decoding took too long", "Decode audio terlalu lama"
+    )
+    val audioTooShort: String get() = t("Audio is too short", "Audio terlalu pendek")
+    val apiKeyInvalidChars: String get() = t(
+        "API key contains invalid characters (spaces/control). Paste it again.",
+        "API key berisi karakter tidak valid (spasi/kontrol). Tempel ulang."
+    )
+    val cloudBadResponse: String get() = t(
+        "The provider returned an unexpected response.", "Penyedia mengembalikan respons tak terduga."
+    )
+    val androidUnavailableTitle: String get() = t(
+        "Android speech recognition unavailable", "Pengenalan suara Android tidak tersedia"
+    )
+    val androidUnavailable: String get() = t(
+        "This device has no system speech-recognition service. Choose another engine.",
+        "Perangkat ini tidak punya layanan pengenalan suara sistem. Pilih mesin lain."
+    )
+    val customUrlInvalidTitle: String get() = t(
+        "Custom server URL is invalid", "URL server kustom tidak valid"
+    )
+    val customUrlInvalid: String get() = t(
+        "Enter a valid HTTPS Base URL (HTTP only for localhost/127.0.0.1) in Settings.",
+        "Isi Base URL HTTPS yang valid (HTTP hanya untuk localhost/127.0.0.1) di Pengaturan."
+    )
     val modelFileIncomplete: String get() = t("Model file is incomplete", "Berkas model tidak lengkap")
     val checksumMismatch: String get() = t(
         "Checksum mismatch — file is corrupt, download again.",

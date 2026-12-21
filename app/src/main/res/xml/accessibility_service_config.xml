@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Hanya deteksi paket foreground: tanpa konten jendela, tanpa flag/event ekstra. -->
-<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged"
-    android:accessibilityFeedbackType="feedbackGeneric"
-    android:canRetrieveWindowContent="false"
-    android:description="@string/accessibility_desc"
-    android:notificationTimeout="150"
-    android:settingsActivity="id.notula.app.MainActivity" />

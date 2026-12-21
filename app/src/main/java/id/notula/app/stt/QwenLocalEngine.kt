@@ -41,7 +41,7 @@ class QwenLocalEngine(
     private var floatBuf = FloatArray(0)
 
     /** Muat model di awal sesi supaya ucapan pertama tidak menunggu loading. */
-    override suspend fun warmUp() = withContext(Dispatchers.Default) {
+    override suspend fun warmUp() = withContext(Dispatchers.IO) {
         try {
             mutex.withLock {
                 if (closed) return@withLock
@@ -54,12 +54,24 @@ class QwenLocalEngine(
         }
     }
 
-    override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
-        withContext(Dispatchers.Default) {
-            if (samples.isEmpty() || sampleRate <= 0) return@withContext ""
+    override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String {
+        if (samples.isEmpty() || sampleRate <= 0) return ""
+        // Muat model ~987 MB di Dispatchers.IO, bukan di CPU-pool Default.
+        if (recognizer == null && !closed) {
+            withContext(Dispatchers.IO) {
+                try {
+                    mutex.withLock {
+                        if (!closed && recognizer == null) build()
+                    }
+                } finally {
+                    freeIfClosed()
+                }
+            }
+        }
+        return withContext(Dispatchers.Default) {
             try {
                 mutex.withLock {
-                    if (closed) return@withLock ""
+                    if (closed) return@withContext ""
                     val rec = recognizer ?: build()
                     if (closed) return@withLock ""
                     if (floatBuf.size != samples.size) floatBuf = FloatArray(samples.size)
@@ -87,6 +99,7 @@ class QwenLocalEngine(
                 freeIfClosed()
             }
         }
+    }
 
     /**
      * Bebaskan native bila close() sudah dipanggil. NonCancellable wajib:
@@ -191,7 +204,7 @@ class QwenLocalEngine(
     }
 
     companion object {
-        private val LANG_PREFIX = Regex("(?i)^language\\s+[^<]+<asr_text>\\s*")
+        private val LANG_PREFIX = Regex("(?i)^language\\s+[^<]*<asr_text>\\s*")
         private val ASR_TAG = Regex("(?i)<asr_text>")
     }
 }

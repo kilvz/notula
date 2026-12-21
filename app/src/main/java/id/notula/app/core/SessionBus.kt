@@ -52,7 +52,7 @@ object SessionBus {
     private val _fallbackNote = MutableStateFlow<String?>(null)
     val fallbackNote: StateFlow<String?> = _fallbackNote.asStateFlow()
 
-    private val startLock = Any()
+    private val startLock = SessionGuard.gate
 
     private fun startLocked(engineLabel: String, fallbackNote: String?) {
         _fallbackNote.value = fallbackNote
@@ -75,6 +75,11 @@ object SessionBus {
     /** Klaim sesi baru secara atomik; false bila sesi lain sedang berjalan. */
     fun tryStart(engineLabel: String, fallbackNote: String? = null): Boolean =
         synchronized(startLock) {
+            // Cek tugas model/berkas di bawah kunci yang sama dengan
+            // SessionGuard.tryEnterLocal agar tidak ada jendela balapan.
+            if (SessionGuard.localCount() > 0 || id.notula.app.stt.FileJob.state.value.active) {
+                return@synchronized false
+            }
             val st = _status.value
             if (st == CaptureStatus.RUNNING || st == CaptureStatus.STARTING || st == CaptureStatus.STOPPING) {
                 false
@@ -84,36 +89,36 @@ object SessionBus {
             }
         }
 
-    fun setEngineLabel(engineLabel: String) { _engineLabel.value = engineLabel }
+    fun setEngineLabel(engineLabel: String) = synchronized(startLock) {
+        _engineLabel.value = engineLabel
+    }
 
-    fun running(status: String = UiStrings.s169) {
+    fun running(status: String = UiStrings.s169) = synchronized(startLock) {
         _status.value = CaptureStatus.RUNNING
         _statusText.value = status
     }
 
-    fun status(text: String) {
+    fun status(text: String) = synchronized(startLock) {
         _statusText.value = text
     }
 
-    fun fail(message: String) {
+    fun fail(message: String) = synchronized(startLock) {
         _status.value = CaptureStatus.ERROR
         _statusText.value = message
     }
 
     /** Sesi sedang dibongkar: UI langsung tahu dan tidak bisa memulai sesi baru. */
-    fun stopping(text: String = UiStrings.s367) {
-        if (_status.value == CaptureStatus.ERROR) return
+    fun stopping(text: String = UiStrings.s367) = synchronized(startLock) {
+        if (_status.value == CaptureStatus.ERROR) return@synchronized
         _status.value = CaptureStatus.STOPPING
         _statusText.value = text
         _amplitude.value = 0f
         _interim.value = ""
     }
 
-    fun stop(keepError: Boolean = false) {
-        if (!keepError) {
-            _status.value = CaptureStatus.IDLE
-            _statusText.value = UiText.readyToRecord
-        }
+    fun stop(keepError: Boolean = false) = synchronized(startLock) {
+        // Bersihkan metadata sesi DULU, baru publikasikan IDLE terakhir,
+        // agar tryStart() tidak bisa menimpa sesi baru dengan nilai null.
         _amplitude.value = 0f
         _interim.value = ""
         _sourceApp.value = null
@@ -121,10 +126,16 @@ object SessionBus {
         _engineLabel.value = ""
         _fallbackNote.value = null
         clearWave()
+        if (!keepError) {
+            _statusText.value = UiText.readyToRecord
+            _status.value = CaptureStatus.IDLE
+        }
     }
 
-    fun setNote(text: String?) {
-        if (!text.isNullOrBlank()) _fallbackNote.value = text
+    fun setNote(text: String?) = synchronized(startLock) {
+        if (_status.value != CaptureStatus.IDLE && !text.isNullOrBlank()) {
+            _fallbackNote.value = text
+        }
     }
 
     private var lastAmpAt = 0L

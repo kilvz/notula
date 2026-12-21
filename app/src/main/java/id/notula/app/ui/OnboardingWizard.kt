@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -40,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.produceState
@@ -131,6 +133,9 @@ fun OnboardingWizard(
     var step by rememberSaveable { mutableIntStateOf(0) }
     val total = STEP_TITLES.size
     val scope = rememberCoroutineScope()
+    val scrollState = rememberScrollState()
+    var finishing by remember { mutableStateOf(false) }
+    LaunchedEffect(step) { scrollState.scrollTo(0) }
 
     // Praseleksi bahasa audio dari bahasa perangkat HANYA sekali (instalasi
     // baru). Membuka ulang wizard dari Settings tidak boleh menimpa pilihan
@@ -153,21 +158,29 @@ fun OnboardingWizard(
     }
 
     fun finish() {
+        if (finishing) return
+        finishing = true
         scope.launch {
-            val cur = History.prefs.prefs
-            val shouldDownload = cur.autoDownloadLocal &&
-                cur.engine == Engine.LOCAL &&
-                cur.localModelId != "custom" &&
-                cur.customModelPath == null &&
-                !withContext(Dispatchers.IO) {
-                    LocalModels.isInstalled(ctx, cur.localModelId)
+            try {
+                val cur = History.prefs.prefs
+                val effective = if (cur.autoModel) {
+                    cur.bestModelId?.takeIf { it.isNotBlank() } ?: cur.localModelId
+                } else cur.localModelId
+                val shouldDownload = cur.autoDownloadLocal &&
+                    cur.engine == Engine.LOCAL &&
+                    effective != "custom" &&
+                    !withContext(Dispatchers.IO) {
+                        LocalModels.isInstalled(ctx, effective)
+                    }
+                if (shouldDownload) onDownloadModel(effective)
+                History.prefs.update {
+                    it.copy(
+                        onboardingDone = true,
+                        translateTo = translateToFor(it.outputLanguage)
+                    )
                 }
-            if (shouldDownload) onDownloadModel(cur.localModelId)
-            History.prefs.update {
-                it.copy(
-                    onboardingDone = true,
-                    translateTo = translateToFor(it.outputLanguage)
-                )
+            } finally {
+                finishing = false
             }
         }
     }
@@ -230,7 +243,7 @@ fun OnboardingWizard(
         Column(
             Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(top = 12.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -248,7 +261,7 @@ fun OnboardingWizard(
                     permTick = permTick,
                     onRequestPermissions = onRequestPermissions
                 )
-                6 -> FeaturesStep(prefs)
+                6 -> FeaturesStep(prefs, permTick)
                 else -> SummaryStep(prefs)
             }
         }
@@ -280,7 +293,7 @@ fun OnboardingWizard(
                     .weight(1f)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Mint)
-                    .clickable {
+                    .clickable(enabled = !(step == total - 1 && finishing)) {
                         if (step == total - 1) finish() else step++
                     }
                     .padding(vertical = 15.dp),
@@ -428,7 +441,9 @@ private fun EngineStep(prefs: Prefs) {
                         if (active) Mint.copy(alpha = 0.5f) else Line.copy(alpha = 0.6f),
                         RoundedCornerShape(14.dp)
                     )
-                    .clickable { History.prefs.update { it.copy(engine = engine) } }
+                    .clickable(enabled = !active) {
+                        History.prefs.update { it.copy(engine = engine) }
+                    }
                     .padding(horizontal = 13.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -623,7 +638,7 @@ private fun PermissionStep(permTick: Int, onRequestPermissions: () -> Unit) {
 }
 
 @Composable
-private fun FeaturesStep(prefs: Prefs) {
+private fun FeaturesStep(prefs: Prefs, permTick: Int) {
     val ctx = LocalContext.current
     SectionCard(title = UiStrings.s068, accent = Amber) {
         WizardSwitchRow(
@@ -670,7 +685,7 @@ private fun FeaturesStep(prefs: Prefs) {
         }
     }
     SectionCard(title = UiStrings.s213, accent = Mint) {
-        val overlayOk = Settings.canDrawOverlays(ctx)
+        val overlayOk = remember(permTick) { Settings.canDrawOverlays(ctx) }
         WizardSwitchRow(
             title = UiStrings.s058,
             subtitle = UiStrings.s293,
@@ -758,7 +773,9 @@ private fun SummaryStep(prefs: Prefs) {
             } else UiText.off,
             UiStrings.s068 to if (prefs.soundDetection) UiText.on else UiText.off,
             UiStrings.s139 to if (prefs.speakerId) UiText.on else UiText.off,
-            UiStrings.s058 to if (prefs.overlayEnabled) UiText.on else UiText.off,
+            UiStrings.s058 to if (prefs.overlayEnabled && Settings.canDrawOverlays(ctx)) {
+                UiText.on
+            } else UiText.off,
             UiText.denoiseTitle to if (prefs.denoise) UiText.on else UiText.off,
             UiStrings.s265 to if (prefs.outputLanguage != "same" && prefs.translateAlways) {
                 UiText.on
@@ -777,7 +794,8 @@ private fun SummaryStep(prefs: Prefs) {
         } else null
         Text(
             when {
-                prefs.engine == Engine.LOCAL && localReady == false && prefs.customModelPath != null ->
+                prefs.engine == Engine.LOCAL && localReady == false &&
+                    prefs.localModelId == "custom" ->
                     if (en) "The custom model file was not found — pick it again in the model step."
                     else "Berkas model kustom tidak ditemukan — pilih lagi di langkah model."
                 prefs.engine == Engine.LOCAL && localReady == false && prefs.autoDownloadLocal ->
@@ -819,7 +837,7 @@ private fun WizardChip(label: String, active: Boolean, onClick: () -> Unit) {
                 if (active) Mint.copy(alpha = 0.5f) else Line.copy(alpha = 0.6f),
                 RoundedCornerShape(10.dp)
             )
-            .clickable(role = Role.RadioButton) { onClick() }
+            .selectable(selected = active, role = Role.RadioButton) { onClick() }
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

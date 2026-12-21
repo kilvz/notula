@@ -1,22 +1,29 @@
 package com.k2fsa.sherpa.onnx
 
-class OfflineStream(@Volatile var ptr: Long) {
+class OfflineStream(ptr: Long) {
+    @Volatile private var ptr: Long = ptr
     private val lock = Any()
-    private fun handle(): Long = ptr.also { check(it != 0L) { "OfflineStream already released" } }
     init {
         require(ptr != 0L) { "Failed to create native OfflineStream" }
     }
 
-    fun acceptWaveform(samples: FloatArray, sampleRate: Int) = synchronized(lock) {
-        acceptWaveform(handle(), samples, sampleRate)
+    private fun handle(): Long = ptr.also {
+        check(it != 0L) { "OfflineStream already released" }
     }
 
-    fun setOption(key: String, value: String) = synchronized(lock) { setOption(handle(), key, value) }
+    internal fun <T> withHandle(block: (Long) -> T): T =
+        synchronized(lock) { block(handle()) }
 
-    fun getOption(key: String): String = synchronized(lock) { getOption(handle(), key) }
+    fun acceptWaveform(samples: FloatArray, sampleRate: Int) =
+        withHandle { p -> acceptWaveform(p, samples, sampleRate) }
 
-    @Synchronized
-    protected fun finalize() {
+    fun setOption(key: String, value: String) =
+        withHandle { p -> setOption(p, key, value) }
+
+    fun getOption(key: String): String =
+        withHandle { p -> getOption(p, key) }
+
+    protected fun finalize() = synchronized(lock) {
         val p = ptr
         if (p != 0L) {
             ptr = 0

@@ -16,6 +16,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class UpdateInfo(
@@ -52,13 +53,13 @@ object UpdateChecker {
     fun isSafeUrl(url: String?): Boolean {
         val u = url?.trim().orEmpty().toHttpUrlOrNull() ?: return false
         if (u.scheme != "https") return false
-        return ALLOWED_HOSTS.contains(u.host.lowercase())
+        return ALLOWED_HOSTS.contains(u.host.lowercase(Locale.ROOT))
     }
 
     private fun parseSha256(digest: String?): String? {
         val d = digest?.trim().orEmpty()
         if (!d.startsWith("sha256:", ignoreCase = true)) return null
-        val hex = d.substringAfter(':').trim().lowercase()
+        val hex = d.substringAfter(':').trim().lowercase(Locale.ROOT)
         return hex.takeIf { it.length == 64 && it.all { c -> c in "0123456789abcdef" } }
     }
 
@@ -113,22 +114,32 @@ object UpdateChecker {
                 val page = rawPage.takeIf { isSafeUrl(it) }
                 var apk: String? = null
                 var sha: String? = null
+                var bestScore = -1
                 val assets = root.optJSONArray("assets")
                 if (assets != null) {
+                    val supportedAbis = android.os.Build.SUPPORTED_ABIS
+                        .filter { it.isNotBlank() }
+                        .map { it.lowercase(Locale.ROOT) }
+                    val abiTags = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
                     for (i in 0 until assets.length()) {
                         val a = assets.optJSONObject(i) ?: continue
-                        if (a.optString("name").endsWith(".apk", true)) {
-                            val candidate = a.optString("browser_download_url")
-                            if (isSafeUrl(candidate)) {
-                                val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
-                                val name = a.optString("name")
-                                // Prefer APK yang cocok ABI perangkat; jika tidak ada pakai yang pertama.
-                                if (apk == null || (abi.isNotEmpty() && name.contains(abi, true))) {
-                                    apk = candidate
-                                    sha = parseSha256(a.optString("digest"))
-                                }
-                                if (apk != null && (abi.isEmpty() || name.contains(abi, true))) break
-                            }
+                        val name = a.optString("name")
+                        if (!name.endsWith(".apk", true)) continue
+                        val candidate = a.optString("browser_download_url")
+                        if (!isSafeUrl(candidate)) continue
+                        val lower = name.lowercase(Locale.ROOT)
+                        // Skor: ABI yang didukung paling awal > universal/tanpa tag ABI > fallback.
+                        val abiIndex = supportedAbis.indexOfFirst { lower.contains(it) }
+                        val hasOtherAbi = abiTags.any { lower.contains(it) }
+                        val score = when {
+                            abiIndex >= 0 -> 1000 - abiIndex
+                            !hasOtherAbi || lower.contains("universal") -> 500
+                            else -> 0
+                        }
+                        if (score > bestScore) {
+                            bestScore = score
+                            apk = candidate
+                            sha = parseSha256(a.optString("digest"))
                         }
                     }
                 }

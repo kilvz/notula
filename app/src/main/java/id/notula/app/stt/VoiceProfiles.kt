@@ -136,17 +136,17 @@ class VoiceStore(context: Context) {
     ): VoiceProfile? {
         val g = normalizeGender(genderHint)
         var best: VoiceProfile? = null
-        var bestScore = threshold
+        var bestEffective = threshold
         for (profile in _profiles.value) {
             if (profile.emb.isEmpty()) continue
             val pg = normalizeGender(profile.gender)
             val score = cosine(emb, profile.emb)
-            // Gender berlawanan diberi penalti lunak (bukan dilarang keras):
-            // pitch bisa salah di luar rentang sehingga profil sah tetap bisa cocok.
+            // Penalti gender berlawanan dihitung per kandidat (bukan
+            // ditambahkan ke skor pemenang) agar tidak bergantung urutan.
             val opposite = g != null && pg != null && pg != g
-            val needed = if (opposite) bestScore + 0.08f else bestScore
-            if (score >= needed && (best == null || score > bestScore)) {
-                bestScore = score
+            val effective = if (opposite) score - 0.08f else score
+            if (effective >= threshold && (best == null || effective > bestEffective)) {
+                bestEffective = effective
                 best = profile
             }
         }
@@ -347,14 +347,23 @@ class VoiceStore(context: Context) {
                     gender = normalizeGender(target.gender)
                         ?: normalizeGender(source.gender) ?: "?"
                 )
-                _profiles.value = _profiles.value.filterNot { it.id == id }
+                _profiles.value = beforeRename.filterNot { it.id == id }
                     .map { if (it.id == merged.id) merged else it }
+                if (!persistLocked()) {
+                    _profiles.value = beforeRename
+                    return@withLock
+                }
                 ClusterNames.remove(id)
+                ClusterNames.put(merged.id, merged.name to merged.id)
             } else {
                 _profiles.value =
-                    _profiles.value.map { if (it.id == id) it.copy(name = clean) else it }
+                    beforeRename.map { if (it.id == id) it.copy(name = clean) else it }
+                if (!persistLocked()) {
+                    _profiles.value = beforeRename
+                    return@withLock
+                }
+                ClusterNames.put(id, clean to id)
             }
-            if (!persistLocked()) _profiles.value = beforeRename
         }
     }
 
@@ -363,13 +372,11 @@ class VoiceStore(context: Context) {
             ensureLoadedLocked()
             val beforeDelete = _profiles.value
             _profiles.value = beforeDelete.filterNot { it.id == id }
-            ClusterNames.remove(id)
             if (!persistLocked()) {
                 _profiles.value = beforeDelete
-                ClusterNames.put(id, (beforeDelete.firstOrNull { it.id == id }?.let {
-                    (it.name to it.id)
-                }) ?: ("" to id))
+                return@withLock
             }
+            ClusterNames.remove(id)
         }
     }
 

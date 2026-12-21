@@ -109,7 +109,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
 
             Spacer(Modifier.height(14.dp))
             // pratinjau
-            Box(
+            Column(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
@@ -148,7 +148,8 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                         lineHeight = (prefs.overlayFontSize.coerceIn(10f, 40f) * 1.35f).sp,
                         maxLines = prefs.overlayLines.coerceIn(1, 4),
                         textAlign = if (prefs.overlayCenter) androidx.compose.ui.text.style.TextAlign.Center
-                        else androidx.compose.ui.text.style.TextAlign.Start
+                        else androidx.compose.ui.text.style.TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
                 Spacer(Modifier.height(8.dp))

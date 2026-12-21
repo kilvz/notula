@@ -19,13 +19,18 @@ object SpeakerActions {
         val clean = name.trim().take(40)
         if (clean.isBlank()) return@withContext 0
         val emb = VoiceStore.decodeEmb(line.speakerEmb)
-        val profile = resolveProfile(line, clean, emb)
+        val resolved = resolveProfile(line, clean, emb)
+        val profile = resolved.profile
         val display = profile?.name ?: clean
-        // Rename live diteruskan ke diarizer sesi yang sedang berjalan
-        // (override per-instance; lihat ClusterNames).
-        line.speakerProfileId?.let { ClusterNames.put(it, display to profile?.id) }
+        // Koreksi satu baris dari profil terdaftar A ke B tidak boleh
+        // mengubah override nama seluruh klaster live milik A.
+        if (!resolved.reassignOther) {
+            line.speakerProfileId?.let { ClusterNames.put(it, display to profile?.id) }
+        }
 
-        SessionBus.updateLines { current -> remap(current, line, emb, profile, display) }
+        SessionBus.updateLines { current ->
+            remap(current, line, emb, profile, display, resolved.reassignOther)
+        }
     }
 
     /** Perbarui satu sesi tersimpan di riwayat. */
@@ -34,11 +39,14 @@ object SpeakerActions {
             val clean = name.trim().take(40)
             if (clean.isBlank()) return@withContext session
             val emb = VoiceStore.decodeEmb(line.speakerEmb)
-            val profile = resolveProfile(line, clean, emb)
+            val resolved = resolveProfile(line, clean, emb)
+            val profile = resolved.profile
             val display = profile?.name ?: clean
             // Sengaja TIDAK menyentuh ClusterNames: menyunting riwayat lama
             // tidak boleh mencemari pemetaan nama sesi live yang sedang jalan.
-            val (lines, _) = remap(session.lines, line, emb, profile, display)
+            val (lines, _) = remap(
+                session.lines, line, emb, profile, display, resolved.reassignOther
+            )
             val updated = session.copy(lines = lines)
             History.store.save(updated)
             updated
@@ -51,23 +59,33 @@ object SpeakerActions {
      * (centroid+sampel menyatu, profil lama dihapus) — bukan ditinggalkan
      * hidup terpisah sementara baris-barisnya menunjuk ke target.
      */
+    private data class Resolved(val profile: VoiceProfile?, val reassignOther: Boolean)
+
+    private fun isClusterId(id: String): Boolean =
+        id.startsWith("cluster:") || (id.length == 9 && id.startsWith("c"))
+
+    /**
+     * Tentukan profil tujuan. Koreksi satu baris dari profil terdaftar lama
+     * ke profil terdaftar lain hanya memindahkan baris itu; profil lama tidak
+     * digabung/dihapus dan override klaster live lama tidak diubah.
+     */
     private suspend fun resolveProfile(
         line: TranscriptLine,
         clean: String,
         emb: FloatArray?
-    ): VoiceProfile? {
+    ): Resolved {
         val gender = line.speakerGender ?: "?"
         val owner = History.voices.byName(clean)
         val oldId = line.speakerProfileId
-        if (oldId != null && owner != null && owner.id != oldId &&
-            History.voices.byId(oldId) != null
-        ) {
+        val oldProfile = oldId?.let { History.voices.byId(it) }
+        val wasRegistered = oldId != null && oldProfile != null && !isClusterId(oldId)
+        if (oldId != null && owner != null && owner.id != oldId && oldProfile != null) {
             // Nama sudah milik profil lain: JANGAN gabung/hapus profil lama
             // hanya karena satu baris dikoreksi. Baris ini saja dipindahkan
             // ke pemilik nama; profil lama tetap utuh untuk baris lainnya.
-            return owner
+            return Resolved(owner, reassignOther = wasRegistered)
         }
-        return History.voices.save(oldId, clean, gender, emb)
+        return Resolved(History.voices.save(oldId, clean, gender, emb), reassignOther = false)
     }
 
     /**
@@ -80,19 +98,18 @@ object SpeakerActions {
         line: TranscriptLine,
         emb: FloatArray?,
         profile: VoiceProfile?,
-        display: String
+        display: String,
+        reassignToOtherProfile: Boolean
     ): Pair<List<TranscriptLine>, Int> {
         val decodeCache = HashMap<String?, FloatArray?>()
         fun decoded(s: String?): FloatArray? =
             if (decodeCache.containsKey(s)) decodeCache[s]
             else VoiceStore.decodeEmb(s).also { decodeCache[s] = it }
 
-        val reassignToOtherProfile = line.speakerProfileId != null &&
-            profile != null && profile.id != line.speakerProfileId
         var changed = 0
         val updated = lines.map { l ->
-            val canPropagateByEmb =
-                l.speakerProfileId == null || l.speakerProfileId.startsWith("c")
+            val canPropagateByEmb = l.speakerProfileId == null ||
+                isClusterId(l.speakerProfileId)
             val same = if (reassignToOtherProfile) {
                 // Koreksi satu baris ke profil terdaftar lain: jangan seret
                 // seluruh baris pembicara lama ke profil tujuan.

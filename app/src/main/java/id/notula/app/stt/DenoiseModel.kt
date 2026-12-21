@@ -300,12 +300,14 @@ object DenoiseModel {
                     gen,
                     Progress(
                         active = false, modelId = sp.id,
-                        error = t.message ?: UiText.speakerDownloadFailed
+                        error = t.message ?: UiText.downloadFailed
                     )
                 )
             }
         } finally {
-            if (gen == generation.get()) job = null
+            synchronized(lock) {
+                if (gen == generation.get()) job = null
+            }
         }
     }
 
@@ -344,6 +346,10 @@ object DenoiseModel {
             checkCancelled(gen)
             val hash0 = Hash.sha256(part)
             if (hash0 != null && hash0.equals(archive.sha256, ignoreCase = true)) {
+                requireSpace(
+                    part.parentFile ?: ctx.filesDir,
+                    archive.entries.sumOf { it.size }
+                )
                 emit(
                     gen,
                     Progress(
@@ -389,10 +395,10 @@ object DenoiseModel {
             error(UiText.downloadIncomplete(got, archive.size))
         }
         val hash = Hash.sha256(part)
-        if (hash == null) error(UiText.speakerDownloadFailed)
+        if (hash == null) error(UiText.downloadFailed)
         if (!hash.equals(archive.sha256, ignoreCase = true)) {
             runCatching { part.delete() }
-            error(UiText.speakerChecksumMismatch)
+            error(UiText.checksumMismatch)
         }
         emit(
             gen,
@@ -474,10 +480,10 @@ object DenoiseModel {
                 error(UiText.downloadIncomplete(got, f.size))
             }
             val hash = Hash.sha256(part)
-            if (hash == null) error(UiText.speakerDownloadFailed)
+            if (hash == null) error(UiText.downloadFailed)
             if (!hash.equals(f.sha256, ignoreCase = true)) {
                 runCatching { part.delete() }
-                error(UiText.speakerChecksumMismatch)
+                error(UiText.checksumMismatch)
             }
             installFile(ctx, f.rel, part, f.sha256)
             doneBytes += f.size
@@ -553,9 +559,9 @@ object DenoiseModel {
                         error(UiText.downloadIncomplete(got, want.size))
                     }
                     val hash = Hash.sha256(part)
-                    if (hash == null) error(UiText.speakerDownloadFailed)
+                    if (hash == null) error(UiText.downloadFailed)
                     if (!hash.equals(want.sha256, ignoreCase = true)) {
-                        error(UiText.speakerChecksumMismatch)
+                        error(UiText.checksumMismatch)
                     }
                     installFile(ctx, rel, part, want.sha256)
                     installedEntry = true

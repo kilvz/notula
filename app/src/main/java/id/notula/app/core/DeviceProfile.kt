@@ -117,7 +117,7 @@ object DeviceDetect {
         File("/proc/cpuinfo").useLines { lines ->
             lines.firstOrNull { it.startsWith("Features", true) } ?: ""
         }
-    }.getOrDefault("").lowercase()
+    }.getOrDefault("").lowercase(Locale.ROOT)
 
     private fun readSoc(): String {
         val manufacturer = if (Build.VERSION.SDK_INT >= 31) {

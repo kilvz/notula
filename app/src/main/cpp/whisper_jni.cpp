@@ -1,10 +1,12 @@
 #include <jni.h>
 #include <android/log.h>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
-#include <unordered_set>
+#include <unordered_map>
 #include <vector>
 #include "whisper.h"
 
@@ -13,17 +15,37 @@
 
 namespace {
 
-// Registry handle hidup + mutex global: nativeTranscribe memegang mutex
-// selama whisper_full berjalan dan nativeFree mengambil mutex yang sama,
-// jadi free tidak pernah berjalan bersamaan dengan transcribe (use-after-
-// free) dan ptr yang sudah dibebaskan / tidak dikenal tidak di-free dua kali.
+// Registry handle hidup. nativeFree hanya melepas entri dari map (tidak
+// menunggu whisper_full selesai); shared_ptr menjaga ctx tetap hidup sampai
+// inference terakhir selesai, lalu destructor memanggil whisper_free sekali.
+struct WhisperHandle {
+    whisper_context *ctx = nullptr;
+    std::mutex callMutex; // serialisasi transcribe pada handle yang sama
+    ~WhisperHandle() {
+        if (ctx) {
+            whisper_free(ctx);
+            ctx = nullptr;
+        }
+    }
+};
+
 std::mutex g_mutex;
-std::unordered_set<whisper_context *> g_live;
+std::unordered_map<jlong, std::shared_ptr<WhisperHandle>> g_live;
+std::atomic<jlong> g_nextId{1};
 
 // Batas wajar satu panggilan transcribe: 10 menit audio 16 kHz.
 // Segmen normal aplikasi <= 20 detik; ini hanya pagar anti-alokasi raksasa.
 constexpr jsize kMaxSamples = 16000 * 600;
 constexpr size_t kMaxOutputBytes = 1u << 20;
+
+struct JniUtfChars {
+    JNIEnv *env = nullptr;
+    jstring str = nullptr;
+    const char *chars = nullptr;
+    ~JniUtfChars() {
+        if (env && str && chars) env->ReleaseStringUTFChars(str, chars);
+    }
+};
 
 std::string jstr(JNIEnv *env, jstring s) {
     if (!env || !s) return "";
@@ -32,9 +54,8 @@ std::string jstr(JNIEnv *env, jstring s) {
         env->ExceptionClear();
         return "";
     }
-    std::string out = c ? c : "";
-    if (c) env->ReleaseStringUTFChars(s, c);
-    return out;
+    JniUtfChars guard{env, s, c}; // rilis walau konstruksi std::string melempar bad_alloc
+    return c ? std::string(c) : std::string();
 }
 
 // Hasil dikembalikan sebagai byte UTF-8 mentah (jbyteArray), BUKAN
@@ -42,9 +63,9 @@ std::string jstr(JNIEnv *env, jstring s) {
 // karakter 4-byte yang membuat ART abort (Modified UTF-8). Kotlin
 // men-decode dengan String(bytes, UTF_8) yang aman (U+FFFD).
 jbyteArray toBytes(JNIEnv *env, const std::string &out) {
-    if (!env) return nullptr;
+    if (!env || env->ExceptionCheck()) return nullptr;
     jbyteArray arr = env->NewByteArray(static_cast<jsize>(out.size()));
-    if (!arr || env->ExceptionCheck()) return nullptr; // OOM: biarkan exception Java naik
+    if (!arr || env->ExceptionCheck()) return nullptr; // OOM / pending exception
     if (!out.empty()) {
         env->SetByteArrayRegion(arr, 0, static_cast<jsize>(out.size()),
                                 reinterpret_cast<const jbyte *>(out.data()));
@@ -53,7 +74,10 @@ jbyteArray toBytes(JNIEnv *env, const std::string &out) {
     return arr;
 }
 
-jbyteArray emptyBytes(JNIEnv *env) { return toBytes(env, ""); }
+jbyteArray emptyBytes(JNIEnv *env) {
+    if (!env || env->ExceptionCheck()) return nullptr;
+    return toBytes(env, "");
+}
 
 } // namespace
 
@@ -71,9 +95,24 @@ Java_id_notula_app_stt_WhisperLib_nativeInit(JNIEnv *env, jobject, jstring model
             LOGI("failed to load model: %s", path.c_str());
             return 0;
         }
-        std::lock_guard<std::mutex> lock(g_mutex);
-        g_live.insert(ctx);
-        return reinterpret_cast<jlong>(ctx);
+        try {
+            auto handle = std::make_shared<WhisperHandle>();
+            handle->ctx = ctx;
+            ctx = nullptr; // kepemilikan pindah ke handle (RAII)
+            jlong id;
+            {
+                std::lock_guard<std::mutex> lock(g_mutex);
+                id = g_nextId.fetch_add(1);
+                g_live.emplace(id, handle);
+            }
+            return id;
+        } catch (...) {
+            // Bila make_shared/emplace gagal (bad_alloc), handle yang sudah
+            // jadi membebaskan ctx lewat destructor; ctx mentah hanya perlu
+            // dibebaskan jika make_shared belum mengambil alih.
+            if (ctx) whisper_free(ctx);
+            return 0;
+        }
     } catch (...) {
         // bad_alloc dsb. tidak boleh menembus batas JNI (std::terminate).
         return 0;
@@ -100,8 +139,7 @@ Java_id_notula_app_stt_WhisperLib_nativeTranscribe(
         }
 
         std::string lang = jstr(env, language);
-        // Kode tak dikenal (mis. "su"/"jv" di versi whisper lama) jangan sampai
-        // membuat decoder gagal total: kembali ke auto-detect.
+        // Kode tak dikenal jangan membuat decoder gagal total: auto-detect.
         if (lang.empty() || (lang != "auto" && whisper_lang_id(lang.c_str()) == -1)) {
             lang = "auto";
         }
@@ -121,14 +159,20 @@ Java_id_notula_app_stt_WhisperLib_nativeTranscribe(
         params.token_timestamps = false;
         params.language         = lang.c_str();
 
+        // Ambil shared_ptr hanya sebentar; nativeFree tidak menunggu
+        // whisper_full. Handle tetap hidup sampai transcribe ini selesai.
+        std::shared_ptr<WhisperHandle> handle;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            auto it = g_live.find(ptr);
+            if (it == g_live.end()) return emptyBytes(env);
+            handle = it->second;
+        }
         std::string out;
         {
-            // Pegang mutex selama ctx dipakai: nativeFree menunggu di sini,
-            // dan ptr yang sudah tidak terdaftar (sudah di-free) ditolak.
-            std::lock_guard<std::mutex> lock(g_mutex);
-            auto *ctx = reinterpret_cast<whisper_context *>(ptr);
-            if (g_live.find(ctx) == g_live.end()) return emptyBytes(env);
-
+            std::lock_guard<std::mutex> callLock(handle->callMutex);
+            whisper_context *ctx = handle->ctx;
+            if (!ctx) return emptyBytes(env);
             auto t0 = std::chrono::steady_clock::now();
             LOGI("whisper_full start: samples=%d threads=%d lang=%s", (int) pcm.size(),
                  params.n_threads, params.language ? params.language : "(null)");
@@ -155,7 +199,14 @@ Java_id_notula_app_stt_WhisperLib_nativeTranscribe(
         out = (a == std::string::npos) ? "" : out.substr(a, b - a + 1);
         return toBytes(env, out);
     } catch (...) {
-        return emptyBytes(env);
+        // Jangan panggil JNI yang melanggar aturan bila masih ada exception
+        // Java pending; kembalikan nullptr dengan aman.
+        if (!env || env->ExceptionCheck()) return nullptr;
+        try {
+            return emptyBytes(env);
+        } catch (...) {
+            return nullptr;
+        }
     }
 }
 
@@ -163,11 +214,17 @@ extern "C" JNIEXPORT void JNICALL
 Java_id_notula_app_stt_WhisperLib_nativeFree(JNIEnv *, jobject, jlong ptr) {
     try {
         if (!ptr) return;
-        std::lock_guard<std::mutex> lock(g_mutex);
-        auto *ctx = reinterpret_cast<whisper_context *>(ptr);
-        // Hapus dari registry sebelum free; ptr tak dikenal / double-free diabaikan.
-        if (g_live.erase(ctx) == 0) return;
-        whisper_free(ctx);
+        std::shared_ptr<WhisperHandle> handle;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            auto it = g_live.find(ptr);
+            if (it == g_live.end()) return;
+            handle = it->second;
+            g_live.erase(it);
+        }
+        // handle lokal dilepas di sini; jika transcribe masih memegang
+        // shared_ptr, whisper_free terjadi di thread transcribe setelah selesai
+        // tanpa memblokir nativeFree. Free ganda diabaikan karena entri hilang.
     } catch (...) {
         // Jangan biarkan exception C++ menembus JNI.
     }

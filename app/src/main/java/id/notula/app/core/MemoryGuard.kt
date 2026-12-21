@@ -27,15 +27,24 @@ object MemoryGuard {
     /** Perkiraan puncak RAM saat model dimuat + inferensi (MB). */
     fun requiredMb(modelId: String): Long {
         val modelMb = LocalModels.byId(modelId)?.sizeMb?.toLong() ?: 300
-        // puncak = bobot model + buffer komputasi + ruang untuk UI
-        return (modelMb * 1.6).toLong() + 450
+        return requiredMbForModelMb(modelMb)
     }
 
-    fun canLoad(context: Context, modelId: String): Boolean {
+    private fun requiredMbForModelMb(modelMb: Long): Long =
+        (modelMb.coerceAtLeast(1L) * 1.6).toLong() + 450
+
+    fun canLoad(context: Context, modelId: String): Boolean =
+        canLoadNeed(context, requiredMb(modelId))
+
+    /** Cek RAM untuk model kustom berdasarkan ukuran berkas aktual. */
+    fun canLoadFile(context: Context, bytes: Long): Boolean {
+        val modelMb = (bytes.coerceAtLeast(1L) / (1024L * 1024L)).coerceAtLeast(1L)
+        return canLoadNeed(context, requiredMbForModelMb(modelMb))
+    }
+
+    private fun canLoadNeed(context: Context, need: Long): Boolean {
         val info = info(context)
-        val need = requiredMb(modelId)
         if (info.lowMemory) return false
-        // "reservasi" lunak: sisakan headroom 25% di atas perkiraan puncak
         return info.availMb > (need * 1.25).toLong() && info.totalMb > (need * 1.1).toLong()
     }
 
@@ -66,9 +75,9 @@ object MemoryGuard {
             else prefs.localModelId
         if (preferred == "custom") {
             val f = prefs.customModelPath?.let { java.io.File(it) }
-            if (f != null && f.isFile && f.length() > 0 && canLoad(context, "custom")) {
-                return LocalChoice("custom", null)
-            }
+            if (f == null || !f.isFile || f.length() <= 0L) return null
+            if (!canLoadFile(context, f.length())) return null
+            return LocalChoice("custom", null)
         }
         val preferredIndex = ORDER.indexOf(preferred)
 

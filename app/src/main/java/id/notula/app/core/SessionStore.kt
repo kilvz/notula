@@ -24,6 +24,7 @@ class SessionStore(private val context: Context) {
     private val tmp = File(context.filesDir, "sessions.json.tmp")
     private val lock = Any()
     private var loaded = false
+    private var quarantinePending = false
 
     private val _sessions = MutableStateFlow<List<Session>>(emptyList())
     val sessions: StateFlow<List<Session>> = _sessions.asStateFlow()
@@ -39,6 +40,28 @@ class SessionStore(private val context: Context) {
             if (main == null || !looksEncrypted(file)) runCatching { persistLocked() }
             if (looksEncrypted(file) && backup.exists() && !looksEncrypted(backup)) {
                 runCatching { backup.delete() }
+            }
+        } else {
+            // Keduanya ada tetapi gagal didekripsi/parse (mis. keystore
+            // sementara error). Jangan langsung timpa; karantina salinan
+            // sebelum penulisan berikutnya.
+            quarantinePending = true
+        }
+    }
+
+    /** Simpan salinan berkas tak terbaca sebelum menulis riwayat baru. */
+    private fun quarantineUnreadableLocked() {
+        if (!quarantinePending) return
+        quarantinePending = false
+        val stamp = System.currentTimeMillis()
+        file.takeIf { it.exists() }?.let { f ->
+            runCatching {
+                f.copyTo(File(context.filesDir, "sessions.json.corrupt-$stamp"), overwrite = false)
+            }
+        }
+        backup.takeIf { it.exists() }?.let { f ->
+            runCatching {
+                f.copyTo(File(context.filesDir, "sessions.json.bak.corrupt-$stamp"), overwrite = false)
             }
         }
     }
@@ -68,6 +91,7 @@ class SessionStore(private val context: Context) {
 
     fun clearAllSync() = synchronized(lock) {
         loaded = true
+        quarantinePending = false
         _sessions.value = emptyList()
         runCatching { file.delete() }
         runCatching { backup.delete() }
@@ -128,6 +152,7 @@ class SessionStore(private val context: Context) {
 
     private fun persistLocked() {
         runCatching {
+            quarantineUnreadableLocked()
             val arr = JSONArray()
             _sessions.value.forEach { s ->
                 val o = JSONObject()

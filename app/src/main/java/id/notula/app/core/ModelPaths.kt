@@ -90,6 +90,26 @@ object ModelPaths {
 
     // ---------------------------------------------------------- integritas
 
+    private val extraHashes: Map<String, String> by lazy {
+        val m = HashMap<String, String>()
+        id.notula.app.stt.QwenManager.FILES.forEach { m["qwen3-asr/${it.path}"] = it.sha256 }
+        id.notula.app.stt.DenoiseModel.ALL.forEach { sp ->
+            sp.files.forEach { m[it.rel] = it.sha256 }
+            sp.archive?.entries?.forEach { m[it.rel] = it.sha256 }
+        }
+        m
+    }
+
+    private val extraSizes: Map<String, Long> by lazy {
+        val m = HashMap<String, Long>()
+        id.notula.app.stt.QwenManager.FILES.forEach { m["qwen3-asr/${it.path}"] = it.bytes }
+        id.notula.app.stt.DenoiseModel.ALL.forEach { sp ->
+            sp.files.forEach { m[it.rel] = it.size }
+            sp.archive?.entries?.forEach { m[it.rel] = it.size }
+        }
+        m
+    }
+
     /** SHA-256 resmi untuk path relatif yang dikenal, atau null. */
     internal fun knownSha256(relative: String): String? {
         val rel = relative.replace('\\', '/')
@@ -97,6 +117,7 @@ object ModelPaths {
             return it.sha256.takeIf { s -> s.isNotBlank() }
         }
         if (rel == SPEAKER_REL) return SPEAKER_SHA256
+        extraHashes[rel]?.let { return it.takeIf { h -> h.isNotBlank() } }
         return null
     }
 
@@ -104,16 +125,18 @@ object ModelPaths {
         val rel = relative.replace('\\', '/')
         LocalModels.ALL.firstOrNull { it.file == rel }?.let { return it.bytes }
         if (rel == SPEAKER_REL) return SPEAKER_SIZE
-        return -1L
+        return extraSizes[rel] ?: -1L
     }
 
     /** true bila isi [file] cocok dengan [sha256]; hasil di-cache per (path, ukuran, mtime). */
-    internal fun fileMatchesSha(file: File, sha256: String): Boolean {
+    internal fun fileMatchesSha(file: File, sha256: String, useCache: Boolean = true): Boolean {
         if (!file.isFile) return false
         val key = "${file.absolutePath}|${file.length()}|${file.lastModified()}"
-        verifiedHashes[key]?.let { return it.equals(sha256, ignoreCase = true) }
+        if (useCache) {
+            verifiedHashes[key]?.let { return it.equals(sha256, ignoreCase = true) }
+        }
         val hash = Hash.sha256(file) ?: return false
-        if (hash.equals(sha256, ignoreCase = true)) verifiedHashes[key] = hash
+        if (hash.equals(sha256, ignoreCase = true) && useCache) verifiedHashes[key] = hash
         return hash.equals(sha256, ignoreCase = true)
     }
 
@@ -139,11 +162,16 @@ object ModelPaths {
         val buf = ByteArray(256 * 1024)
         var total = 0L
         var read: Int
+        var zeroReads = 0
         while (input.read(buf).also { read = it } != -1) {
-            if (read <= 0) continue
-            out.write(buf, 0, read)
-            md.update(buf, 0, read)
-            total += read
+            if (read > 0) {
+                zeroReads = 0
+                out.write(buf, 0, read)
+                md.update(buf, 0, read)
+                total += read
+            } else if (++zeroReads >= 100) {
+                throw IOException("InputStream returned 0 bytes repeatedly")
+            }
         }
         out.flush()
         val hash = md.digest().joinToString("") { String.format(Locale.US, "%02x", it) }
@@ -414,9 +442,10 @@ object ModelPaths {
         val backups = mutableListOf<Pair<DocumentFile, String>>()
         var swapOk = true
         for ((index, old) in existing.withIndex()) {
+            val origName = old.name ?: name
             val backupName = "$name.bak-$stamp-$index"
             if (runCatching { old.renameTo(backupName) }.getOrDefault(false)) {
-                backups += old to backupName
+                backups += old to origName
             } else {
                 swapOk = false
                 break
@@ -428,7 +457,7 @@ object ModelPaths {
         }
         if (!swapOk) {
             // Kembalikan berkas lama; salinan baru dibuang.
-            backups.forEach { (old, backupName) -> runCatching { old.renameTo(backupName) } }
+            backups.forEach { (old, origName) -> runCatching { old.renameTo(origName) } }
             deleteTmp()
             return false
         }
@@ -529,10 +558,10 @@ object ModelPaths {
         if (cands.isEmpty()) return null
         // Salinan staging lama hanya dipakai ulang bila ukuran persis dan
         // (bila dikenal) hash-nya cocok.
-        if (staged.isFile && staged.length() > 0) {
+        if (sha != null && staged.isFile && staged.length() > 0) {
             val anyExpected = cands.map { it.expected }.firstOrNull { it > 0 } ?: -1L
             if ((anyExpected <= 0 || staged.length() == anyExpected) &&
-                (sha == null || fileMatchesSha(staged, sha))
+                fileMatchesSha(staged, sha)
             ) {
                 return staged
             }
@@ -579,22 +608,27 @@ object ModelPaths {
         expectedSha256: String? = null,
         expectedSize: Long = -1L
     ): NativeHandle? {
+        // Jangan pernah menyerahkan berkas tanpa SHA-256 resmi ke parser native.
+        val sha = (expectedSha256 ?: knownSha256(relative)) ?: return null
         if (isSafMode()) {
-            val staged = stagedCopy(context, relative, expectedSha256, expectedSize) ?: return null
+            val staged = stagedCopy(context, relative, sha, expectedSize) ?: return null
             return NativeHandle(staged.absolutePath)
         }
-        val sha = expectedSha256 ?: knownSha256(relative)
         val wantSize = if (expectedSize > 0) expectedSize else knownSize(relative)
         // Coba semua lokasi kandidat: salinan basi/rusak di satu lokasi
         // (mis. folder publik /sdcard yang diubah aplikasi lain) tidak
         // boleh menutupi salinan utuh di lokasi lain. Hash wajib cocok
         // sebelum berkas diserahkan ke parser native.
+        val internalBase = internalRoot(context).absolutePath + File.separator
         val f = candidates(context).asSequence()
             .map { File(it, relative) }
             .filter { it.isFile }
             .firstOrNull { candidate ->
-                (wantSize <= 0 || candidate.length() == wantSize) &&
-                    (sha == null || fileMatchesSha(candidate, sha))
+                if (wantSize > 0 && candidate.length() != wantSize) return@firstOrNull false
+                // Penyimpanan bersama (publik/kartu SD) bisa diubah aplikasi
+                // lain dengan ukuran+mtime sama; selalu hash ulang tanpa cache.
+                val trustedInternal = candidate.absolutePath.startsWith(internalBase)
+                fileMatchesSha(candidate, sha, useCache = trustedInternal)
             } ?: return null
         return NativeHandle(f.absolutePath)
     }
@@ -844,9 +878,16 @@ internal fun downloadModelPart(
                         var read: Int
                         var sum = 0L
                         var lastEmit = 0L
+                        var zeroReads = 0
                         while (input.read(buf).also { read = it } != -1) {
-                            if (read <= 0) continue
                             if (isCancelled()) throw CancellationException("cancelled")
+                            if (read <= 0) {
+                                if (++zeroReads >= 100) {
+                                    throw IOException("InputStream returned 0 bytes repeatedly")
+                                }
+                                continue
+                            }
+                            zeroReads = 0
                             if (expected > 0 && start + sum + read > expected) {
                                 oversize = true
                                 break

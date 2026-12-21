@@ -29,7 +29,7 @@ Please don't include API keys or personal data in reports.
   - Other apps' audio via `AudioPlaybackCapture` (Android 10+).
   - Microphone + app audio at the same time, each line labelled by source.
 - **First-run wizard** — an 8-step setup (starting with the spoken language) that walks through output language/translation, engine, model storage, audio source, permissions, and display options before first use.
-- **Per-app filtering** — only transcribe audio from apps you choose (uses an Accessibility Service to know the foreground app). The list contains **all installed apps** and is searchable.
+- **Per-app filtering** — only transcribe audio from apps you choose. Foreground-app detection uses **Usage Access** (granted by you in system Settings; no Accessibility Service and no screen-content access). The picker lists only launchable apps (via scoped `<queries>`) and is searchable.
 - **Floating captions (overlay)** — a bubble + caption panel on top of films/videos/other apps.
   - Turning on the overlay **starts recording immediately**.
   - **REC/STOP buttons on the overlay panel** (and long-pressing the bubble) to start/stop without opening Notula.
@@ -40,7 +40,7 @@ Please don't include API keys or personal data in reports.
 - **Transcription engines**
   - Local/offline: Whisper via whisper.cpp (99 languages). Choices: Tiny, Base Q5, Base, Small Q5, Small, Medium Q5, **Turbo Q5 (large-v3-turbo, best)**, Turbo FP16; you can also import your own `.bin`.
   - **Qwen3-ASR 0.6B (experimental)** via sherpa-onnx: 30+ languages including Indonesian, 0.6B int8 decoder (±940 MB, arm64, RAM ≥6 GB). 2026 benchmarks show Indonesian WER ±5.0% vs Whisper large-v3-turbo ±8.8%, but it is slower and heavier. Marked **Experimental** in the UI; manual download, not part of auto-tuning.
-  - **Device recommendation**: picks a model from RAM/SoC/performance without a long speed test.
+  - **Device recommendation**: picks a starting model from device RAM/SoC/performance class — no long synthetic benchmark is required.
   - Android on-device (`SpeechRecognizer`) — instant, free, microphone only.
   - Cloud APIs with **your own key**: Groq, **Gemini 3 Flash** (limited free tier), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, and any OpenAI-compatible endpoint.
   - **Automatic model picker**: after you paste an API key, the model list is fetched directly from the provider (labelled Free/Recommended) — no manual typing needed.
@@ -59,7 +59,7 @@ Please don't include API keys or personal data in reports.
    - **API**: paste your API key; the model can be changed.
 2. Pick a source mode on the Transcript screen: **Microphone / App audio / Mic + app**.
 3. For app audio, Android shows a "record or cast" consent dialog — approve it.
-4. To restrict to specific apps: enable **Filter apps** and choose them (requires Accessibility permission; opened via the button in settings).
+4. To restrict to specific apps: enable **Filter apps** and choose them (requires **Usage Access**, which you grant in system Settings via the button in the app).
 5. Press the mic button to start/stop. Transcripts are saved automatically in **History**.
 
 ## Automatic fallback
@@ -89,17 +89,16 @@ On first launch on an unmetered network (Wi-Fi), Notula picks a model based on t
 
 - Total **RAM**, **CPU core count**, **maximum frequency** (`cpufreq`), **SoC name** (`Build.SOC_MODEL`), **Media Performance Class** (Android 12+), and **dot-product/i8mm** instruction support (ARM64).
 - Score 0–100 → Low/Fair/Medium/High class → starting model Tiny / Base Q5 / Small Q5 / Turbo Q5.
-- That starting model is **downloaded then speed-tested** (±6 seconds of audio, two inference runs). If one chunk takes more than 7 seconds, the app automatically **falls back to the next model down**, tests again, and keeps only the chosen model.
-- The result can be viewed in **Settings → Local model** (device profile, score, chosen model) and repeated via **Speed test & auto-pick**.
+- The starting model recommended by that device profile is downloaded automatically when **Automatically download the best model** is enabled (unmetered network for the first auto-download).
+- You can view the device profile and pick/replace models anytime in **Settings → Local model**.
 
 Can be turned off with the **Automatically download the best model** switch.
 
 ## Model storage location (survives updates)
 
-- If the user grants **All files access**, models are stored in **`/sdcard/Notula/models`** (public).
-  This folder is **not deleted** when the app is updated **or uninstalled**, so you never need to re-download.
-- Without that permission, models are stored in the app's internal storage (lost if app data is cleared).
-- Previously used locations are still detected; there is an **Allow** button on the Local card and automatic migration to the public folder after permission is granted.
+- Models are stored in the app's internal storage by default, in the app-specific folder on the SD card (`Android/data/id.notula.app/files`), or in a folder you pick yourself with the system folder picker (SAF). No All-files-access permission is requested.
+- Internal/app-specific files survive app updates but are removed on uninstall; files in a folder you picked via SAF remain in that folder until you delete them.
+- Downloads are staged internally first and copied to the chosen location with size + SHA-256 verification.
 
 ## Background model downloads
 
@@ -112,7 +111,7 @@ Can be turned off with the **Automatically download the best model** switch.
 ## Local model protection (anti-hang)
 
 - Before using a local model, the app checks **available RAM** (model weight × 1.6 + 450 MB). Models that do not fit are skipped automatically and the best installed model that fits is chosen.
-- Model files are validated against their **official size** (±2%); truncated downloads are rejected before loading (prevents native aborts/app closures).
+- Model files are validated against their **exact official size** and **SHA-256**; truncated or modified downloads are rejected before loading (prevents native aborts/app closures).
 - Inference uses at most **2–3 threads** with background priority, and 1–2 second chunks are **merged** into 4–12 seconds so the CPU is not invoked repeatedly for 30-second windows.
 - If RAM gets low while recording, the session is stopped with a clear message instead of crashing.
 
@@ -126,15 +125,16 @@ Can be turned off with the **Automatically download the best model** switch.
 
 ## Build
 
-Prerequisites: JDK 17, Android SDK 34, NDK 27.3, CMake 3.22.
+Prerequisites: JDK 17, Android SDK 36 (`compileSdk = 36`), NDK 27.3, CMake 3.22.
 
 ```bash
-gradle :app:assembleDebug          # debug APK
-gradle :app:assembleRelease        # signed release APK
+./gradlew :app:assembleDebug          # debug APK
+./gradlew :app:assembleRelease        # release APK (signed if keystore.properties exists)
+./gradlew :app:bundleRelease -Pplay=true   # Play AAB (needs keystore-play.properties)
 ```
 
 Signing settings are read from an optional local `keystore.properties`
-(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) — never commit keystores (`*.jks` is git-ignored). CI signs from the `CI_KEYSTORE_B64` repository secret when present.
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) — never commit keystores (`*.jks` is git-ignored). CI release tag signing requires both repository secrets `CI_KEYSTORE_B64` and `CI_KEYSTORE_PASSWORD`.
 
 Build output APK: `app/build/outputs/apk/release/app-release.apk`.
 
@@ -144,7 +144,7 @@ Build output APK: `app/build/outputs/apk/release/app-release.apk`.
 app/src/main/
   cpp/                     whisper.cpp + JNI (whisper_jni.cpp)
   java/id/notula/app/
-    capture/               App detection (Accessibility on GitHub build, Usage Access on Play build)
+    capture/               App detection (Usage Access; no Accessibility Service)
     core/                  models, preferences, state bus, session storage
     service/               recording & transcription foreground service
     stt/                   STT engines (local Whisper, APIs, VAD, file decoder)

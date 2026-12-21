@@ -2,7 +2,9 @@ name: Build APK
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -50,6 +52,9 @@ jobs:
               --ks ci-keystore.jks --ks-pass env:CI_KEYSTORE_PASSWORD \
               --key-pass env:CI_KEYSTORE_PASSWORD --ks-key-alias notula "$APK"
             "$APKSIGNER" verify --verbose "$APK"
+            if [ "${APK%-unsigned.apk}" != "$APK" ]; then
+              mv "$APK" "${APK%-unsigned.apk}.apk"
+            fi
           elif [ "${{ github.ref_type }}" = "tag" ]; then
             echo "::error::Release tag build tanpa secret CI_KEYSTORE_B64 + CI_KEYSTORE_PASSWORD. Aborting."
             exit 1
@@ -57,6 +62,14 @@ jobs:
             echo "::warning::Secret CI_KEYSTORE_B64/CI_KEYSTORE_PASSWORD kosong — APK tidak ditandatangani (workflow_dispatch saja)."
           fi
 
+      - name: Upload APK artifact (non-tag builds)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: notula-apk
+          path: app/build/outputs/apk/release/*.apk
+
       - uses: softprops/action-gh-release@v2
+        if: github.ref_type == 'tag'
         with:
           files: app/build/outputs/apk/release/*.apk

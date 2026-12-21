@@ -61,6 +61,26 @@ internal object Http {
         return url.scheme == "http" && (url.host == "localhost" || url.host == "127.0.0.1")
     }
 
+    /** Header API key aman: tanpa newline/kontrol; karakter non-ASCII ditolak jelas. */
+    fun apiKeyHeader(raw: String): String {
+        val v = raw.trim()
+        if (v.isEmpty()) return ""
+        if (v.any { it.code !in 0x21..0x7E }) throw IOException(UiText.apiKeyInvalidChars)
+        return v
+    }
+
+    fun parseJsonObject(text: String): JSONObject = try {
+        JSONObject(text)
+    } catch (e: Exception) {
+        throw IOException(UiText.cloudBadResponse)
+    }
+
+    fun parseJsonArray(text: String): JSONArray = try {
+        JSONArray(text)
+    } catch (e: Exception) {
+        throw IOException(UiText.cloudBadResponse)
+    }
+
     fun errorBody(code: Int, body: String): String {
         val snippet = body.take(220).replace("\n", " ")
         return when (code) {
@@ -87,9 +107,12 @@ class OpenAiCompatibleEngine(
     override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
         withContext(Dispatchers.IO) {
             val trimmedBase = baseUrl.trim().trimEnd('/')
-            val key = apiKey.trim()
+            val key = Http.apiKeyHeader(apiKey)
             val mdl = model.trim()
             if (!Http.isAllowedBaseUrl(trimmedBase)) throw IOException(UiText.customUrlNeedsHttps)
+            val endpoint = trimmedBase.toHttpUrlOrNull()?.newBuilder()
+                ?.addPathSegment("audio")?.addPathSegment("transcriptions")?.build()
+                ?: throw IOException(UiText.customUrlNeedsHttps)
             val wav = AudioUtil.encodeWav(samples, sampleRate)
             val body = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
@@ -104,7 +127,7 @@ class OpenAiCompatibleEngine(
                 .build()
 
             val req = Request.Builder()
-                .url("$trimmedBase/audio/transcriptions")
+                .url(endpoint)
                 .header("Authorization", "Bearer $key")
                 .post(body)
                 .build()
@@ -112,7 +135,7 @@ class OpenAiCompatibleEngine(
             Http.client.newCall(req).await().use { res ->
                 val text = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
-                JSONObject(text).optString("text").trim()
+                Http.parseJsonObject(text).optString("text").trim()
             }
         }
 }
@@ -171,14 +194,14 @@ class GeminiEngine(
                 .build()
             val req = Request.Builder()
                 .url(url)
-                .header("x-goog-api-key", apiKey.trim())
+                .header("x-goog-api-key", Http.apiKeyHeader(apiKey))
                 .post(payload.toString().toRequestBody("application/json".toMediaType()))
                 .build()
 
             Http.client.newCall(req).await().use { res ->
                 val text = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
-                val root = JSONObject(text)
+                val root = Http.parseJsonObject(text)
                 val candidates = root.optJSONArray("candidates") ?: return@use ""
                 if (candidates.length() == 0) return@use ""
                 val parts = candidates.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
@@ -209,7 +232,7 @@ class ElevenLabsEngine(
             val body = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("file", "chunk.wav", wav.toRequestBody("audio/wav".toMediaType()))
-                .addFormDataPart("model_id", model)
+                .addFormDataPart("model_id", model.trim())
                 .apply {
                     id.notula.app.core.LangCodes.cloudCode(language)?.let {
                         addFormDataPart("language_code", it)
@@ -219,14 +242,14 @@ class ElevenLabsEngine(
 
             val req = Request.Builder()
                 .url("https://api.elevenlabs.io/v1/speech-to-text")
-                .header("xi-api-key", apiKey.trim())
+                .header("xi-api-key", Http.apiKeyHeader(apiKey))
                 .post(body)
                 .build()
 
             Http.client.newCall(req).await().use { res ->
                 val text = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
-                JSONObject(text).optString("text").trim()
+                Http.parseJsonObject(text).optString("text").trim()
             }
         }
 }
@@ -254,14 +277,14 @@ class DeepgramEngine(
 
             val req = Request.Builder()
                 .url(url)
-                .header("Authorization", "Token ${apiKey.trim()}")
+                .header("Authorization", "Token ${Http.apiKeyHeader(apiKey)}")
                 .post(wav.toRequestBody("audio/wav".toMediaType()))
                 .build()
 
             Http.client.newCall(req).await().use { res ->
                 val text = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
-                val root = JSONObject(text)
+                val root = Http.parseJsonObject(text)
                 val channel = root.optJSONObject("results")?.optJSONArray("channels")?.optJSONObject(0)
                     ?: return@use ""
                 val alt = channel.optJSONArray("alternatives")?.optJSONObject(0) ?: return@use ""

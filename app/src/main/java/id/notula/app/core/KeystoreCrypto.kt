@@ -24,12 +24,17 @@ object KeystoreCrypto {
     private const val GCM_TAG_BITS = 128
 
     @Synchronized
-    private fun secretKey(alias: String = ALIAS): SecretKey {
+    private fun secretKey(alias: String = ALIAS, createIfMissing: Boolean = true): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val existing = runCatching { ks.getEntry(alias, null) as? KeyStore.SecretKeyEntry }
-            .onFailure { runCatching { ks.deleteEntry(alias) } }
-            .getOrNull()
-        existing?.let { return it.secretKey }
+        // Jangan pernah menghapus alias saat getEntry() gagal sementara:
+        // keystore IPC yang sementara error bukan alasan membuang kunci dan
+        // membuat ciphertext lama tidak bisa didekripsi.
+        if (ks.containsAlias(alias)) {
+            val entry = ks.getEntry(alias, null) as? KeyStore.SecretKeyEntry
+                ?: throw IllegalStateException("Keystore alias $alias is not a SecretKeyEntry")
+            return entry.secretKey
+        }
+        if (!createIfMissing) throw IllegalStateException("Keystore alias $alias missing")
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         val spec = KeyGenParameterSpec.Builder(
             alias,
@@ -62,7 +67,11 @@ object KeystoreCrypto {
         require(payload.size >= 28)
         val iv = payload.copyOfRange(0, 12)
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, secretKey(ALIAS_DATA), GCMParameterSpec(GCM_TAG_BITS, iv))
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            secretKey(ALIAS_DATA, createIfMissing = false),
+            GCMParameterSpec(GCM_TAG_BITS, iv)
+        )
         val plain = cipher.doFinal(payload.copyOfRange(12, payload.size))
         String(plain, Charsets.UTF_8)
     }.getOrNull()
@@ -81,7 +90,7 @@ object KeystoreCrypto {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(
             Cipher.DECRYPT_MODE,
-            secretKey(),
+            secretKey(ALIAS, createIfMissing = false),
             GCMParameterSpec(GCM_TAG_BITS, iv)
         )
         val plain = cipher.doFinal(payload.copyOfRange(12, payload.size))

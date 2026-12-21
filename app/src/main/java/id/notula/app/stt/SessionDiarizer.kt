@@ -81,6 +81,10 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
         }
     }
 
+    /** Klaster anonim yang sudah diikat ke profil terdaftar lewat rename live. */
+    private fun isBoundToRegistered(c: Cluster): Boolean =
+        c.registered || (c.profileId?.let { nameOverrides[it]?.second } != null)
+
     fun assign(guess: SpeakerGuess): Turn = synchronized(lock) {
         val emb = guess.emb
         val profile = guess.profile
@@ -151,7 +155,7 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
             var s = VoiceStore.dotUnit(unit, c.centroid)
             // Single-linkage hanya untuk klaster anonim; klaster terdaftar
             // dinilai dari centroid saja.
-            if (!c.registered) {
+            if (!isBoundToRegistered(c)) {
                 for (v in c.vectors) {
                     val x = VoiceStore.dotUnit(unit, v)
                     if (x > s) s = x
@@ -159,9 +163,7 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
             }
             // Setiap klaster diuji terhadap ambangnya SENDIRI, agar klaster
             // terdaftar yang ditolak tidak menutupi klaster anonim yang lolos.
-            val boundToRegistered = c.registered ||
-                (c.profileId?.let { nameOverrides[it]?.second } != null)
-            val minNeeded = if (boundToRegistered) regLimit else base
+            val minNeeded = if (isBoundToRegistered(c)) regLimit else base
             if (s >= minNeeded && s > bestScore) {
                 bestScore = s
                 bestIdx = i
@@ -191,7 +193,7 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
         // 4. Klaster baru — dibatasi agar label tidak meledak dan biaya
         //    pencocokan tidak tumbuh tanpa batas pada sesi panjang.
         //    Batas hanya menghitung klaster ANONIM (sesuai MAX_CLUSTERS).
-        val anonymousCount = clusters.count { !it.registered }
+        val anonymousCount = clusters.count { !isBoundToRegistered(it) }
         if (anonymousCount >= MAX_CLUSTERS) {
             // Batas tercapai: tempelkan ke klaster ANONIM terdekat yang
             // gendernya cocok/tidak diketahui. Suara asing tidak pernah
@@ -201,7 +203,7 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
             var best = Float.NEGATIVE_INFINITY
             for (i in clusters.indices) {
                 val c = clusters[i]
-                if (c.registered) continue
+                if (isBoundToRegistered(c)) continue
                 val cg = VoiceStore.normalizeGender(c.gender)
                 if (guessGender != null && cg != null && guessGender != cg) continue
                 val s = VoiceStore.dotUnit(unit, c.centroid)
@@ -227,7 +229,7 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
             )
         }
         val gender = guessGender
-        val id = "c" + UUID.randomUUID().toString().take(8)
+        val id = "cluster:" + UUID.randomUUID().toString().take(8)
         val c = Cluster(
             label = nextLabel(gender),
             gender = gender,
@@ -281,7 +283,7 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
         val unit = VoiceStore.normalize(emb.copyOf())
         // Vektor klaster terdaftar tidak ditambah: mencegah single-linkage
         // drift; centroid-nya saja yang bergerak perlahan.
-        if (!c.registered && c.vectors.size < 8) c.vectors += unit
+        if (!isBoundToRegistered(c) && c.vectors.size < 8) c.vectors += unit
         val w = c.samples.coerceAtMost(8).toFloat()
         val avg = FloatArray(c.centroid.size) { i -> (c.centroid[i] * w + unit[i]) / (w + 1f) }
         c.centroid = VoiceStore.normalize(avg)

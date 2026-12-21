@@ -65,7 +65,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -93,6 +92,7 @@ import id.notula.app.update.UpdateChecker
 import id.notula.app.update.UpdateState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -146,6 +146,10 @@ fun SettingsScreen(
     var showSpeakers by rememberSaveable { mutableStateOf(false) }
     var showLicenses by rememberSaveable { mutableStateOf(false) }
     var enginesExpanded by rememberSaveable { mutableStateOf(false) }
+    var switchJob by remember { mutableStateOf<Job?>(null) }
+    DisposableEffect(Unit) { onDispose { switchJob?.cancel() } }
+    var appVer by remember { mutableStateOf("—") }
+    LaunchedEffect(Unit) { appVer = withContext(Dispatchers.IO) { appVersion(ctx) } }
     var diagRev by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var diagReport by remember { mutableStateOf<Diagnostics.Report?>(null) }
     LaunchedEffect(diagRev) {
@@ -172,13 +176,13 @@ fun SettingsScreen(
     // unduhan/lokasi penyimpanan berubah (bukan tiap recomposition/progres).
     val denoiseInstalledState by produceState(
         initialValue = false,
-        prefs.denoiseModel, denoiseProgress.done, prefs.storageChoice, prefs.storageTreeUri
+        prefs.denoiseModel, denoiseProgress.done, prefs.storageChoice, prefs.storageTreeUri, permRev
     ) {
         value = withContext(Dispatchers.IO) { DenoiseModel.installed(ctx, prefs.denoiseModel) }
     }
     val speakerInstalledState by produceState(
         initialValue = false,
-        speakerProgress.done, prefs.storageChoice, prefs.storageTreeUri
+        speakerProgress.done, prefs.storageChoice, prefs.storageTreeUri, permRev
     ) {
         value = withContext(Dispatchers.IO) { SpeakerModel.installed(ctx) }
     }
@@ -248,27 +252,39 @@ fun SettingsScreen(
                             } else if (id.notula.app.core.SessionGuard.isBusy()) {
                                 Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
                             } else if (engine == Engine.LOCAL) {
-                                val current = prefs.localModelId
                                 enginesExpanded = false
-                                scope.launch {
-                                    val fallback = withContext(Dispatchers.IO) {
-                                        if (LocalModels.isInstalled(ctx, current)) current else {
-                                            val rec = LocalModels.recommended(ctx).id
-                                            if (LocalModels.isInstalled(ctx, rec)) rec
-                                            else LocalModels.ALL.firstOrNull {
-                                                LocalModels.isInstalled(ctx, it.id)
-                                            }?.id ?: current
+                                // Qwen3-ASR/LOCAL yang sudah aktif: tap baris hanya
+                                // menutup dropdown, jangan reset model/engine.
+                                if (prefs.engine != Engine.LOCAL && prefs.engine != Engine.QWEN) {
+                                    switchJob?.cancel()
+                                    val currentEngine = prefs.engine
+                                    val current = prefs.localModelId
+                                    val customOk = current == "custom" &&
+                                        prefs.customModelPath?.let { path ->
+                                            java.io.File(path).let { it.isFile && it.length() > 0L }
+                                        } == true
+                                    switchJob = scope.launch {
+                                        val fallback = if (customOk) "custom" else withContext(Dispatchers.IO) {
+                                            if (LocalModels.isInstalled(ctx, current)) current else {
+                                                val rec = LocalModels.recommended(ctx).id
+                                                if (LocalModels.isInstalled(ctx, rec)) rec
+                                                else LocalModels.ALL.firstOrNull {
+                                                    LocalModels.isInstalled(ctx, it.id)
+                                                }?.id ?: current
+                                            }
                                         }
-                                    }
-                                    if (!id.notula.app.core.SessionGuard.isBusy()) {
-                                        History.prefs.update {
-                                            it.copy(engine = engine, localModelId = fallback)
+                                        if (!id.notula.app.core.SessionGuard.isBusy()) {
+                                            History.prefs.update {
+                                                if (it.engine != currentEngine) it
+                                                else it.copy(engine = Engine.LOCAL, localModelId = fallback)
+                                            }
+                                        } else {
+                                            Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
                                         }
-                                    } else {
-                                        Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             } else {
+                                switchJob?.cancel()
                                 History.prefs.update { it.copy(engine = engine) }
                                 enginesExpanded = false
                             }
@@ -1316,7 +1332,7 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "Notula ${appVersion(ctx)} · Whisper.cpp + sherpa-onnx + Compose",
+                    "Notula $appVer · Whisper.cpp + sherpa-onnx + Compose",
                     color = TextLow, fontSize = 10.sp
                 )
                 if (!BuildConfig.PLAY) {
@@ -1416,7 +1432,7 @@ fun SettingsScreen(
                     Column(Modifier.weight(1f)) {
                         Text(UiStrings.s217, color = TextHigh, fontSize = 12.5.sp)
                         Text(
-                            updateMsg ?: "Notula ${appVersion(ctx)}",
+                            updateMsg ?: "Notula $appVer",
                             color = TextLow, fontSize = 10.5.sp
                         )
                     }
@@ -1427,7 +1443,7 @@ fun SettingsScreen(
                             .clip(RoundedCornerShape(9.dp))
                             .background(Mint.copy(alpha = 0.10f))
                             .clickable(enabled = !checking) {
-                                scope.launch { UpdateChecker.check(appVersion(ctx)) }
+                                scope.launch { UpdateChecker.check(appVer) }
                             }
                             .padding(horizontal = 10.dp, vertical = 7.dp)
                     )
@@ -1554,8 +1570,6 @@ fun SettingsScreen(
 private fun customBaseUrlError(raw: String): String? {
     val url = raw.trim()
     if (url.isEmpty()) return null
-    val uri = runCatching { Uri.parse(url) }.getOrNull()
-    val host = uri?.host?.lowercase(Locale.US)
     val ok = id.notula.app.stt.Http.isAllowedBaseUrl(url)
     if (ok) return null
     return if (UiStrings.isEnglish) {

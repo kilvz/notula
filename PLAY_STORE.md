@@ -51,6 +51,13 @@ path above covers all core functionality.
 - **mediaProjection**: "App audio" mode asks for the system screen-capture
   consent every session before the service notification appears.
 - **dataSync**: model-download notification while models download.
+- **specialUse**: the optional floating-caption overlay (`OverlayService`) is a
+  caption bubble/panel displayed over other apps while the user records;
+  declare `FOREGROUND_SERVICE_SPECIAL_USE` with subtype
+  `Floating caption overlay shown over other apps while transcribing`.
+  Demo video: tap **Overlay**, grant "display over other apps", start a
+  caption session, and show captions floating above another app; stop from
+  the overlay STOP button.
 
 ## Data Safety form summary
 
@@ -61,6 +68,8 @@ path above covers all core functionality.
 | Imported audio files | Yes | Only if a cloud engine is selected | Yes | No | Yes |
 | User API keys | Yes (stored encrypted on-device) | No | N/A | No | Yes (clear the key in settings) |
 | Device/ad IDs | No | — | — | — | — |
+| Voice-profile embeddings (optional) | Yes, on-device only | No | Yes | No | Yes (delete profile / uninstall) |
+| Foreground app package (Usage Access, optional) | Yes, on-device only; no screen content | No | Yes | No | Yes (revoke Usage Access / uninstall) |
 | Analytics/crash SDKs | None | — | — | — | — |
 
 - Data encrypted in transit: **Yes** (HTTPS; cleartext only for localhost).

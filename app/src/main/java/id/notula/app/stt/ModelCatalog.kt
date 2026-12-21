@@ -34,7 +34,7 @@ object ModelCatalog {
     suspend fun fetch(engine: Engine, key: String, baseUrl: String): Result<List<ApiModel>> =
         withContext(Dispatchers.IO) {
             try {
-                val k = key.trim()
+                val k = Http.apiKeyHeader(key)
                 val list = when (engine) {
                     Engine.OPENAI -> fetchOpenAiCompatible("https://api.openai.com/v1", k)
                     Engine.GROQ -> fetchOpenAiCompatible("https://api.groq.com/openai/v1", k)
@@ -57,13 +57,13 @@ object ModelCatalog {
         if (!Http.isAllowedBaseUrl(trimmed)) throw IOException(UiText.customUrlNeedsHttps)
         val req = Request.Builder()
             .url("$trimmed/models")
-            .header("Authorization", "Bearer ${key.trim()}")
+            .header("Authorization", "Bearer ${Http.apiKeyHeader(key)}")
             .get()
             .build()
         client.newCall(req).await().use { res ->
             val body = res.body?.string().orEmpty()
             if (!res.isSuccessful) error("HTTP ${res.code}: ${body.take(120)}")
-            val data = JSONObject(body).optJSONArray("data") ?: return emptyList()
+            val data = Http.parseJsonObject(body).optJSONArray("data") ?: return emptyList()
             val ids = LinkedHashSet<String>()
             for (i in 0 until data.length()) {
                 val id = data.optJSONObject(i)?.optString("id").orEmpty()
@@ -88,14 +88,14 @@ object ModelCatalog {
                 .build()
             val req = Request.Builder()
                 .url(url)
-                .header("x-goog-api-key", key.trim())
+                .header("x-goog-api-key", Http.apiKeyHeader(key))
                 .get()
                 .build()
             val next: String?
             client.newCall(req).await().use { res ->
                 val body = res.body?.string().orEmpty()
                 if (!res.isSuccessful) error("HTTP ${res.code}: ${body.take(120)}")
-                val root = JSONObject(body)
+                val root = Http.parseJsonObject(body)
                 val arr = root.optJSONArray("models") ?: JSONArray()
                 for (i in 0 until arr.length()) {
                     val m = arr.optJSONObject(i) ?: continue
@@ -134,13 +134,13 @@ object ModelCatalog {
     private suspend fun fetchDeepgram(key: String): List<ApiModel> {
         val req = Request.Builder()
             .url("https://api.deepgram.com/v1/models")
-            .header("Authorization", "Token ${key.trim()}")
+            .header("Authorization", "Token ${Http.apiKeyHeader(key)}")
             .get()
             .build()
         client.newCall(req).await().use { res ->
             val body = res.body?.string().orEmpty()
             if (!res.isSuccessful) error("HTTP ${res.code}: ${body.take(120)}")
-            val root = JSONObject(body)
+            val root = Http.parseJsonObject(body)
             val list = root.optJSONArray("stt") ?: root.optJSONArray("models") ?: return emptyList()
             val out = ArrayList<ApiModel>()
             for (i in 0 until list.length()) {

@@ -131,21 +131,47 @@ class PrefsStore(context: Context) {
     private val writeLock = Any()
 
     fun update(block: (Prefs) -> Prefs) {
-        val next = synchronized(writeLock) {
-            val prev = _state.value
-            val updated = block(prev)
-            if (updated == prev) return
-            persist(updated, keysChanged = updated.keys != prev.keys)
-            _state.value = updated
-            updated
-        }
-        // Bahasa tampilan dari pengaturan bahasa aplikasi sendiri.
-        UiStrings.syncLanguage(next.uiLanguage)
+        applyUpdate(block)
     }
 
-    private fun persist(p: Prefs, keysChanged: Boolean = true) {
+    /** Seperti update(), tetapi true hanya bila semua perubahan tersimpan. */
+    fun updateChecked(block: (Prefs) -> Prefs): Boolean {
+        var next: Prefs? = null
+        var ok = false
+        synchronized(writeLock) {
+            val prev = _state.value
+            val updated = block(prev)
+            if (updated == prev) {
+                next = prev
+                ok = true
+            } else {
+                val keysChanged = updated.keys != prev.keys
+                if (persist(updated, keysChanged)) {
+                    _state.value = updated
+                    next = updated
+                    ok = true
+                } else if (keysChanged) {
+                    // Enkripsi kunci gagal: jangan ubah kunci di memori,
+                    // simpan bagian non-kunci saja, dan laporkan false.
+                    val safe = updated.copy(keys = prev.keys)
+                    if (safe != prev && persist(safe, keysChanged = false)) {
+                        _state.value = safe
+                        next = safe
+                    }
+                }
+            }
+        }
+        next?.let { UiStrings.syncLanguage(it.uiLanguage) }
+        return ok
+    }
+
+    private fun applyUpdate(block: (Prefs) -> Prefs) { updateChecked(block) }
+
+    private fun persist(p: Prefs, keysChanged: Boolean = true): Boolean {
         val encKeys = if (keysChanged) KeystoreCrypto.encryptKeys(p.keys) else null
         val clearKeys = keysChanged && p.keys.values.all { it.isBlank() }
+        // Jangan pernah menulis state dengan kunci yang gagal dienkripsi.
+        if (keysChanged && !clearKeys && encKeys == null) return false
         sp.edit().apply {
             putString("engine", p.engine.name)
             putString("language", p.language)
@@ -218,9 +244,11 @@ class PrefsStore(context: Context) {
                 // plaintext. Ciphertext lama dipertahankan apa adanya.
             }
         }.apply()
+        return true
     }
 
-    fun setKey(engine: Engine, key: String) = update { it.copy(keys = it.keys + (engine.name to key.trim())) }
+    fun setKey(engine: Engine, key: String): Boolean =
+        updateChecked { it.copy(keys = it.keys + (engine.name to key.trim())) }
     fun setModel(engine: Engine, model: String) = update { it.copy(models = it.models + (engine.name to model.trim())) }
 
     fun isConfigured(engine: Engine): Boolean = when {

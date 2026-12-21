@@ -464,7 +464,8 @@ fun TranscriptRow(
                 fontSize = (prefs.fontSize.coerceIn(10f, 40f) * 0.8f).sp,
                 fontFamily = Fonts.family(prefs.fontId),
                 fontStyle = FontStyle.Italic,
-                letterSpacing = prefs.letterSpacing.coerceIn(-0.5f, 2.5f).sp
+                letterSpacing = prefs.letterSpacing.coerceIn(-0.5f, 2.5f).sp,
+                modifier = Modifier.weight(1f, fill = false)
             )
             if (prefs.showTimestamps) {
                 Spacer(Modifier.width(8.dp))
@@ -491,23 +492,27 @@ fun TranscriptRow(
                     )
                     Spacer(Modifier.width(8.dp))
                 }
-                line.source?.let { src ->
-                    SourceBadge(
-                        text = src.label.ifBlank { UiText.microphone },
-                        icon = appIcon,
-                        color = if (src.pkg.isBlank()) VioletSoft else Mint,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Spacer(Modifier.width(6.dp))
+                Row(
+                    Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    line.source?.let { src ->
+                        SourceBadge(
+                            text = src.label.ifBlank { UiText.microphone },
+                            icon = appIcon,
+                            color = if (src.pkg.isBlank()) VioletSoft else Mint,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    line.speaker?.let { spk ->
+                        SpeakerBadge(
+                            spk, line.speakerGender, onSpeakerClick,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
                 }
-                line.speaker?.let { spk ->
-                    SpeakerBadge(
-                        spk, line.speakerGender, onSpeakerClick,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                }
-                Spacer(Modifier.weight(1f))
                 if (line.text.isNotBlank()) {
                     Icon(
                         Icons.Rounded.GraphicEq, null,

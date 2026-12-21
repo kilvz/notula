@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -182,7 +183,7 @@ fun LiveScreen(
         } else 0L
     }
 
-    LaunchedEffect(lines.size) {
+    LaunchedEffect(lines.size, lines.lastOrNull()?.id) {
         if (prefs.autoScroll && lines.isNotEmpty()) {
             listState.animateScrollToItem(lines.lastIndex)
         }
@@ -367,6 +368,24 @@ fun LiveScreen(
                         tone = Amber,
                         actionLabel = UiStrings.s346,
                         onAction = onDownloadModel
+                    )
+                } else if (prefs.engine == Engine.ANDROID) {
+                    InfoBanner(
+                        title = UiText.androidUnavailableTitle,
+                        body = UiText.androidUnavailable,
+                        tone = Amber,
+                        actionLabel = UiText.openSettings,
+                        onAction = onOpenSettings
+                    )
+                } else if (prefs.engine == Engine.CUSTOM &&
+                    !id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl)
+                ) {
+                    InfoBanner(
+                        title = UiText.customUrlInvalidTitle,
+                        body = UiText.customUrlInvalid,
+                        tone = Amber,
+                        actionLabel = UiText.openSettings,
+                        onAction = onOpenSettings
                     )
                 } else {
                     InfoBanner(
@@ -753,7 +772,9 @@ private fun LiveElapsed(running: Boolean) {
         color = if (running) TextHigh else TextLow,
         fontSize = 13.sp,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.width(48.dp),
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.widthIn(min = 48.dp),
         textAlign = TextAlign.End
     )
 }

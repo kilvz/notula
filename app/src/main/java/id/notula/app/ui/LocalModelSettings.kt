@@ -119,17 +119,33 @@ fun LocalModelsCard(
             action()
         }
     }
+    fun downloadsActive(): Boolean =
+        ModelManager.progress.value.active || QwenManager.progress.value.active
+    fun guardedStorage(action: () -> Unit) {
+        if (id.notula.app.core.SessionGuard.isBusy()) {
+            Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+        } else if (downloadsActive()) {
+            Toast.makeText(
+                ctx,
+                if (UiStrings.isEnglish)
+                    "Wait for the active download to finish or cancel it first"
+                else "Tunggu unduhan selesai atau batalkan dulu",
+                Toast.LENGTH_LONG
+            ).show()
+        } else action()
+    }
     // Batalkan unduhan hanya bila model yang sedang diunduh memang sudah
     // ditemukan terpasang di folder SAF (bukan model lain).
     suspend fun cancelDownloadIfAdopted(found: Int) {
         if (found <= 0) return
         val live = ModelManager.progress.value
         val downloadingId = live.modelId
-        if (!live.active || downloadingId.isBlank()) return
-        val adopted = withContext(Dispatchers.IO) {
-            runCatching { ModelManager.isInstalled(ctx, downloadingId) }.getOrDefault(false)
+        if (live.active && downloadingId.isNotBlank()) {
+            val adopted = withContext(Dispatchers.IO) {
+                runCatching { ModelManager.isInstalled(ctx, downloadingId) }.getOrDefault(false)
+            }
+            if (adopted) runCatching { ModelManager.cancel() }
         }
-        if (adopted) runCatching { ModelManager.cancel() }
         val qlive = QwenManager.progress.value
         if (qlive.active && withContext(Dispatchers.IO) {
                 runCatching { QwenManager.isInstalled(ctx) }.getOrDefault(false)
@@ -144,6 +160,14 @@ fun LocalModelsCard(
         if (uri != null) {
             if (id.notula.app.core.SessionGuard.isBusy()) {
                 Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+            } else if (downloadsActive()) {
+                Toast.makeText(
+                    ctx,
+                    if (UiStrings.isEnglish)
+                        "Wait for the active download to finish or cancel it first"
+                    else "Tunggu unduhan selesai atau batalkan dulu",
+                    Toast.LENGTH_LONG
+                ).show()
             } else {
                 val persisted = runCatching {
                     ctx.contentResolver.takePersistableUriPermission(
@@ -178,6 +202,7 @@ fun LocalModelsCard(
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                modelsRev++
                 scope.launch {
                     publicStorage = withContext(Dispatchers.IO) { ModelPaths.isPublicActive() }
                 }
@@ -332,14 +357,14 @@ fun LocalModelsCard(
                 subtitle = UiStrings.s070,
                 selected = prefs.storageChoice == "internal"
             ) {
-                guarded { History.prefs.update { it.copy(storageChoice = "internal") } }
+                guardedStorage { History.prefs.update { it.copy(storageChoice = "internal") } }
             }
             StorageChoiceRow(
                 title = UiStrings.s134,
                 subtitle = UiText.storageExternalRowSubtitle,
                 selected = prefs.storageChoice == "external"
             ) {
-                guarded { History.prefs.update { it.copy(storageChoice = "external") } }
+                guardedStorage { History.prefs.update { it.copy(storageChoice = "external") } }
             }
             StorageChoiceRow(
                 title = UiText.storageSafRowTitle,
@@ -347,7 +372,7 @@ fun LocalModelsCard(
                     ?: UiText.storageSafRowSubtitle,
                 selected = prefs.storageChoice == "saf"
             ) {
-                guarded {
+                guardedStorage {
                     runCatching { safFolderLauncher.launch(null) }.onFailure {
                         Toast.makeText(ctx, it.message ?: UiText.safAccessLost, Toast.LENGTH_SHORT).show()
                     }
@@ -429,8 +454,12 @@ fun LocalModelsCard(
                 .background(Mint.copy(alpha = 0.10f))
                 .clickable {
                     guarded {
+                        val recInstalled = uiState.models[recommended.id]?.installed == true
                         History.prefs.update {
                             it.copy(engine = Engine.LOCAL, localModelId = recommended.id, autoModel = false)
+                        }
+                        if (!recInstalled && !(progress.active && progress.modelId == recommended.id)) {
+                            onDownloadModel(recommended.id)
                         }
                     }
                 }
@@ -654,10 +683,11 @@ fun LocalModelsCard(
                 .padding(vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val qwenSelectable = qwenInstalled && !qwen.active && !qwenCorrupt
             RadioButton(
                 selected = qwenSelected,
                 onClick = { guarded { History.prefs.update { it.copy(engine = Engine.QWEN) } } },
-                enabled = qwenInstalled,
+                enabled = qwenSelectable,
                 colors = RadioButtonDefaults.colors(selectedColor = Amber, unselectedColor = TextLow),
                 modifier = Modifier.size(36.dp)
             )
@@ -665,9 +695,17 @@ fun LocalModelsCard(
             Column(
                 Modifier
                     .weight(1f)
-                    .clickable(enabled = qwenInstalled) {
-                        guarded { History.prefs.update { it.copy(engine = Engine.QWEN) } }
-                    }
+                    .combinedClickable(
+                        enabled = qwenSelectable,
+                        onClick = {
+                            guarded { History.prefs.update { it.copy(engine = Engine.QWEN) } }
+                        },
+                        onLongClick = {
+                            if (qwenInstalled && !qwen.active) {
+                                guarded { confirmQwenDelete = true }
+                            }
+                        }
+                    )
                     .padding(vertical = 3.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -716,15 +754,27 @@ fun LocalModelsCard(
                     "${(qwen.fraction * 100).roundToInt()}%",
                     color = Amber, fontSize = 11.5.sp
                 )
-                qwenCorrupt -> Text(
-                    UiStrings.s327,
-                    color = Amber, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(Amber.copy(alpha = 0.10f))
-                        .clickable { guarded { QwenManager.download(ctx) } }
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                )
+                qwenCorrupt -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        UiStrings.s327,
+                        color = Amber, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Amber.copy(alpha = 0.10f))
+                            .clickable { guarded { QwenManager.download(ctx) } }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        UiStrings.s099,
+                        color = Coral, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Coral.copy(alpha = 0.10f))
+                            .clickable { guarded { confirmQwenDelete = true } }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
                 qwenInstalled -> Text(
                     UiStrings.s099,
                     color = Coral, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
@@ -867,6 +917,15 @@ fun LocalModelsCard(
                                             ) false else it.autoModel
                                         )
                                     }
+                                } else {
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(
+                                            ctx,
+                                            if (UiStrings.isEnglish) "Could not delete the model file"
+                                            else "Gagal menghapus berkas model",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
                                 }
                             }
                             modelsRev++
@@ -901,6 +960,15 @@ fun LocalModelsCard(
                                 if (deleted) {
                                     History.prefs.update {
                                         if (it.engine == Engine.QWEN) it.copy(engine = Engine.LOCAL) else it
+                                    }
+                                } else {
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(
+                                            ctx,
+                                            if (UiStrings.isEnglish) "Could not delete the model files"
+                                            else "Gagal menghapus berkas model",
+                                            Toast.LENGTH_LONG
+                                        ).show()
                                     }
                                 }
                             }

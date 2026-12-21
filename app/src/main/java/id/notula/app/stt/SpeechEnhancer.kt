@@ -20,7 +20,8 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
     @Volatile private var closed = false
     private var freed = false
     private var denoiser: OfflineSpeechDenoiser? = try {
-        fun valid(p: String?): Boolean = p != null && p.isNotBlank() && java.io.File(p).isFile
+        fun valid(p: String?): Boolean = p != null && p.isNotBlank() &&
+            java.io.File(p).let { it.isFile && it.length() > 0L }
         val modelConfig = when (modelId) {
             "dpdfnet" -> {
                 require(valid(paths.getOrNull(0))) { "model dpdfnet tidak ada" }
@@ -54,8 +55,8 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
             }
         }
         OfflineSpeechDenoiser(config = OfflineSpeechDenoiserConfig(model = modelConfig))
-    } catch (e: Exception) {
-        debugLog("SpeechEnhancer") { "init $modelId gagal: ${e.message}" }
+    } catch (t: Throwable) {
+        debugLog("SpeechEnhancer") { "init $modelId gagal: ${t.message}" }
         null
     }
 
@@ -77,8 +78,8 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
                     val floats = FloatArray(pcm16.size) { pcm16[it] / 32768f }
                     val denoised = try {
                         d.run(floats, 16000)
-                    } catch (e: Exception) {
-                        debugLog("SpeechEnhancer") { "run gagal: ${e.message}" }
+                    } catch (t: Throwable) {
+                        debugLog("SpeechEnhancer") { "run gagal: ${t.message}" }
                         null
                     }
                     val out = denoised?.samples

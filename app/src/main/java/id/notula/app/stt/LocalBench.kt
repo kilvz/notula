@@ -66,6 +66,7 @@ object LocalBench {
     private val active = AtomicBoolean(false)
     @Volatile private var job: Job? = null
     @Volatile private var cancelled = false
+    private val stateLock = Any()
 
     fun isRunning(): Boolean = active.get()
 
@@ -142,7 +143,14 @@ object LocalBench {
                                 engine.transcribe(pcm, 16000)
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (e: Exception) {
+                            } catch (e: Throwable) {
+                                if (e is OutOfMemoryError) {
+                                    runCatching {
+                                        History.prefs.update {
+                                            it.copy(rejectedModels = it.rejectedModels + model.id)
+                                        }
+                                    }
+                                }
                                 // hasil pemanasan diabaikan; pengukuran di bawah
                                 // yang menentukan berhasil/gagal
                             }
@@ -153,7 +161,14 @@ object LocalBench {
                                 engine.transcribe(pcm, 16000)
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (e: Exception) {
+                            } catch (e: Throwable) {
+                                if (e is OutOfMemoryError) {
+                                    runCatching {
+                                        History.prefs.update {
+                                            it.copy(rejectedModels = it.rejectedModels + model.id)
+                                        }
+                                    }
+                                }
                                 ""
                             }
                             currentCoroutineContext().ensureActive()
@@ -202,14 +217,17 @@ object LocalBench {
             } catch (e: CancellationException) {
                 _state.value = BenchState()
                 throw e
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
                 _state.value = BenchState(
-                    error = e.message ?: if (UiStrings.isEnglish) "Detection failed" else "Deteksi gagal"
+                    error = t.message ?: if (t is OutOfMemoryError) {
+                        id.notula.app.core.UiText.modelTooBig
+                    } else if (UiStrings.isEnglish) "Detection failed" else "Deteksi gagal"
                 )
             } finally {
-                active.set(false)
-                job = null
+                // Lepas token dulu sebelum active=false (hindari false-busy).
                 SessionGuard.exitLocal()
+                active.set(false)
+                synchronized(stateLock) { job = null }
             }
         }
     }

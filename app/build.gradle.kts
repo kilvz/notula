@@ -20,6 +20,9 @@ val playKeystoreProps = Properties().apply {
     val f = rootProject.file("keystore-play.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
+val releaseTaskRequested = gradle.startParameter.taskNames.any {
+    it.contains("Release", ignoreCase = true)
+}
 
 android {
     namespace = "id.notula.app"
@@ -28,6 +31,16 @@ android {
 
     signingConfigs {
         if (playBuild) {
+            if (releaseTaskRequested) {
+                val missing = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+                    .filter { playKeystoreProps.getProperty(it).isNullOrBlank() }
+                if (missing.isNotEmpty()) {
+                    throw GradleException(
+                        "play=true release build membutuhkan keystore-play.properties " +
+                            "(properti kosong/hilang: ${missing.joinToString()})"
+                    )
+                }
+            }
             create("release") {
                 storeFile = rootProject.file(
                     playKeystoreProps.getProperty("storeFile") ?: "play-upload.jks"
@@ -129,9 +142,9 @@ android {
         buildConfig = true
     }
     lint {
-        // lintVital memakai Kotlin bawaan AGP; build Play tetap menjalankannya
-        // sebagai laporan (tidak menggagalkan bundle bila tersisa isu lama).
-        checkReleaseBuilds = playBuild
+        // Lint rilis selalu dijalankan dan error lint menggagalkan build
+        // (termasuk APK GitHub CI) agar tidak lolos diam-diam.
+        checkReleaseBuilds = true
         abortOnError = true
     }
 

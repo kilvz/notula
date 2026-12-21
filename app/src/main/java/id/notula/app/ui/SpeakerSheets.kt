@@ -97,14 +97,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 import id.notula.app.core.UiStrings
 
-private inline fun <T> runCancellable(block: () -> T): T? = try {
-    block()
-} catch (e: CancellationException) {
-    throw e
-} catch (t: Throwable) {
-    null
-}
-
 /** Dialog untuk mengganti/memberi nama pembicara pada satu baris transkrip. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -282,15 +274,19 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
             ).show()
             return
         }
-        if (!SpeakerModel.installed(ctx)) {
-            Toast.makeText(ctx, UiStrings.s326, Toast.LENGTH_SHORT).show()
-            return
-        }
         if (recording || analyzing) return
         recording = true
         pendingEmb = null
         scope.launch {
             try {
+                val installedNow = withContext(Dispatchers.IO) {
+                    runCatching { SpeakerModel.installed(ctx) }.getOrDefault(false)
+                }
+                if (!installedNow) {
+                    installed = false
+                    Toast.makeText(ctx, UiStrings.s326, Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
                 val pcm = try {
                     recordSample(5)
                 } catch (e: CancellationException) {
@@ -322,7 +318,11 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                     } catch (t: Throwable) {
                         null
                     }
-                } ?: return@launch
+                }
+                if (guess == null) {
+                    Toast.makeText(ctx, UiStrings.s285, Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
                 val emb = guess.emb
                 if (emb == null) {
                     Toast.makeText(ctx, UiStrings.s285, Toast.LENGTH_SHORT).show()
@@ -433,6 +433,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         Text(
                             when {
                                 recording -> UiStrings.s178
+                                analyzing -> UiStrings.s168
                                 captureBusy -> UiStrings.s311
                                 else -> UiStrings.s063
                             },
@@ -442,13 +443,14 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         Text(
                             when {
                                 recording -> UiStrings.s317
+                                analyzing -> UiStrings.s167
                                 captureBusy -> UiStrings.s110
                                 else -> UiStrings.s247
                             },
                             color = TextLow, fontSize = 10.5.sp
                         )
                     }
-                    if (recording) {
+                    if (recording || analyzing) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
                             color = Mint, trackColor = Surface3, strokeWidth = 2.dp
@@ -686,17 +688,20 @@ private suspend fun recordSample(seconds: Int): FloatArray? = withContext(Dispat
     val total = rate * seconds
     val out = ShortArray(total)
     var off = 0
-    val started = AtomicBoolean(false)
-    val released = AtomicBoolean(false)
+    val recLock = Any()
+    var started = false
+    var released = false
     // Sheet ditutup -> coroutine dibatalkan -> stop() membuka read() yang
-    // blocking; dijaga agar tidak balapan dengan start/release.
+    // blocking; recLock menjaga stop/start/release tidak balapan.
     val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-        if (cause != null && started.get() && !released.get()) runCatching { rec.stop() }
+        if (cause != null) synchronized(recLock) {
+            if (started && !released) runCatching { rec.stop() }
+        }
     }
     try {
         runCatching {
             rec.startRecording()
-            started.set(true)
+            synchronized(recLock) { started = true }
             val chunkShorts = (min / 2).coerceAtLeast(1)
             while (off < total && isActive) {
                 val n = rec.read(out, off, minOf(chunkShorts, total - off))
@@ -706,9 +711,11 @@ private suspend fun recordSample(seconds: Int): FloatArray? = withContext(Dispat
         }
     } finally {
         cancelHandle?.dispose()
-        released.set(true)
-        runCatching { rec.stop() }
-        runCatching { rec.release() }
+        synchronized(recLock) {
+            released = true
+            runCatching { rec.stop() }
+            runCatching { rec.release() }
+        }
     }
     if (!isActive || off < rate) return@withContext null
     val f = FloatArray(off)

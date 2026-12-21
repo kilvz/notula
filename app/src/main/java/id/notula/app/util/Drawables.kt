@@ -18,8 +18,12 @@ fun Drawable.toImageBitmap(size: Int = 128): ImageBitmap {
         // agar tidak membebani memori UI.
         if (bmp.width <= target && bmp.height <= target) {
             // Salin agar cache ImageBitmap tidak ikut rusak bila drawable
-            // asli me-recycle/mengubah bitmap-nya.
-            return bmp.copy(bmp.config ?: Bitmap.Config.ARGB_8888, false).asImageBitmap()
+            // asli me-recycle/mengubah bitmap-nya. Bitmap HARDWARE tidak
+            // bisa disalin; fallback ke jalur Canvas software di bawah.
+            val cfg = bmp.config?.takeIf { it != Bitmap.Config.HARDWARE }
+                ?: Bitmap.Config.ARGB_8888
+            val copied = runCatching { bmp.copy(cfg, false) }.getOrNull()
+            if (copied != null) return copied.asImageBitmap()
         }
         val scale = target.toFloat() / maxOf(bmp.width, bmp.height)
         val w = (bmp.width * scale).toInt().coerceAtLeast(1)

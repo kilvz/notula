@@ -29,7 +29,7 @@ Jangan sertakan API key atau data pribadi dalam laporan.
   - Suara aplikasi lain lewat `AudioPlaybackCapture` (Android 10+).
   - Mikrofon + aplikasi sekaligus, setiap baris diberi label sumbernya.
 - **Wizard pertama kali jalan** — penyiapan 8 langkah (dimulai dari bahasa yang diucapkan) untuk mengatur bahasa output/terjemahan, mesin, penyimpanan model, sumber audio, izin, dan tampilan sebelum pertama kali dipakai.
-- **Penyaringan per aplikasi** — hanya transkrip audio dari aplikasi yang dipilih (memakai Accessibility Service untuk mengetahui aplikasi terdepan). Daftar berisi **semua aplikasi terpasang** dan bisa dicari.
+- **Penyaringan per aplikasi** — hanya transkrip audio dari aplikasi yang dipilih. Deteksi aplikasi terdepan memakai **Akses penggunaan** (Usage Access yang kamu berikan di Pengaturan sistem; tanpa Accessibility Service dan tanpa membaca konten layar). Pemilih hanya menampilkan aplikasi yang bisa diluncurkan (lewat `<queries>` terbatas) dan bisa dicari.
 - **Caption mengambang (overlay)** — gelembung + panel caption di atas film/video/aplikasi lain.
   - Mengaktifkan overlay **langsung mulai merekam**.
   - Tombol **REC/STOP di panel overlay** (dan tekan-lama gelembung) untuk mulai/berhenti tanpa membuka Notula.
@@ -40,7 +40,7 @@ Jangan sertakan API key atau data pribadi dalam laporan.
 - **Mesin transkripsi**
   - Lokal/offline: Whisper via whisper.cpp (99 bahasa). Pilihan: Tiny, Base Q5, Base, Small Q5, Small, Medium Q5, **Turbo Q5 (large-v3-turbo, terbaik)**, Turbo FP16; bisa impor `.bin` sendiri.
   - **Qwen3-ASR 0.6B (eksperimental)** lewat sherpa-onnx: 30+ bahasa termasuk Indonesia, decoder 0,6B int8 (±940 MB, arm64, RAM ≥6 GB). Benchmark 2026 menunjukkan WER Indonesia ±5,0% vs Whisper large-v3-turbo ±8,8%, tetapi lebih lambat dan berat. Ditandai **Eksperimental** di UI; unduhan manual, bukan bagian dari auto-tune.
-  - **Rekomendasi perangkat**: memilih model dari RAM/SoC/performa tanpa uji kecepatan yang lama.
+  - **Rekomendasi perangkat**: memilih model awal dari RAM/SoC/kelas performa perangkat — tanpa benchmark sintetis yang lama.
   - Android on-device (`SpeechRecognizer`) — instan, gratis, khusus mic.
   - API cloud dengan **kunci Anda sendiri**: Groq, **Gemini 3 Flash** (kuota gratis terbatas), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, dan endpoint OpenAI-compatible apa pun.
   - **Pemilih model otomatis**: setelah API key ditempel, daftar model diambil langsung dari penyedia (dengan label Gratis/Rekomendasi) — tidak perlu mengetik manual.
@@ -59,7 +59,7 @@ Jangan sertakan API key atau data pribadi dalam laporan.
    - **API**: tempel API key, model bisa diubah.
 2. Pilih mode sumber di layar Transkrip: **Mikrofon / Suara aplikasi / Mic + aplikasi**.
 3. Untuk audio aplikasi, Android akan menampilkan dialog izin "rekam atau siarkan" — setujui.
-4. Untuk membatasi aplikasi tertentu: aktifkan **Filter aplikasi** dan pilih aplikasinya (butuh izin Accessibility; dibuka lewat tombol di pengaturan).
+4. Untuk membatasi aplikasi tertentu: aktifkan **Filter aplikasi** dan pilih aplikasinya (butuh **Akses penggunaan**, diberikan lewat tombol di aplikasi yang membuka Pengaturan sistem).
 5. Tekan tombol mic untuk mulai/berhenti. Transkrip tersimpan otomatis di **Riwayat**.
 
 ## Fallback otomatis
@@ -89,17 +89,16 @@ Saat pertama dibuka di jaringan tak terbatas (Wi-Fi), Notula memilih model berda
 
 - **RAM** total, **jumlah inti CPU**, **frekuensi maksimum** (`cpufreq`), **nama SoC** (`Build.SOC_MODEL`), **Media Performance Class** (Android 12+), dan dukungan instruksi **dot-product/i8mm** (ARM64).
 - Skor 0–100 → kelas Rendah/Cukup/Menengah/Tinggi → model awal Tiny / Base Q5 / Small Q5 / Turbo Q5.
-- Model awal itu **diunduh lalu diuji kecepatannya** (±6 detik audio, dua kali inferensi). Jika satu potongan butuh lebih dari 7 detik, aplikasi otomatis **turun ke model di bawahnya**, menguji lagi, dan hanya menyisakan model terpilih.
-- Hasilnya bisa dilihat di **Pengaturan → Model lokal** (profil perangkat, skor, model terpilih) dan diulang lewat **Uji kecepatan & pilih otomatis**.
+- Model awal yang direkomendasikan profil perangkat itu diunduh otomatis bila **Unduh otomatis model terbaik** aktif (unduhan otomatis pertama memakai jaringan tak terbatas).
+- Profil perangkat dan pilihan model bisa dilihat/diganti kapan saja di **Pengaturan → Model lokal**.
 
 Bisa dimatikan di sakelar **Unduh otomatis model terbaik**.
 
 ## Lokasi penyimpanan model (tahan update)
 
-- Jika pengguna memberi izin **All files access**, model disimpan di **`/sdcard/Notula/models`** (publik).
-  Folder ini **tidak ikut terhapus** saat aplikasi di-update **maupun di-uninstall**, jadi tidak perlu mengunduh ulang.
-- Tanpa izin tersebut, model disimpan di penyimpanan internal app (hilang bila data aplikasi dihapus).
-- Lokasi lama tetap dideteksi; ada tombol **Izinkan** di kartu Lokal dan migrasi otomatis ke folder publik setelah izin diberikan.
+- Model disimpan di penyimpanan internal aplikasi secara default, di folder khusus aplikasi pada kartu SD (`Android/data/id.notula.app/files`), atau di folder yang kamu pilih sendiri lewat pemilih folder sistem (SAF). Tidak ada permintaan izin All files access.
+- Berkas internal/khusus aplikasi bertahan saat update tetapi terhapus saat uninstall; berkas di folder SAF pilihanmu tetap ada di folder itu sampai kamu hapus sendiri.
+- Unduhan di-staging internal dulu lalu disalin ke lokasi pilihan dengan verifikasi ukuran + SHA-256.
 
 ## Unduhan model di latar belakang
 
@@ -112,7 +111,7 @@ Bisa dimatikan di sakelar **Unduh otomatis model terbaik**.
 ## Perlindungan model lokal (anti-hang)
 
 - Sebelum memakai model lokal, aplikasi mengecek **RAM tersedia** (bobot model × 1,6 + 450 MB). Model yang tidak muat otomatis dilewati dan dipilih model terpasang terbaik yang muat.
-- Berkas model divalidasi terhadap **ukuran resmi** (±2%); unduhan terpotong ditolak sebelum dimuat (mencegah native abort/aplikasi tertutup).
+- Berkas model divalidasi terhadap **ukuran resmi persis** dan **SHA-256**; unduhan terpotong/berubah ditolak sebelum dimuat (mencegah native abort/aplikasi tertutup).
 - Inferensi memakai maksimal **2–3 thread** dengan prioritas latar, dan potongan 1–2 detik **digabung** menjadi 4–12 detik agar CPU tidak dipanggil berulang untuk jendela 30 detik.
 - Jika RAM menipis saat merekam, sesi dihentikan dengan pesan yang jelas, bukan crash.
 
@@ -126,17 +125,18 @@ Bisa dimatikan di sakelar **Unduh otomatis model terbaik**.
 
 ## Build
 
-Prasyarat: JDK 17, Android SDK 34, NDK 27.3, CMake 3.22.
+Prasyarat: JDK 17, Android SDK 36 (`compileSdk = 36`), NDK 27.3, CMake 3.22.
 
 ```bash
-gradle :app:assembleDebug          # APK debug
-gradle :app:assembleRelease        # APK release bertanda tangan
+./gradlew :app:assembleDebug          # APK debug
+./gradlew :app:assembleRelease        # APK release (ditandatangani bila keystore.properties ada)
+./gradlew :app:bundleRelease -Pplay=true   # AAB Play (butuh keystore-play.properties)
 ```
 
 Konfigurasi tanda tangan dibaca dari `keystore.properties` lokal opsional
-(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) — jangan pernah commit keystore (`*.jks` di-gitignore). CI menandatangani dari secret `CI_KEYSTORE_B64` bila ada.
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) — jangan pernah commit keystore (`*.jks` di-gitignore). CI untuk tag rilis membutuhkan kedua secret `CI_KEYSTORE_B64` dan `CI_KEYSTORE_PASSWORD`.
 
-APK hasil build: `app/build/outputs/apk/release/app-release.apk`.
+APK hasil build: `app/build/outputs/apk/release/app-release.apk` (CI mengunggah/menandatanganinya sebagai aset rilis saat tag).
 
 ## Struktur
 
@@ -144,7 +144,7 @@ APK hasil build: `app/build/outputs/apk/release/app-release.apk`.
 app/src/main/
   cpp/                     whisper.cpp + JNI (whisper_jni.cpp)
   java/id/notula/app/
-    capture/               Accessibility service + pelacak aplikasi
+    capture/               Pelacak aplikasi via Akses penggunaan (tanpa Accessibility Service)
     core/                  model, preferensi, bus state, penyimpanan sesi
     service/               foreground service perekaman & transkripsi
     stt/                   mesin STT (Whisper lokal, API, VAD, decoder file)

@@ -35,8 +35,7 @@ class SpeakerEmbeddingExtractor(
         check(it != 0L) { "SpeakerEmbeddingExtractor already released" }
     }
 
-    @Synchronized
-    protected fun finalize() {
+    protected fun finalize() = synchronized(lock) {
         val p = ptr
         if (p != 0L) {
             ptr = 0
@@ -46,13 +45,18 @@ class SpeakerEmbeddingExtractor(
 
     fun release() = finalize()
 
-    fun createStream(): OnlineStream {
-        val p = createStream(handle())
-        return OnlineStream(p)
+    fun createStream(): OnlineStream = synchronized(lock) {
+        OnlineStream(createStream(handle()))
     }
 
-    fun isReady(stream: OnlineStream) = synchronized(lock) { isReady(handle(), stream.ptr) }
-    fun compute(stream: OnlineStream) = synchronized(lock) { compute(handle(), stream.ptr) }
+    fun isReady(stream: OnlineStream): Boolean = synchronized(lock) {
+        val p = handle()
+        stream.withHandle { sp -> isReady(p, sp) }
+    }
+    fun compute(stream: OnlineStream): FloatArray = synchronized(lock) {
+        val p = handle()
+        stream.withHandle { sp -> compute(p, sp) }
+    }
     fun dim() = synchronized(lock) { dim(handle()) }
 
     private external fun newFromAsset(

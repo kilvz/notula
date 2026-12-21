@@ -172,7 +172,7 @@ object LocalAutoTuner {
                         modelId = id,
                         error = null
                     )
-                    if (!ModelManager.downloadNow(context, id)) {
+                    if (!ModelManager.downloadNow(context, id, alreadyGuarded = true)) {
                         checkCancelled()
                         _state.value = _state.value.copy(
                             error = UiText.downloadNamedFailed(model.title)
@@ -194,7 +194,7 @@ object LocalAutoTuner {
                         message = UiText.modelTestFailedSkipped(model.title),
                         error = null
                     )
-                    if (id !in preExisting) ModelManager.delete(context, id)
+                    if (id !in preExisting) ModelManager.delete(context, id, alreadyGuarded = true)
                     continue
                 }
 
@@ -202,14 +202,14 @@ object LocalAutoTuner {
                 // (mis. CPU throttling) tidak menimpa yang sudah lebih cepat.
                 if (chosenId == null || ms < chosenMs) {
                     if (chosenId != null && chosenWasAuto && chosenId != id) {
-                        ModelManager.delete(context, chosenId)
+                        ModelManager.delete(context, chosenId, alreadyGuarded = true)
                     }
                     chosenId = id
                     chosenMs = ms
                     chosenWasAuto = id !in preExisting
                 } else if (id !in preExisting) {
                     // Kandidat baru lebih lambat (mis. throttling): hapus segera.
-                    ModelManager.delete(context, id)
+                    ModelManager.delete(context, id, alreadyGuarded = true)
                 }
 
                 _state.value = _state.value.copy(
@@ -240,7 +240,7 @@ object LocalAutoTuner {
             // rapikan: hanya sisakan model terpilih
             LocalModels.ALL.forEach { m ->
                 if (m.id != chosen && m.id !in preExisting) {
-                    ModelManager.delete(context, m.id)
+                    ModelManager.delete(context, m.id, alreadyGuarded = true)
                 }
             }
             succeeded = true
@@ -265,19 +265,22 @@ object LocalAutoTuner {
         } catch (e: CancellationException) {
             _state.value = State()
             throw e
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             _state.value = if (cancelled) State()
-            else State(error = e.message ?: UiText.modelTestFailed)
+            else State(error = t.message ?: if (t is OutOfMemoryError) UiText.modelTooBig else UiText.modelTestFailed)
         } finally {
             if (!succeeded && snapshotTaken) {
                 withContext(NonCancellable) {
                     LocalModels.ALL.forEach { m ->
                         if (m.id !in preExisting) {
-                            runCatching { ModelManager.delete(context, m.id) }
+                            runCatching { ModelManager.delete(context, m.id, alreadyGuarded = true) }
                         }
                     }
                 }
             }
+            // Lepas token SessionGuard DULU, baru active=false agar start()
+            // baru tidak lolos active lalu gagal tryEnterLocal secara palsu.
+            SessionGuard.exitLocal()
             val restart = synchronized(lock) {
                 active.set(false)
                 job = null
@@ -285,7 +288,6 @@ object LocalAutoTuner {
                 restartCtx = null
                 ctx
             }
-            SessionGuard.exitLocal()
             if (restart != null) start(restart)
         }
     }
@@ -305,7 +307,12 @@ object LocalAutoTuner {
                 if (text.isBlank()) null else elapsed
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
+                if (t is OutOfMemoryError) {
+                    runCatching {
+                        History.prefs.update { it.copy(rejectedModels = it.rejectedModels + id) }
+                    }
+                }
                 null
             } finally {
                 engine.close()

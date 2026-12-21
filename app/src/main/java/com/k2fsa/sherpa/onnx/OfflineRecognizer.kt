@@ -212,8 +212,7 @@ class OfflineRecognizer(
         check(it != 0L) { "OfflineRecognizer already released" }
     }
 
-    @Synchronized
-    protected fun finalize() {
+    protected fun finalize() = synchronized(lock) {
         val p = ptr
         if (p != 0L) {
             ptr = 0
@@ -223,21 +222,21 @@ class OfflineRecognizer(
 
     fun release() = finalize()
 
-    fun createStream(): OfflineStream {
-        val p = createStream(handle())
-        return OfflineStream(p)
+    fun createStream(): OfflineStream = synchronized(lock) {
+        OfflineStream(createStream(handle()))
     }
 
-    fun createStream(hotwords: String): OfflineStream {
-        val p = createStreamWithHotwords(handle(), hotwords)
-        return OfflineStream(p)
+    fun createStream(hotwords: String): OfflineStream = synchronized(lock) {
+        OfflineStream(createStreamWithHotwords(handle(), hotwords))
     }
 
-    fun getResult(stream: OfflineStream): OfflineRecognizerResult {
-        return getResult(stream.ptr)
-    }
+    fun getResult(stream: OfflineStream): OfflineRecognizerResult =
+        stream.withHandle { sp -> getResult(sp) }
 
-    fun decode(stream: OfflineStream) = synchronized(lock) { decode(handle(), stream.ptr) }
+    fun decode(stream: OfflineStream) = synchronized(lock) {
+        val p = handle()
+        stream.withHandle { sp -> decode(p, sp) }
+    }
 
     fun setConfig(config: OfflineRecognizerConfig) = synchronized(lock) { setConfig(handle(), config) }
 

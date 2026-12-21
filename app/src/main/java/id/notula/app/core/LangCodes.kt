@@ -1,5 +1,7 @@
 package id.notula.app.core
 
+import java.util.Locale
+
 /**
  * Normalisasi pilihan bahasa aplikasi ke format yang diminta masing-masing
  * mesin:
@@ -34,7 +36,7 @@ object LangCodes {
         "su" to "Sundanese"
     )
 
-    private val BY_NAME = NAMES.entries.associate { (code, name) -> name.lowercase() to code }
+    private val BY_NAME = NAMES.entries.associate { (code, name) -> name.lowercase(Locale.ROOT) to code }
 
     private val ALIASES = mapOf(
         "in" to "id",
@@ -63,7 +65,7 @@ object LangCodes {
     )
 
     private fun isoCode(raw: String?): String? {
-        val v = raw?.trim()?.lowercase() ?: return null
+        val v = raw?.trim()?.lowercase(Locale.ROOT) ?: return null
         if (v.isEmpty() || v == "auto" || v == "same") return null
         BY_NAME[v]?.let { return it }
         val base = v.substringBefore('-').substringBefore('_')

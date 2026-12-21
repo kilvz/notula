@@ -3,6 +3,7 @@ package id.notula.app.stt
 import id.notula.app.core.UiText
 import id.notula.app.core.Engine
 import id.notula.app.core.Prefs
+import id.notula.app.core.LocalModels
 
 interface SttEngine {
     val label: String
@@ -39,38 +40,59 @@ object EngineFactory {
                     throw t
                 }
             } else {
-                WhisperLocalEngine(
-                    modelPath = path,
-                    language = prefs.language,
-                    label = UiText.whisperLocalLabel
-                )
+                val appCtx = id.notula.app.core.AppCtx.get()
+                val pathFile = java.io.File(path)
+                val catalog = LocalModels.ALL.firstOrNull { m ->
+                    val f = LocalModels.fileFor(appCtx, m.id)
+                    f != null && runCatching {
+                        f.canonicalPath == pathFile.canonicalPath
+                    }.getOrDefault(false)
+                }
+                if (catalog != null) {
+                    val handle = id.notula.app.core.ModelPaths.openNativeModel(
+                        appCtx, catalog.id
+                    ) ?: throw IllegalStateException(UiText.localModelNotDownloaded)
+                    try {
+                        WhisperLocalEngine(
+                            modelPath = handle.path,
+                            language = prefs.language,
+                            label = UiText.whisperLocalLabel,
+                            keepAlive = handle
+                        )
+                    } catch (t: Throwable) {
+                        runCatching { handle.close() }
+                        throw t
+                    }
+                } else {
+                    // Model kustom pilihan pengguna: tidak punya hash resmi.
+                    WhisperLocalEngine(
+                        modelPath = path,
+                        language = prefs.language,
+                        label = UiText.whisperLocalLabel
+                    )
+                }
             }
         }
 
         Engine.QWEN -> {
-            val path = modelPath ?: throw IllegalStateException(UiText.qwenModelNotDownloaded)
-            if (path == "saf://qwen") {
-                val opened = QwenManager.openNative(id.notula.app.core.AppCtx.get())
-                    ?: throw IllegalStateException(UiText.qwenModelNotDownloaded)
-                try {
-                    QwenLocalEngine(
-                        dir = java.io.File(""),
-                        convPath = opened.conv,
-                        encoderPath = opened.encoder,
-                        decoderPath = opened.decoder,
-                        tokenizerDir = opened.tokenizerDir,
-                        keepAlive = opened.keepAlive,
-                        languageName = id.notula.app.core.LangCodes.qwenName(prefs.language)
-                    )
-                } catch (t: Throwable) {
-                    runCatching { opened.keepAlive.close() }
-                    throw t
-                }
-            } else {
+            if (modelPath == null) throw IllegalStateException(UiText.qwenModelNotDownloaded)
+            // Selalu buka lewat openNative() agar ukuran+SHA-256 setiap komponen
+            // diverifikasi, termasuk di penyimpanan non-SAF (publik/kartu SD).
+            val opened = QwenManager.openNative(id.notula.app.core.AppCtx.get())
+                ?: throw IllegalStateException(UiText.qwenModelNotDownloaded)
+            try {
                 QwenLocalEngine(
-                    dir = java.io.File(path),
+                    dir = java.io.File(""),
+                    convPath = opened.conv,
+                    encoderPath = opened.encoder,
+                    decoderPath = opened.decoder,
+                    tokenizerDir = opened.tokenizerDir,
+                    keepAlive = opened.keepAlive,
                     languageName = id.notula.app.core.LangCodes.qwenName(prefs.language)
                 )
+            } catch (t: Throwable) {
+                runCatching { opened.keepAlive.close() }
+                throw t
             }
         }
 

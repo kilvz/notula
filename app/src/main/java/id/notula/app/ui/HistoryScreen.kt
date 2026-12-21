@@ -145,7 +145,7 @@ fun HistoryScreen(onBack: () -> Unit) {
         SessionDetail(
             session = session,
             onDismiss = { selectedId = null },
-            onUpdated = { selectedId = it.id },
+            onUpdated = { },
             onDelete = { id ->
                 // NonCancellable: delete tetap selesai walau sheet/layar ditutup.
                 deleteScope.launch { withContext(NonCancellable) { History.store.delete(id) } }

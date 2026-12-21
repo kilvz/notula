@@ -21,7 +21,7 @@ object WhisperLib {
 
     // Byte UTF-8 mentah, bukan String: NewStringUTF di native akan abort
     // pada byte tidak valid / karakter 4-byte dari output Whisper.
-    external fun nativeTranscribe(ctx: Long, samples: FloatArray, threads: Int, language: String): ByteArray
+    external fun nativeTranscribe(ctx: Long, samples: FloatArray, threads: Int, language: String): ByteArray?
     external fun nativeFree(ctx: Long)
 }
 
@@ -84,6 +84,7 @@ class WhisperLocalEngine(
                     val pcm = if (sampleRate == 16000) samples else AudioUtil.resample(samples, sampleRate, 16000)
                     val lang = LangCodes.whisperCode(language) ?: "auto"
                     val bytes = WhisperLib.nativeTranscribe(ctx, AudioUtil.toFloat(pcm), threads, lang)
+                        ?: throw IOException(UiText.transcriptionFailed)
                     // Decode UTF-8 aman: byte tidak valid menjadi U+FFFD.
                     clean(String(bytes, Charsets.UTF_8))
                 }

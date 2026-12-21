@@ -65,6 +65,11 @@ and does not share your data for marketing.</p>
   that you enable yourself; can be turned off at any time.</li>
   <li><strong>Screen/app-audio capture</strong> — only after you approve the system dialog
   for that session; approval does not carry over to the next session.</li>
+  <li><strong>Usage access (<code>PACKAGE_USAGE_STATS</code>, optional)</strong> — used only
+  to detect which app is currently in the foreground when you enable per-app audio
+  filtering. It reads the foreground package name on-device only, does not read screen
+  content or keystrokes, and never leaves the device. You can revoke it at any time in
+  system Settings.</li>
 </ul>
 
 <h2>4. Storage and deletion</h2>
@@ -73,7 +78,9 @@ and does not share your data for marketing.</p>
   <li>Transcripts: the "Delete" button on the main screen, or per session in History.</li>
   <li>Voice profiles: delete per profile in Settings → Speakers → Voice profiles.</li>
   <li>Models: delete models in Settings → Local model.</li>
-  <li>Uninstalling the app deletes all app data from the device.</li>
+  <li>Uninstalling the app deletes all internal app data and app-specific files.
+  Model files stored in a folder you picked yourself through the system folder picker
+  (SAF) remain in that folder outside the app until you delete them manually.</li>
 </ul>
 
 <h2>5. Security</h2>

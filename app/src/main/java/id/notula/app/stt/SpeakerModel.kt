@@ -88,7 +88,7 @@ object SpeakerModel {
         synchronized(lock) {
             val prev = job
             if (prev?.isActive == true && _progress.value.active) return
-            if (SessionGuard.isBusy() && (prev?.isActive != true)) {
+            if (SessionGuard.isBusy() && (prev == null || prev.isCompleted)) {
                 _progress.value = Progress(active = false, error = UiStrings.s366)
                 return
             }
@@ -124,7 +124,9 @@ object SpeakerModel {
     }
 
     private fun emit(gen: Int, progress: Progress) {
-        if (gen == generation.get()) _progress.value = progress
+        synchronized(lock) {
+            if (gen == generation.get()) _progress.value = progress
+        }
     }
 
     private fun run(ctx: Context, gen: Int) {
@@ -145,8 +147,8 @@ object SpeakerModel {
                             error(UiText.copyToFolderFailed)
                         }
                     }
-                    // Staging lokal sudah tidak diperlukan setelah SAF terverifikasi.
-                    runCatching { target.delete() }
+                    // Staging lokal dipertahankan (sama seperti ModelManager)
+                    // agar tidak menyalin ulang 30 MB dari SAF tiap sesi.
                 }
                 emit(
                     gen,
@@ -224,7 +226,7 @@ object SpeakerModel {
                 if (!ModelPaths.copyToSaf(ctx, REL, target)) {
                     error(UiText.copyToFolderFailed)
                 }
-                runCatching { target.delete() }
+                // Pertahankan salinan staging internal untuk sesi berikutnya.
             }
             // Ukuran akhir dari konstanta resmi, bukan target.length()
             // setelah staging dihapus di mode SAF (dulu menghasilkan 0/0).

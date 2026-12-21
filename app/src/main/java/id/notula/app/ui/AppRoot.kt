@@ -88,6 +88,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import id.notula.app.core.UiStrings
 
+private val customModelImporting = java.util.concurrent.atomic.AtomicBoolean(false)
+
 private const val TAB_LIVE = 0
 private const val TAB_HISTORY = 1
 private const val TAB_SETTINGS = 2
@@ -107,7 +109,6 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     var pendingStart by rememberSaveable { mutableStateOf(false) }
     var pendingOverlayAutoStart by rememberSaveable { mutableStateOf(false) }
     var starting by remember { mutableStateOf(false) }
-    var importingModel by remember { mutableStateOf(false) }
     val overlayActive by OverlayState.active.collectAsStateWithLifecycle()
     var overlayPermitted by remember { mutableStateOf(Settings.canDrawOverlays(ctx)) }
     var permTick by remember { mutableStateOf(0) }
@@ -194,10 +195,11 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         // Adopsi model yang sudah ada di folder pilihan sebelum memutuskan
         // untuk mengunduh (mis. setelah reinstall atau setelah folder dipilih).
         if (id.notula.app.core.ModelPaths.isSafMode()) {
-            withContext(Dispatchers.IO) {
+            val accessOk = withContext(Dispatchers.IO) {
                 runCatching { id.notula.app.core.ModelPaths.adoptExistingSafModels(ctx) }
+                id.notula.app.core.ModelPaths.safAccessValid(ctx)
             }
-            if (!id.notula.app.core.ModelPaths.safAccessValid(ctx)) {
+            if (!accessOk) {
                 // Izin folder hilang: jangan unduh diam-diam ke internal.
                 toast(UiStrings.s081)
                 return@LaunchedEffect
@@ -341,6 +343,10 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
 
     fun start() {
         if (starting) return
+        if (customModelImporting.get()) {
+            toast(UiText.busyWaiting)
+            return
+        }
         if (FileJob.state.value.active) {
             toast(UiStrings.s365)
             return
@@ -363,7 +369,17 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                         choice.message ?: when (prefsSnapshot.engine) {
                             Engine.LOCAL -> UiStrings.s323
                             Engine.QWEN -> UiStrings.s322
-                            else -> UiText.fillApiKeyFirst(UiText.engineTitle(prefsSnapshot.engine))
+                            Engine.ANDROID -> UiText.androidUnavailable
+                            Engine.CUSTOM -> {
+                                if (!id.notula.app.stt.Http.isAllowedBaseUrl(
+                                        prefsSnapshot.customBaseUrl
+                                    )
+                                ) UiText.customUrlInvalid
+                                else UiText.fillApiKeyFirst(UiText.engineTitle(Engine.CUSTOM))
+                            }
+                            else -> UiText.fillApiKeyFirst(
+                                UiText.engineTitle(prefsSnapshot.engine)
+                            )
                         }
                     )
                     return@launch
@@ -420,12 +436,20 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                     }
                 }.getOrNull()
             } ?: UiStrings.s336
+            if (id.notula.app.core.SessionGuard.isBusy()) {
+                toast(UiStrings.s365)
+                return@launch
+            }
             FileJob.start(ctx, uri, name)
             tab = TAB_LIVE
         }
     }
 
     fun importAudio() {
+        if (customModelImporting.get()) {
+            toast(UiText.busyWaiting)
+            return
+        }
         if (id.notula.app.core.SessionGuard.isBusy()) {
             toast(UiStrings.s365)
             return
@@ -444,104 +468,122 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        if (importingModel) {
+        if (id.notula.app.core.SessionGuard.isBusy()) {
+            toast(UiStrings.s108)
+            return@rememberLauncherForActivityResult
+        }
+        if (!customModelImporting.compareAndSet(false, true)) {
             toast(UiText.busyWaiting)
             return@rememberLauncherForActivityResult
         }
-        importingModel = true
-        scope.launch {
-            val result = try {
-                withContext(Dispatchers.IO) {
-                    withContext(NonCancellable) {
-                        runCatching {
-                            val dir = File(ctx.filesDir, "models").apply { mkdirs() }
-                            val stamp = System.currentTimeMillis()
-                            val tmp = File(dir, "custom-$stamp.bin.tmp")
-                            val target = File(dir, "custom-$stamp.bin")
-                            var committed = false
-                            try {
-                                val sourceSize = runCatching {
-                                    ctx.contentResolver.query(
-                                        uri,
-                                        arrayOf(android.provider.OpenableColumns.SIZE),
-                                        null, null, null
-                                    )?.use { c ->
-                                        val idx = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
-                                        if (idx >= 0 && c.moveToFirst() && !c.isNull(idx)) c.getLong(idx) else -1L
-                                    } ?: -1L
-                                }.getOrDefault(-1L)
-                                val free = StatFs(dir.absolutePath).availableBytes
-                                if (sourceSize > 0 && free < sourceSize) {
-                                    error(
-                                        if (UiStrings.isEnglish) "Not enough free storage for this model"
-                                        else "Ruang penyimpanan tidak cukup untuk model ini"
-                                    )
-                                }
-                                val input = ctx.contentResolver.openInputStream(uri)
-                                    ?: error(UiStrings.s087)
-                                input.use { stream ->
-                                    // Baca 4 byte pertama dulu: tolak file non-model
-                                    // sebelum menyalin seluruh isinya.
-                                    val header = ByteArray(4)
-                                    var got = 0
-                                    while (got < 4) {
-                                        val n = stream.read(header, got, 4 - got)
-                                        if (n < 0) break
+        val appCtx = ctx.applicationContext
+        // Proses-level appScope: rotasi/destruksi UI tidak membatalkan atau
+        // mereset flag impor saat salinan NonCancellable masih berjalan.
+        NotulaApp.appScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                withContext(NonCancellable) {
+                    runCatching {
+                        val dir = File(appCtx.filesDir, "models").apply { mkdirs() }
+                        val stamp = System.currentTimeMillis()
+                        val tmp = File(dir, "custom-$stamp.bin.tmp")
+                        val target = File(dir, "custom-$stamp.bin")
+                        var committed = false
+                        try {
+                            if (id.notula.app.core.SessionGuard.isBusy()) {
+                                error(UiStrings.s108)
+                            }
+                            val sourceSize = runCatching {
+                                appCtx.contentResolver.query(
+                                    uri,
+                                    arrayOf(android.provider.OpenableColumns.SIZE),
+                                    null, null, null
+                                )?.use { c ->
+                                    val idx = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                                    if (idx >= 0 && c.moveToFirst() && !c.isNull(idx)) c.getLong(idx) else -1L
+                                } ?: -1L
+                            }.getOrDefault(-1L)
+                            val free = StatFs(dir.absolutePath).availableBytes
+                            if (sourceSize > 0 && free < sourceSize) {
+                                error(
+                                    if (UiStrings.isEnglish) "Not enough free storage for this model"
+                                    else "Ruang penyimpanan tidak cukup untuk model ini"
+                                )
+                            }
+                            val input = appCtx.contentResolver.openInputStream(uri)
+                                ?: error(UiStrings.s087)
+                            input.use { stream ->
+                                // Baca 4 byte pertama dulu: tolak file non-model
+                                // sebelum menyalin seluruh isinya. Batasi 0-byte read.
+                                val header = ByteArray(4)
+                                var got = 0
+                                var zeroReads = 0
+                                while (got < 4) {
+                                    val n = stream.read(header, got, 4 - got)
+                                    if (n < 0) break
+                                    if (n == 0) {
+                                        if (++zeroReads >= 100) error(UiStrings.s087)
+                                    } else {
+                                        zeroReads = 0
                                         got += n
                                     }
-                                    val magic = if (got == 4) String(header, Charsets.US_ASCII) else ""
-                                    if (magic !in setOf("GGUF", "ggml", "lmgg", "ggjt", "tjgg",
-                                            "ggmf", "fmgg")) {
-                                        error(
-                                            if (UiStrings.isEnglish) "Not a GGML/GGUF model file"
-                                            else "Bukan berkas model GGML/GGUF"
-                                        )
-                                    }
-                                    tmp.outputStream().use { out ->
-                                        out.write(header)
-                                        stream.copyTo(out, 256 * 1024)
-                                    }
                                 }
-                                if (tmp.length() < 1_000_000) error(UiStrings.s045)
-                                if (!tmp.renameTo(target)) error(UiStrings.s087)
-                                committed = true
-                                dir.listFiles()?.forEach { old ->
-                                    if (old != target &&
-                                        (old.name.startsWith("custom-") &&
-                                            (old.name.endsWith(".bin") || old.name.endsWith(".bin.tmp")))
-                                    ) {
-                                        old.delete()
-                                    }
-                                }
-                                History.prefs.update {
-                                    it.copy(
-                                        customModelPath = target.absolutePath,
-                                        localModelId = "custom",
-                                        autoModel = false,
-                                        engine = Engine.LOCAL
+                                val magic = if (got == 4) String(header, Charsets.US_ASCII) else ""
+                                if (magic !in setOf("GGUF", "ggml", "lmgg", "ggjt", "tjgg",
+                                        "ggmf", "fmgg")) {
+                                    error(
+                                        if (UiStrings.isEnglish) "Not a GGML/GGUF model file"
+                                        else "Bukan berkas model GGML/GGUF"
                                     )
                                 }
-                            } catch (e: Exception) {
-                                tmp.delete()
-                                if (!committed) target.delete()
-                                throw e
+                                tmp.outputStream().use { out ->
+                                    out.write(header)
+                                    stream.copyTo(out, 256 * 1024)
+                                }
                             }
+                            if (tmp.length() < 1_000_000) error(UiStrings.s045)
+                            if (!tmp.renameTo(target)) error(UiStrings.s087)
+                            committed = true
+                            if (id.notula.app.core.SessionGuard.isBusy()) {
+                                runCatching { target.delete() }
+                                error(UiStrings.s108)
+                            }
+                            dir.listFiles()?.forEach { old ->
+                                if (old != target &&
+                                    (old.name.startsWith("custom-") &&
+                                        (old.name.endsWith(".bin") || old.name.endsWith(".bin.tmp")))
+                                ) {
+                                    old.delete()
+                                }
+                            }
+                            History.prefs.update {
+                                it.copy(
+                                    customModelPath = target.absolutePath,
+                                    localModelId = "custom",
+                                    autoModel = false,
+                                    engine = Engine.LOCAL
+                                )
+                            }
+                        } catch (e: Exception) {
+                            tmp.delete()
+                            if (!committed) target.delete()
+                            throw e
                         }
                     }
                 }
-            } finally {
-                importingModel = false
             }
-            result.onSuccess { toast(UiStrings.s195) }
-                .onFailure { e ->
-                    val detail = e.message?.takeIf { it.isNotBlank() }
-                    toast(if (detail == null) UiStrings.s087 else "${UiStrings.s087}: $detail")
-                }
+            customModelImporting.set(false)
+            withContext(Dispatchers.Main) {
+                result.onSuccess { toast(UiStrings.s195) }
+                    .onFailure { e ->
+                        val detail = e.message?.takeIf { it.isNotBlank() }
+                        toast(if (detail == null) UiStrings.s087 else "${UiStrings.s087}: $detail")
+                    }
+            }
         }
     }
 
     fun pickCustomModel() {
-        if (id.notula.app.core.SessionGuard.isBusy() || importingModel) {
+        if (id.notula.app.core.SessionGuard.isBusy() || customModelImporting.get()) {
             toast(UiStrings.s107)
             return
         }
@@ -586,13 +628,23 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                         permTick = permTick,
 
                         onDownloadModel = {
-                            val id = if (LocalModels.byId(prefs.localModelId) != null) {
-                                prefs.localModelId
+                            if (id.notula.app.core.SessionGuard.isBusy() ||
+                                customModelImporting.get()
+                            ) {
+                                toast(UiStrings.s365)
                             } else {
-                                LocalModels.recommended(ctx).id
+                                scope.launch {
+                                    val id = withContext(Dispatchers.IO) {
+                                        if (LocalModels.byId(prefs.localModelId) != null) {
+                                            prefs.localModelId
+                                        } else {
+                                            LocalModels.recommended(ctx).id
+                                        }
+                                    }
+                                    ModelManager.download(ctx, id)
+                                    tab = TAB_SETTINGS
+                                }
                             }
-                            ModelManager.download(ctx, id)
-                            tab = TAB_SETTINGS
                         }
                     )
 

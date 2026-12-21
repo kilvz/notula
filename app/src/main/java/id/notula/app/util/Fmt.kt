@@ -7,9 +7,12 @@ import java.util.Locale
 
 object Fmt {
     private val idLocale = Locale.forLanguageTag("id-ID")
+    private val enLocale = Locale.ENGLISH
     private val timeFmt = DateTimeFormatter.ofPattern("HH:mm")
-    private val dayFmt = DateTimeFormatter.ofPattern("EEEE, d MMM yyyy", idLocale)
-    private val stampFmt = DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm:ss", idLocale)
+    private val dayFmtId = DateTimeFormatter.ofPattern("EEEE, d MMM yyyy", idLocale)
+    private val dayFmtEn = DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy", enLocale)
+    private val stampFmtId = DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm:ss", idLocale)
+    private val stampFmtEn = DateTimeFormatter.ofPattern("MMM d, yyyy · HH:mm:ss", enLocale)
 
     private fun zoned(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
 
@@ -24,7 +27,9 @@ object Fmt {
         else String.format(Locale.US, "%02d:%02d", m, s)
     }
 
-    fun dayLabel(ms: Long): String = dayFmt.format(zoned(ms))
+    fun dayLabel(ms: Long): String =
+        (if (id.notula.app.core.UiStrings.isEnglish) dayFmtEn else dayFmtId).format(zoned(ms))
 
-    fun fullStamp(ms: Long): String = stampFmt.format(zoned(ms))
+    fun fullStamp(ms: Long): String =
+        (if (id.notula.app.core.UiStrings.isEnglish) stampFmtEn else stampFmtId).format(zoned(ms))
 }

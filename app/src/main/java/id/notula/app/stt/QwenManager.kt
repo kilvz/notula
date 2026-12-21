@@ -106,7 +106,8 @@ object QwenManager {
     fun isSupported(context: Context): Boolean = isArm64() && ramGb(context) >= 5.5
 
     fun dir(context: Context): File =
-        ModelPaths.find(context, "qwen3-asr") ?: ModelPaths.target(context, "qwen3-asr")
+        ModelPaths.find(context, "qwen3-asr/decoder.int8.onnx")?.parentFile
+            ?: ModelPaths.target(context, "qwen3-asr")
 
     fun legacyDirs(context: Context): List<File> = listOf(
         ModelPaths.internalRoot(context).resolve("qwen3-asr"),
@@ -243,6 +244,7 @@ object QwenManager {
     }
 
     fun isInstalled(context: Context): Boolean {
+        if (History.prefs.prefs.corruptModels.contains("qwen")) return false
         if (ModelPaths.isSafMode()) {
             return FILES.all { f ->
                 ModelPaths.safLength(context, "qwen3-asr/${f.path}") == f.bytes
@@ -368,7 +370,14 @@ object QwenManager {
     }
 
     fun download(context: Context) {
-        DownloadService.startQwen(context)
+        if (!DownloadService.startQwen(context)) {
+            _progress.value = Progress(
+                active = false,
+                error = if (UiStrings.isEnglish)
+                    "Could not start background download — try again from the app"
+                else "Tidak bisa memulai unduhan latar — coba lagi dari aplikasi"
+            )
+        }
     }
 
     /** Dijalankan oleh DownloadService (foreground) agar tetap hidup di latar. */
@@ -376,7 +385,15 @@ object QwenManager {
         // Epoch ditangkap SEBELUM menunggu mutex: cancel() yang datang saat
         // unduhan ini antre tidak boleh tertimpa reset di dalam lock.
         val epoch = cancelEpoch.get()
-        downloadMutex.withLock { downloadLocked(context, epoch) }
+        if (!SessionGuard.tryEnterLocal()) {
+            _progress.value = Progress(active = false, error = UiStrings.s366)
+            return@withContext false
+        }
+        try {
+            downloadMutex.withLock { downloadLocked(context, epoch) }
+        } finally {
+            SessionGuard.exitLocal()
+        }
     }
 
     private suspend fun downloadLocked(context: Context, epoch: Int): Boolean {
@@ -385,24 +402,31 @@ object QwenManager {
             _progress.value = Progress(active = false, error = UiText.cancelled)
             return false
         }
-        if (SessionGuard.isBusy()) {
-            _progress.value = Progress(active = false, error = UiStrings.s366)
-            return false
-        }
         _progress.value = Progress(active = true)
         return try {
             val corrupt = History.prefs.prefs.corruptModels.contains("qwen")
+            val root = dir(context)
             if (corrupt) {
-                // Bersihkan salinan korup di SAF maupun lokal/publik lama.
-                // Flag corrupt hanya dibersihkan setelah unduhan sukses.
+                // Hapus hanya salinan yang tidak cocok ukuran+SHA-256; staging
+                // lokal yang sudah terverifikasi dipertahankan untuk retry copyToSaf.
                 if (ModelPaths.isSafMode()) {
                     FILES.forEach { ModelPaths.deleteSaf(context, "qwen3-asr/${it.path}") }
                     ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
                 }
-                legacyDirs(context).forEach { runCatching { it.deleteRecursively() } }
-                runCatching { dir(context).deleteRecursively() }
+                legacyDirs(context).filter { it.absolutePath != root.absolutePath }.forEach {
+                    runCatching { it.deleteRecursively() }
+                }
+                for (f in FILES) {
+                    val local = File(root, f.path)
+                    if (!(local.isFile && local.length() == f.bytes &&
+                            ModelPaths.fileMatchesSha(local, f.sha256))
+                    ) {
+                        runCatching { local.delete() }
+                        runCatching { File(local.absolutePath + ".part").delete() }
+                    }
+                }
+                runCatching { File(root, ".verified").delete() }
             }
-            val root = dir(context)
             root.mkdirs()
             val safMode = ModelPaths.isSafMode()
             // Berkas yang sudah utuh+terverifikasi di SAF atau lokal tidak diunduh ulang.
@@ -495,11 +519,10 @@ object QwenManager {
                 }
             }
             if (cancelled()) throw CancellationException("cancelled")
-            if (!writeMarker(root)) error(UiText.saveModelFailed)
             if (safMode) {
                 // Salin hasil unduhan ke folder pilihan SEBELUM ditandai
-                // terverifikasi/selesai; staging hanya dibersihkan setelah
-                // semua salinan berhasil.
+                // terverifikasi/selesai; staging dibiarkan agar engine native
+                // tidak menyalin ulang ~940 MB dari SAF pada sesi berikutnya.
                 for (f in FILES) {
                     if (f.path in safValid) continue
                     if (cancelled()) throw CancellationException("cancelled")
@@ -508,11 +531,30 @@ object QwenManager {
                         error(UiText.qwenCopyFailed(f.path))
                     }
                 }
-                if (!ModelPaths.copyToSaf(context, "qwen3-asr/.verified", File(root, ".verified"))) {
-                    error(UiText.copyToFolderFailed)
-                }
-                // Staging dibiarkan agar engine native tidak menyalin ulang
-                // ~940 MB dari SAF pada sesi berikutnya.
+                // Marker .verified SAF dibuat dari file sementara, BUKAN dari
+                // root lokal yang mungkin tidak lengkap (mencegah isVerified()
+                // lokal palsu saat SAF dimatikan).
+                val markerTmp = File(
+                    ModelPaths.internalRoot(context),
+                    "qwen3-asr-verified.tmp-" + System.nanoTime()
+                )
+                val wrote = runCatching {
+                    markerTmp.parentFile?.mkdirs()
+                    FileOutputStream(markerTmp).use { out ->
+                        out.write("ok".toByteArray())
+                        out.flush()
+                        out.fd.sync()
+                    }
+                    true
+                }.getOrDefault(false)
+                val copiedOk = wrote && ModelPaths.copyToSaf(
+                    context, "qwen3-asr/.verified", markerTmp
+                )
+                runCatching { markerTmp.delete() }
+                if (!copiedOk) error(UiText.copyToFolderFailed)
+                runCatching { File(root, ".verified").delete() }
+            } else {
+                if (!writeMarker(root)) error(UiText.saveModelFailed)
             }
             History.prefs.update {
                 it.copy(
@@ -560,13 +602,15 @@ object QwenManager {
     }
 
     suspend fun delete(context: Context) = withContext(Dispatchers.IO) {
-        if (SessionGuard.isBusy()) return@withContext
-        val appCtx = context.applicationContext
-        // Unduhan/verifikasi sedang berjalan: batalkan, lalu hapus
-        // setelah mutex bebas agar tidak balapan dengan penulis berkas.
-        if (_progress.value.active) cancel()
-        downloadMutex.withLock {
-            if (!SessionGuard.isBusy()) deleteLocked(appCtx)
+        if (!SessionGuard.tryEnterLocal()) return@withContext
+        try {
+            val appCtx = context.applicationContext
+            // Unduhan/verifikasi sedang berjalan: batalkan, lalu hapus
+            // setelah mutex bebas agar tidak balapan dengan penulis berkas.
+            if (_progress.value.active) cancel()
+            downloadMutex.withLock { deleteLocked(appCtx) }
+        } finally {
+            SessionGuard.exitLocal()
         }
     }
 
@@ -578,7 +622,11 @@ object QwenManager {
             }
             if (!ModelPaths.deleteSaf(context, "qwen3-asr/.verified")) safOk = false
         }
-        runCatching { dir(context).deleteRecursively() }
+        // Hapus dari SEMUA root kandidat (internal, folder publik, kartu SD)
+        // agar tidak ada salinan 940 MB yatim di SD.
+        ModelPaths.candidates(context).forEach { root ->
+            runCatching { File(root, "qwen3-asr").deleteRecursively() }
+        }
         legacyDirs(context).forEach { runCatching { it.deleteRecursively() } }
         // Status hanya dibersihkan bila penghapusan SAF benar-benar berhasil.
         if (safOk) {

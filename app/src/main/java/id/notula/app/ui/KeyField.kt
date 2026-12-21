@@ -1,5 +1,6 @@
 package id.notula.app.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -10,6 +11,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,13 +20,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import id.notula.app.core.Engine
 import id.notula.app.core.History
@@ -45,16 +55,53 @@ fun ApiKeyField(
     prefs: Prefs,
     modifier: Modifier = Modifier
 ) {
+    val ctx = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var text by remember(engine) { mutableStateOf(prefs.keyOf(engine)) }
     var visible by remember(engine) { mutableStateOf(false) }
-    fun commit() {
-        if (text.trim() != History.prefs.prefs.keyOf(engine)) {
-            History.prefs.setKey(engine, text)
+    var focused by remember { mutableStateOf(false) }
+    val latestText = rememberUpdatedState(text)
+
+    fun commit(raw: String = latestText.value) {
+        if (raw.trim() != History.prefs.prefs.keyOf(engine)) {
+            val ok = History.prefs.setKey(engine, raw)
+            if (!ok) {
+                Toast.makeText(
+                    ctx,
+                    if (id.notula.app.core.UiStrings.isEnglish)
+                        "Could not store API key securely — try again"
+                    else "Gagal menyimpan API key dengan aman — coba lagi",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
-    DisposableEffect(engine) {
-        onDispose { commit() }
+
+    // Simpan juga saat app ke background dan saat field di-dispose (bukan hanya blur).
+    DisposableEffect(engine, lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) commit()
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(obs)
+            commit()
+        }
     }
+
+    // Debounce: simpan otomatis sesudah berhenti mengetik ~500ms.
+    LaunchedEffect(text) {
+        delay(500)
+        commit(text)
+    }
+
+    // Sinkronkan bila key berubah dari luar saat field tidak fokus.
+    val externalKey = prefs.keyOf(engine)
+    LaunchedEffect(externalKey) {
+        if (!focused && externalKey != text) text = externalKey
+    }
+
     OutlinedTextField(
         value = text,
         onValueChange = { text = it },
@@ -70,6 +117,10 @@ fun ApiKeyField(
             imeAction = ImeAction.Done,
             autoCorrectEnabled = false
         ),
+        keyboardActions = KeyboardActions(onDone = {
+            commit()
+            focusManager.clearFocus()
+        }),
         trailingIcon = {
             Text(
                 if (visible) "Hide" else "Show",
@@ -81,6 +132,9 @@ fun ApiKeyField(
                     .padding(horizontal = 8.dp, vertical = 12.dp)
             )
         },
-        modifier = modifier.onFocusChanged { if (!it.isFocused) commit() }
+        modifier = modifier.onFocusChanged {
+            focused = it.isFocused
+            if (!it.isFocused) commit()
+        }
     )
 }

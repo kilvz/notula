@@ -11,6 +11,7 @@ import id.notula.app.core.UiText
 import android.content.Context
 import android.net.Uri
 import id.notula.app.core.History
+import id.notula.app.core.LocalModels
 import id.notula.app.core.Session
 import id.notula.app.core.SessionBus
 import id.notula.app.core.SourceApp
@@ -46,6 +47,7 @@ object FileJob {
 
     @Volatile private var cancelled = false
     @Volatile private var job: Job? = null
+    private val stateLock = Any()
 
     /** Penanda pembatalan oleh pengguna di tahap pra-pemrosesan mana pun. */
     private class JobCancelled : Exception()
@@ -55,9 +57,11 @@ object FileJob {
     }
 
     fun cancel() {
-        if (running.get()) {
-            cancelled = true
-            job?.cancel()
+        synchronized(stateLock) {
+            if (running.get()) {
+                cancelled = true
+                job?.cancel()
+            }
         }
     }
 
@@ -78,10 +82,10 @@ object FileJob {
             )
             return
         }
-        cancelled = false
+        synchronized(stateLock) { cancelled = false }
         _state.value = State(active = true, fileName = fileName)
 
-        job = scope.launch {
+        val startedJob = scope.launch {
             val started = System.currentTimeMillis()
             var finishedOk = false
             var engineRef: SttEngine? = null
@@ -91,8 +95,48 @@ object FileJob {
             var lastError: String? = null
             var producedLines = 0
             try {
-                val prefs = History.prefs.prefs
-                val engine = EngineFactory.create(prefs, History.prefs.modelPath(prefs.engine))
+                val basePrefs = History.prefs.prefs
+                val resolved = id.notula.app.core.EngineResolver.resolve(appCtx, basePrefs)
+                var prefs = if (resolved.engine != basePrefs.engine) {
+                    basePrefs.copy(engine = resolved.engine)
+                } else basePrefs
+                if (prefs.engine == id.notula.app.core.Engine.ANDROID) {
+                    throw IllegalStateException(UiText.androidEngineMicOnly)
+                }
+                val modelPath: String? = when (prefs.engine) {
+                    id.notula.app.core.Engine.LOCAL -> {
+                        if (prefs.localModelId == "custom" && prefs.customModelPath != null) {
+                            prefs.customModelPath
+                        } else {
+                            val choice = id.notula.app.core.MemoryGuard.resolveLocalModel(appCtx, prefs)
+                                ?: throw IllegalStateException(
+                                    UiText.noLocalModel(id.notula.app.core.MemoryGuard.summary(appCtx))
+                                )
+                            if (!LocalModels.isInstalled(appCtx, choice.id)) {
+                                throw IllegalStateException(UiText.modelIncomplete)
+                            }
+                            if (id.notula.app.core.ModelPaths.isSafMode()) "saf://${choice.id}"
+                            else LocalModels.fileFor(appCtx, choice.id)?.absolutePath
+                        }
+                    }
+                    id.notula.app.core.Engine.QWEN -> {
+                        if (!id.notula.app.core.MemoryGuard.canRunQwen(appCtx, prefs)) {
+                            val localPrefs = prefs.copy(engine = id.notula.app.core.Engine.LOCAL)
+                            val choice = id.notula.app.core.MemoryGuard.resolveLocalModel(appCtx, localPrefs)
+                                ?: throw IllegalStateException(
+                                    UiText.qwenLowRam(id.notula.app.core.MemoryGuard.info(appCtx).availMb)
+                                )
+                            if (!LocalModels.isInstalled(appCtx, choice.id)) {
+                                throw IllegalStateException(UiText.modelIncomplete)
+                            }
+                            prefs = localPrefs
+                            if (id.notula.app.core.ModelPaths.isSafMode()) "saf://${choice.id}"
+                            else LocalModels.fileFor(appCtx, choice.id)?.absolutePath
+                        } else History.prefs.modelPath(prefs.engine)
+                    }
+                    else -> History.prefs.modelPath(prefs.engine)
+                }
+                val engine = EngineFactory.create(prefs, modelPath)
                 engineRef = engine
                 checkCancelled()
                 warmup = if (prefs.engine == id.notula.app.core.Engine.LOCAL ||
@@ -101,19 +145,23 @@ object FileJob {
                 SessionBus.setEngineLabel("${engine.label} · file")
                 SessionBus.running("Mendekode audio…")
 
-                val pcm = withContext(Dispatchers.IO) {
+                var pcm: ShortArray? = withContext(Dispatchers.IO) {
                     AudioFileDecoder.decode(appCtx, uri) { cancelled }
                 }
+                if (pcm == null) throw JobCancelled()
                 checkCancelled()
-                if (prefs.soundDetection) {
-                    withContext(Dispatchers.Default) {
+                // Deteksi bunyi + split di dalam satu blok agar referensi PCM
+                // penuh tidak tertahan di frame coroutine setelah split.
+                val rawSegments = withContext(Dispatchers.Default) {
+                    val audio = pcm ?: throw JobCancelled()
+                    if (prefs.soundDetection) {
                         runCatching {
                             SoundDetector(appCtx, prefs.soundThreshold, UiText.soundLabelLanguage(prefs)).use { det ->
                                 var i = 0
-                                while (i < pcm.size) {
+                                while (i < audio.size) {
                                     checkCancelled()
-                                    val end = minOf(i + 1600, pcm.size)
-                                    val chunk = pcm.copyOfRange(i, end)
+                                    val end = minOf(i + 1600, audio.size)
+                                    val chunk = audio.copyOfRange(i, end)
                                     det.feed(chunk, i * 1000L / 16000).forEach { (label, at) ->
                                         SessionBus.addSound(label, at)
                                     }
@@ -122,10 +170,14 @@ object FileJob {
                             }
                         }.onFailure { if (it is JobCancelled) throw it }
                     }
+                    checkCancelled()
+                    split(audio)
                 }
-                checkCancelled()
-                var workPcm = pcm
-                if (prefs.denoise) {
+                // Lepaskan PCM penuh sebelum denoise/transkripsi agar tidak ada
+                // 3 salinan penuh (pcm + hasil denoise + segmen) di heap.
+                pcm = null
+                if (rawSegments.isEmpty()) error(UiText.noSpeechInFile)
+                val segments: List<Pair<Long, ShortArray>> = if (prefs.denoise) {
                     val handle = DenoiseModel.open(appCtx, prefs.denoiseModel)
                     if (handle != null) {
                         SessionBus.status(UiText.reducingNoise)
@@ -134,21 +186,21 @@ object FileJob {
                             enh = runCatching { SpeechEnhancer(prefs.denoiseModel, handle.paths) }.getOrNull()
                             checkCancelled()
                             if (enh?.available == true) {
-                                enhanceChunked(enh, pcm)
-                                    ?.takeIf { it.isNotEmpty() }
-                                    ?.let { workPcm = it }
-                            }
+                                rawSegments.map { (offset, seg) ->
+                                    checkCancelled()
+                                    val out = runCatching { enh.process(seg) }.getOrNull()
+                                    offset to (out?.takeIf { it.isNotEmpty() } ?: seg)
+                                }
+                            } else rawSegments
                         } finally {
                             runCatching { enh?.close() }
                             runCatching { handle.close() }
                         }
                     } else {
                         SessionBus.status(UiText.denoiseModelMissing)
+                        rawSegments
                     }
-                }
-                checkCancelled()
-                val segments = withContext(Dispatchers.Default) { split(workPcm) }
-                if (segments.isEmpty()) error(UiText.noSpeechInFile)
+                } else rawSegments
 
                 _state.value = _state.value.copy(total = segments.size)
                 checkCancelled()
@@ -170,6 +222,9 @@ object FileJob {
                 }
                 segments.forEachIndexed { index, (offsetMs, seg) ->
                     checkCancelled()
+                    if (id.notula.app.core.MemoryGuard.info(appCtx).availMb < 120) {
+                        error(UiText.lowRamStopped)
+                    }
                     SessionBus.status(UiText.transcribingPart(index + 1, segments.size))
                     val text = runCatching { engine.transcribe(seg, 16000) }.getOrElse { e ->
                         if (e is CancellationException) throw e
@@ -215,13 +270,13 @@ object FileJob {
                     error(lastError ?: UiText.transcriptionFailed)
                 }
                 SessionBus.setLines(SessionBus.lines.value)
-                finishedOk = true
                 val lines = SessionBus.lines.value
                 if (lines.isNotEmpty()) {
                     History.store.save(
                         Session(lines = lines, id = UUID.randomUUID().toString(), startedAt = started, endedAt = System.currentTimeMillis())
                     )
                 }
+                finishedOk = true
                 SessionBus.status(UiText.fileDone(lines.size))
                 _state.value = _state.value.copy(active = false, finished = true)
             } catch (e: JobCancelled) {
@@ -244,16 +299,22 @@ object FileJob {
                 withContext(NonCancellable) {
                     warmup?.cancel()
                     runCatching { warmup?.join() }
+                    runCatching { speakerRef?.close() }
+                    runCatching { engineRef?.closeAndJoin() }
                 }
-                runCatching { speakerRef?.close() }
-                runCatching { engineRef?.closeAndJoin() }
                 SessionBus.stop(
                     keepError = !finishedOk &&
                         SessionBus.status.value == id.notula.app.core.CaptureStatus.ERROR
                 )
-                running.set(false)
-                job = null
+                synchronized(stateLock) {
+                    running.set(false)
+                    job = null
+                }
             }
+        }
+        synchronized(stateLock) {
+            if (cancelled) startedJob.cancel()
+            job = startedJob
         }
     }
 
@@ -315,7 +376,7 @@ object FileJob {
             }
             i = end
         }
-        vad.flush()?.let { seg ->
+        vad.flushAll().forEach { seg ->
             out += ((pcm.size - seg.size).coerceAtLeast(0)) * 1000L / 16000 to seg
         }
 
