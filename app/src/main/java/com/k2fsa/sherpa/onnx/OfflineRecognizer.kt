@@ -16,7 +16,32 @@ data class OfflineRecognizerResult(
     // The decoded word IDs. Empty for greedy search decoding, non-empty when
     // an HLG graph is used, i.e. when ctcFstDecoderConfig.graph is set.
     val words: IntArray = IntArray(0),
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is OfflineRecognizerResult) return false
+        return text == other.text &&
+            tokens.contentEquals(other.tokens) &&
+            timestamps.contentEquals(other.timestamps) &&
+            lang == other.lang &&
+            emotion == other.emotion &&
+            event == other.event &&
+            durations.contentEquals(other.durations) &&
+            words.contentEquals(other.words)
+    }
+
+    override fun hashCode(): Int {
+        var result = text.hashCode()
+        result = 31 * result + tokens.contentHashCode()
+        result = 31 * result + timestamps.contentHashCode()
+        result = 31 * result + lang.hashCode()
+        result = 31 * result + emotion.hashCode()
+        result = 31 * result + event.hashCode()
+        result = 31 * result + durations.contentHashCode()
+        result = 31 * result + words.contentHashCode()
+        return result
+    }
+}
 
 data class OfflineTransducerModelConfig(
     var encoder: String = "",
@@ -192,8 +217,10 @@ data class OfflineRecognizerConfig(
 
 class OfflineRecognizer(
     assetManager: AssetManager? = null,
-    val config: OfflineRecognizerConfig,
-) {
+    config: OfflineRecognizerConfig,
+) : AutoCloseable {
+    var config: OfflineRecognizerConfig = config
+        private set
     @Volatile private var ptr: Long
     private val lock = Any()
 
@@ -222,6 +249,8 @@ class OfflineRecognizer(
 
     fun release() = finalize()
 
+    override fun close() = release()
+
     fun createStream(): OfflineStream = synchronized(lock) {
         OfflineStream(createStream(handle()))
     }
@@ -230,15 +259,20 @@ class OfflineRecognizer(
         OfflineStream(createStreamWithHotwords(handle(), hotwords))
     }
 
-    fun getResult(stream: OfflineStream): OfflineRecognizerResult =
+    fun getResult(stream: OfflineStream): OfflineRecognizerResult = synchronized(lock) {
+        handle()
         stream.withHandle { sp -> getResult(sp) }
+    }
 
     fun decode(stream: OfflineStream) = synchronized(lock) {
         val p = handle()
         stream.withHandle { sp -> decode(p, sp) }
     }
 
-    fun setConfig(config: OfflineRecognizerConfig) = synchronized(lock) { setConfig(handle(), config) }
+    fun setConfig(config: OfflineRecognizerConfig) = synchronized(lock) {
+        setConfig(handle(), config)
+        this.config = config
+    }
 
     private external fun delete(ptr: Long)
 
@@ -1047,7 +1081,7 @@ fun getOfflineModelConfig(type: Int): OfflineModelConfig? {
                     ),
                 ),
                 tokens = "$modelDir/tokens.txt",
-                debug = true,
+                debug = false,
             )
         }
 
@@ -1065,7 +1099,7 @@ fun getOfflineModelConfig(type: Int): OfflineModelConfig? {
                     ),
                 ),
                 tokens = "$modelDir/tokens.txt",
-                debug = true,
+                debug = false,
             )
         }
 
@@ -1083,7 +1117,7 @@ fun getOfflineModelConfig(type: Int): OfflineModelConfig? {
                     ),
                 ),
                 tokens = "$modelDir/tokens.txt",
-                debug = true,
+                debug = false,
             )
         }
 
@@ -1237,7 +1271,7 @@ fun getOfflineModelConfig(type: Int): OfflineModelConfig? {
                     ),
                 ),
                 tokens = "$modelDir/tokens.txt",
-                debug = true,
+                debug = false,
             )
         }
 
@@ -1255,7 +1289,7 @@ fun getOfflineModelConfig(type: Int): OfflineModelConfig? {
                     ),
                 ),
                 tokens = "$modelDir/tokens.txt",
-                debug = true,
+                debug = false,
             )
         }
 
@@ -1273,7 +1307,7 @@ fun getOfflineModelConfig(type: Int): OfflineModelConfig? {
                     ),
                 ),
                 tokens = "$modelDir/tokens.txt",
-                debug = true,
+                debug = false,
             )
         }
 
@@ -1428,7 +1462,7 @@ fun getOfflineModelConfig(type: Int): OfflineModelConfig? {
                     ),
                 ),
                 tokens = "$modelDir/tokens.txt",
-                debug = true,
+                debug = false,
             )
         }
 
@@ -1447,7 +1481,7 @@ fun getOfflineModelConfig(type: Int): OfflineModelConfig? {
                     ),
                 ),
                 tokens = "$modelDir/tokens.txt",
-                debug = true,
+                debug = false,
             )
         }
 
@@ -1466,7 +1500,7 @@ fun getOfflineModelConfig(type: Int): OfflineModelConfig? {
                     ),
                 ),
                 tokens = "$modelDir/tokens.txt",
-                debug = true,
+                debug = false,
             )
         }
 
@@ -1483,7 +1517,7 @@ fun getOfflineModelConfig(type: Int): OfflineModelConfig? {
                     ),
                 ),
                 tokens = "$modelDir/tokens.txt",
-                debug = true,
+                debug = false,
             )
         }
 
@@ -1504,7 +1538,7 @@ fun getOfflineModelConfig(type: Int): OfflineModelConfig? {
                 ),
                 tokens = "$modelDir/tokens.txt",
                 modelType = "transducer",
-                debug = true,
+                debug = false,
             )
         }
 
@@ -1523,7 +1557,7 @@ fun getOfflineModelConfig(type: Int): OfflineModelConfig? {
                 ),
                 tokens = "$modelDir/tokens.txt",
                 modelType = "transducer",
-                debug = true,
+                debug = false,
             )
         }
     }

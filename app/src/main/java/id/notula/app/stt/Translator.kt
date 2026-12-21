@@ -71,12 +71,13 @@ object Translator {
     )
 
     private fun isLatinScriptTarget(code: String?): Boolean {
-        val base = code?.trim()?.lowercase(Locale.ROOT)?.substringBefore('-') ?: return false
+        val base = code?.trim()?.lowercase(Locale.ROOT)
+            ?.substringBefore('-')?.substringBefore('_') ?: return false
         return base !in NON_LATIN_TARGET_LANGS
     }
 
     private fun mlkitTag(tag: String): String {
-        val v = tag.trim().lowercase(Locale.ROOT)
+        val v = tag.trim().lowercase(Locale.ROOT).substringBefore('-')
         return when (v) {
             "fil", "tl" -> "tl"
             "in", "ind" -> "id"
@@ -90,7 +91,10 @@ object Translator {
         "[\\u0400-\\u04FF\\u4E00-\\u9FFF\\u3400-\\u4DBF\\u3040-\\u30FF\\uAC00-\\uD7AF" +
             "\\u0600-\\u06FF\\u0E00-\\u0E7F\\u0900-\\u097F\\u0590-\\u05FF" +
             "\\u0370-\\u03FF\\u0980-\\u09FF\\u0B80-\\u0BFF\\u1000-\\u109F" +
-            "\\u1780-\\u17FF\\u0E80-\\u0EFF\\u10A0-\\u10FF\\u0530-\\u058F]"
+            "\\u1780-\\u17FF\\u0E80-\\u0EFF\\u10A0-\\u10FF\\u0530-\\u058F" +
+            "\\u0A00-\\u0A7F\\u0A80-\\u0AFF\\u0B00-\\u0B7F\\u0C00-\\u0C7F" +
+            "\\u0C80-\\u0CFF\\u0D00-\\u0D7F\\u0D80-\\u0DFF\\u0780-\\u07BF" +
+            "\\u0F00-\\u0FFF\\u1200-\\u137F]"
     )
 
     fun targetLabel(code: String): String = when (code) {
@@ -195,6 +199,17 @@ object Translator {
         return withContext(Dispatchers.Default) {
             var result: String? = null
             if (prefs.translationEngine == "google") {
+                val source = if (prefs.language != "auto") prefs.language else try {
+                    detectLanguage(text)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    null
+                }
+                if (source != null &&
+                    mlkitTag(source) == mlkitTag(target) &&
+                    !NON_LATIN.containsMatchIn(text)
+                ) return@withContext text
                 result = try {
                     withTimeoutOrNull(20_000) { googleTranslate(text, target) }
                         ?.takeIf { it.isNotBlank() }
@@ -300,7 +315,7 @@ object Translator {
                         val seg = segs.optJSONArray(i) ?: continue
                         if (seg.isNull(0)) continue
                         val part = seg.optString(0)
-                        if (part.isNotEmpty() && part != "null") sb.append(part)
+                        if (part.isNotEmpty()) sb.append(part)
                     }
                     sb.toString().trim().takeIf { it.isNotBlank() }
                 }

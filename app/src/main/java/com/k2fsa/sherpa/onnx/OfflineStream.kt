@@ -1,6 +1,6 @@
 package com.k2fsa.sherpa.onnx
 
-class OfflineStream(ptr: Long) {
+class OfflineStream internal constructor(ptr: Long) : AutoCloseable {
     @Volatile private var ptr: Long = ptr
     private val lock = Any()
     init {
@@ -11,11 +11,20 @@ class OfflineStream(ptr: Long) {
         check(it != 0L) { "OfflineStream already released" }
     }
 
-    internal fun <T> withHandle(block: (Long) -> T): T =
-        synchronized(lock) { block(handle()) }
+    internal fun <T> withHandle(block: (Long) -> T): T {
+        try {
+            return synchronized(lock) { block(handle()) }
+        } finally {
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
 
-    fun acceptWaveform(samples: FloatArray, sampleRate: Int) =
+    fun acceptWaveform(samples: FloatArray, sampleRate: Int) {
+        require(sampleRate > 0) { "sampleRate harus > 0" }
         withHandle { p -> acceptWaveform(p, samples, sampleRate) }
+    }
 
     fun setOption(key: String, value: String) =
         withHandle { p -> setOption(p, key, value) }
@@ -33,13 +42,7 @@ class OfflineStream(ptr: Long) {
 
     fun release() = finalize()
 
-    fun use(block: (OfflineStream) -> Unit) {
-        try {
-            block(this)
-        } finally {
-            release()
-        }
-    }
+    override fun close() = release()
 
     private external fun acceptWaveform(ptr: Long, samples: FloatArray, sampleRate: Int)
     private external fun setOption(ptr: Long, key: String, value: String)

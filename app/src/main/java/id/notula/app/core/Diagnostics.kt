@@ -101,13 +101,15 @@ object Diagnostics {
     fun crashFile(context: Context): File = File(context.filesDir, "last_crash.txt")
 
     private val secretRegexes = listOf(
-        Regex("""(?i)((?:Bearer|Token)\s+)[A-Za-z0-9._~+/=-]{8,}"""),
-        Regex("""(?i)["']?(?:x-goog-api-key|xi-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|authorization)["']?\s*[=:]\s*["']?([^\s&,"'\}]{6,})"""),
-        Regex("""\b(sk[-_][A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{10,}|gsk_[A-Za-z0-9_-]{8,}|xai-[A-Za-z0-9_-]{8,})""")
+        Regex("""(?i)((?:Bearer|Token|Basic|Digest|ApiKey)\s+)[A-Za-z0-9._~+/=-]{8,}"""),
+        Regex("""(?i)["']?(?:x-goog-api-key|xi-api-key|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|authorization)["']?\s*[=:]\s*["']?([^\s&,"'\}]{6,})"""),
+        Regex("""\b(sk[-_][A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{10,}|gsk_[A-Za-z0-9_-]{8,}|xai-[A-Za-z0-9_-]{8,})"""),
+        Regex("""(?i)([?&]key=)[^&\s"']{6,}""")
     )
 
     internal fun redactSecrets(text: String): String {
-        var out = text
+        var out = Regex("""(?i)((?:Proxy-)?Authorization\s*[:=]\s*)(?:[A-Za-z]+\s+)?[^\s,;"']+""")
+            .replace(text) { "${it.groupValues[1]}[redacted]" }
         out = secretRegexes[0].replace(out) { "${it.groupValues[1]}[redacted]" }
         out = secretRegexes[1].replace(out) { m ->
             val v = m.groupValues[1]
@@ -115,6 +117,7 @@ object Diagnostics {
             if (idx >= 0) m.value.substring(0, idx) + "[redacted]" else "[redacted]"
         }
         out = secretRegexes[2].replace(out, "[redacted]")
+        out = secretRegexes[3].replace(out) { "${it.groupValues[1]}[redacted]" }
         return out
     }
 
@@ -131,10 +134,16 @@ object Diagnostics {
                 else safe.take(14000) + "\n…[truncated]…\n" + safe.takeLast(5500)
             val file = crashFile(context)
             val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(clipped)
+            java.io.FileOutputStream(tmp).use { out ->
+                out.write(clipped.toByteArray(Charsets.UTF_8))
+                out.flush()
+                runCatching { out.fd.sync() }
+            }
             if (!tmp.renameTo(file)) {
-                runCatching { file.delete() }
-                if (!tmp.renameTo(file)) runCatching { tmp.delete() }
+                // Jangan hapus last_crash.txt lama sebelum pengganti valid.
+                if (!id.notula.app.core.replaceModelFile(tmp, file)) {
+                    runCatching { tmp.delete() }
+                }
             }
         }
     }
@@ -151,10 +160,11 @@ object Diagnostics {
             return null
         }
         return runCatching {
-            val max = 64 * 1024
+            val max = 96 * 1024
             val bytes = ByteArray(max)
             val n = java.io.FileInputStream(f).use { it.read(bytes) }
-            if (n > 0) String(bytes, 0, n, Charsets.UTF_8) else ""
+            val raw = if (n > 0) String(bytes, 0, n, Charsets.UTF_8) else ""
+            redactSecrets(raw)
         }.getOrNull()
     }
 

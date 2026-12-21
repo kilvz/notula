@@ -18,7 +18,9 @@ import id.notula.app.R
 import id.notula.app.core.AppCtx
 import id.notula.app.stt.ModelManager
 import id.notula.app.stt.QwenManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -184,10 +186,18 @@ class DownloadService : Service() {
             val gen = generation
             val kind = reqKind
             val prevJob = previousJob
-            val started = scope.launch {
+            val started = scope.launch(start = CoroutineStart.LAZY) {
+              val self = kotlinx.coroutines.currentCoroutineContext()[Job]
+              try {
                 // Tunggu job lama (biasanya baru dibatalkan) benar-benar selesai
                 // melepas SessionGuard/file sebelum mulai unduhan baru.
-                if (prevJob != null && prevJob !== job) runCatching { prevJob.join() }
+                if (prevJob != null && prevJob !== self) {
+                    try {
+                        prevJob.join()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {}
+                }
                 val ticker = launch {
                     while (isActive && generation == gen) {
                         val q = QwenManager.progress.value
@@ -222,10 +232,14 @@ class DownloadService : Service() {
                     }
                 }
 
-                val ok = runCatching {
+                val ok = try {
                     if (kind == KIND_QWEN) QwenManager.downloadNow(this@DownloadService)
                     else ModelManager.downloadNow(this@DownloadService, activeModelId, manual = manual)
-                }.getOrDefault(false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    false
+                }
 
                 ticker.cancelAndJoin()
                 if (!isActive) return@launch // dibatalkan: ACTION_CANCEL sudah membersihkan
@@ -243,9 +257,15 @@ class DownloadService : Service() {
                     ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                     stopSelf(latestStartId)
                 }
+              } finally {
+                synchronized(stateLock) {
+                    if (previousJob === self) previousJob = null
+                }
+              }
             }
             job = started
             previousJob = started
+            started.start()
         }
         return START_NOT_STICKY
     }

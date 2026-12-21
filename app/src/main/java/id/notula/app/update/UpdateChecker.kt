@@ -49,6 +49,7 @@ object UpdateChecker {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(false)
         .followSslRedirects(false)
         .build()
 
@@ -59,7 +60,13 @@ object UpdateChecker {
 
     /** Hanya izinkan URL https port 443 ke host GitHub resmi (dan repo resmi di github.com/raw). */
     fun isSafeUrl(url: String?): Boolean {
-        val u = url?.trim().orEmpty().toHttpUrlOrNull() ?: return false
+        val raw = url?.trim { it == ' ' } ?: return false
+        if (raw.isEmpty() || raw.any { it.code < 0x20 || it.code == 0x7F }) return false
+        val rawLower = raw.lowercase(Locale.ROOT)
+        if ("%2e" in rawLower || "%2f" in rawLower || "%5c" in rawLower ||
+            ".." in rawLower || "\\" in raw
+        ) return false
+        val u = raw.toHttpUrlOrNull() ?: return false
         if (u.scheme != "https" || u.port != 443) return false
         if (u.username.isNotEmpty() || u.password.isNotEmpty()) return false
         val host = u.host.lowercase(Locale.ROOT)
@@ -133,6 +140,7 @@ object UpdateChecker {
                 .build()
             return client.newCall(req).await().use { res ->
                 if (res.code == 404) {
+                    UpdateState.available.value = null
                     UpdateState.message.value = UiText.updateNoRelease
                     return@use null
                 }
@@ -216,11 +224,13 @@ object UpdateChecker {
     }
 
     private fun parseVer(v: String): Ver {
-        val s = v.trim()
-        val m = Regex("""\d+(?:\.\d+)*""").find(s)
-        val core = m?.value?.split('.')?.map { it.toLongOrNull() ?: Long.MAX_VALUE }
-            ?: listOf(0L)
-        val rest = if (m != null) s.substring(m.range.last + 1) else ""
+        val s = v.trim().removePrefix("v").removePrefix("V")
+        // Wajib diawali angka versi; tag tanggal acak (mis. release-2026-12-21)
+        // tidak boleh dianggap versi lebih baru dari 1.60.
+        val m = Regex("""^(\d+(?:\.\d+)*)(.*)$""").matchEntire(s)
+            ?: return Ver(listOf(0L), null)
+        val core = m.groupValues[1].split('.').map { it.toLongOrNull() ?: Long.MAX_VALUE }
+        val rest = m.groupValues[2]
         val preRaw = rest.substringBefore('+')
             .takeIf { it.startsWith("-") }?.drop(1)?.takeIf { it.isNotBlank() }
         val pre = preRaw?.split('.', '-')?.map { it.lowercase(Locale.ROOT) }

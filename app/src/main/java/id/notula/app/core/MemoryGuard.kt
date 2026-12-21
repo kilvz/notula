@@ -108,6 +108,7 @@ object MemoryGuard {
     /** Qwen (±940 MB + buffer) muat hanya bila RAM cukup termasuk fitur aktif. */
     fun canRunQwen(context: Context, prefs: Prefs): Boolean {
         val info = info(context)
+        if (info.lowMemory) return false
         // Fitur tambahan ikut memakan RAM saat sesi berjalan.
         val extra = (if (prefs.speakerId) 300L else 0L) +
             (if (prefs.soundDetection) 150L else 0L) +

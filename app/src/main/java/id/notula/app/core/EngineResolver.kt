@@ -25,7 +25,8 @@ object EngineResolver {
     fun hasNetwork(context: Context): Boolean = runCatching {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }.getOrDefault(false)
 
     /** Android 12+ dengan recognizer on-device yang benar-benar offline. */
@@ -74,7 +75,9 @@ object EngineResolver {
         return when (prefs.engine) {
             Engine.ANDROID -> if (micOnly && androidReady) Choice(Engine.ANDROID) else fallback(Engine.ANDROID)
             Engine.LOCAL -> if (localReady) Choice(Engine.LOCAL) else fallback(Engine.LOCAL)
-            Engine.QWEN -> if (QwenManager.isInstalled(context)) {
+            Engine.QWEN -> if (QwenManager.isInstalled(context) &&
+                MemoryGuard.canRunQwen(context, prefs)
+            ) {
                 Choice(Engine.QWEN)
             } else {
                 fallback(Engine.QWEN)

@@ -3,6 +3,7 @@ package id.notula.app.stt
 import id.notula.app.core.MemoryGuard
 import id.notula.app.core.UiText
 import id.notula.app.core.UiStrings
+import android.content.ContentResolver
 import android.content.Context
 import android.media.AudioFormat
 import android.media.MediaCodec
@@ -29,25 +30,6 @@ object AudioFileDecoder {
     private const val MAX_SAMPLES = 16000 * 3600
     private const val MAX_DECODE_MS = 10L * 60L * 1000L
     private const val TARGET_RATE = 16000
-
-    private class PcmCollector(start: Int = 1 shl 18) {
-        var data = ShortArray(start)
-        var size = 0
-        fun add(src: ShortArray, count: Int) {
-            require(count >= 0 && count <= src.size)
-            // Guard overflow + batas anti-OOM sebelum alokasi apa pun.
-            if (count > MAX_SAMPLES - size) error(UiText.audioTooLong)
-            val needed = size + count
-            if (needed > data.size) {
-                val doubled = data.size.toLong() * 2L
-                val newCap = maxOf(needed.toLong(), doubled).coerceAtMost(MAX_SAMPLES.toLong())
-                data = data.copyOf(newCap.toInt())
-            }
-            System.arraycopy(src, 0, data, size, count)
-            size = needed
-        }
-        fun toArray(): ShortArray = if (size == data.size) data else data.copyOf(size)
-    }
 
     /**
      * Resampler linear streaming: posisi output fraksional dan sampel
@@ -125,17 +107,33 @@ object AudioFileDecoder {
         }
     }
 
-    /** API lama: hasilkan satu ShortArray penuh (dipakai test/pemanggil lama). */
+    /**
+     * API lama: hasilkan satu ShortArray penuh (hanya test/kompatibilitas;
+     * produksi memakai [decodeStream]). Mengumpulkan potongan lalu menyatukan
+     * sekali agar tidak ada pertumbuhan buffer + salinan ganda.
+     */
+    @Deprecated("Gunakan decodeStream agar tidak menampung seluruh PCM di heap")
     fun decode(
         context: Context,
         uri: Uri,
         isCancelled: () -> Boolean = { false }
     ): ShortArray {
-        val collector = PcmCollector()
+        val chunks = ArrayList<ShortArray>()
+        var total = 0L
         decodeStream(context, uri, isCancelled) { chunk, count ->
-            collector.add(chunk, count)
+            if (count > 0) {
+                if (count > MAX_SAMPLES - total) error(UiText.audioTooLong)
+                chunks += chunk.copyOf(count)
+                total += count
+            }
         }
-        return collector.toArray()
+        val out = ShortArray(total.toInt())
+        var off = 0
+        for (c in chunks) {
+            System.arraycopy(c, 0, out, off, c.size)
+            off += c.size
+        }
+        return out
     }
 
     /**
@@ -153,6 +151,9 @@ object AudioFileDecoder {
         var codec: MediaCodec? = null
         var codecStarted = false
         try {
+            require(uri.scheme == ContentResolver.SCHEME_CONTENT) {
+                UiText.audioFileUnsupported
+            }
             extractor.setDataSource(context, uri, null)
             var trackIndex = -1
             var format: MediaFormat? = null
@@ -179,16 +180,16 @@ object AudioFileDecoder {
             }
 
             val mime = format.getString(MediaFormat.KEY_MIME) ?: error(UiText.unknownAudioFormat)
+            var sampleRate = format.intOr(MediaFormat.KEY_SAMPLE_RATE, 44100)
+            var channels = format.intOr(MediaFormat.KEY_CHANNEL_COUNT, 1)
+            var encoding = format.intOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+            // Tolak metadata format tak valid SEBELUM codec dibuat/dinyalakan.
+            validateFormat(sampleRate, channels, encoding)
             val dec = MediaCodec.createDecoderByType(mime)
             codec = dec
             dec.configure(format, null, null, 0)
             dec.start()
             codecStarted = true
-
-            var sampleRate = format.intOr(MediaFormat.KEY_SAMPLE_RATE, 44100)
-            var channels = format.intOr(MediaFormat.KEY_CHANNEL_COUNT, 1)
-            var encoding = format.intOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-            validateFormat(sampleRate, channels, encoding)
 
             var totalOut = 0L
             val emit: (ShortArray, Int) -> Unit = { arr, count ->
@@ -261,8 +262,8 @@ object AudioFileDecoder {
                                 val endLong = minOf(start + info.size.toLong(), cap)
                                 if (endLong > start && endLong <= Int.MAX_VALUE.toLong()) {
                                     val end = endLong.toInt()
-                                    buf.position(info.offset)
                                     buf.limit(end)
+                                    buf.position(info.offset)
                                     val mono = decodeBufferToMono(buf, encoding, channels)
                                     resampler.feed(mono, mono.size)
                                 }

@@ -16,6 +16,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -313,6 +316,15 @@ fun RecordButton(recording: Boolean, busy: Boolean = false, onClick: () -> Unit)
                 )
             )
             .padding(5.dp)
+            .semantics {
+                if (busy) {
+                    contentDescription = if (recording) {
+                        if (UiStrings.isEnglish) "Stopping…" else "Menghentikan…"
+                    } else {
+                        if (UiStrings.isEnglish) "Busy" else "Sibuk"
+                    }
+                }
+            }
             .clickable(interactionSource = source, indication = null, enabled = !busy, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -350,6 +362,7 @@ fun ModeChips(selected: CaptureMode, enabled: Boolean = true, onSelect: (Capture
             .clip(RoundedCornerShape(16.dp))
             .background(Surface1.copy(alpha = 0.7f))
             .border(1.dp, Line.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+            .selectableGroup()
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {

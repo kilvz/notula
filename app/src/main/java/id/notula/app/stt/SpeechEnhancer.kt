@@ -45,6 +45,7 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
                 )
             }
             else -> {
+                require(modelId == "gtcrn") { "model denoise tidak dikenal: $modelId" }
                 require(valid(paths.getOrNull(0))) { "model gtcrn tidak ada" }
                 OfflineSpeechDenoiserModelConfig(
                     gtcrn = OfflineSpeechDenoiserGtcrnModelConfig(model = paths[0]),
@@ -84,23 +85,30 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
                     }
                     val out = denoised?.samples
                     if (out != null && out.isNotEmpty()) {
-                        var res = ShortArray(out.size) { i ->
-                            val x = if (out[i].isFinite()) out[i] else 0f
-                            (x.coerceIn(-1f, 1f) * 32767f).toInt()
-                                .coerceIn(-32768, 32767).toShort()
+                        val converted = try {
+                            val raw = ShortArray(out.size) { i ->
+                                val x = if (out[i].isFinite()) out[i] else 0f
+                                (x.coerceIn(-1f, 1f) * 32767f).toInt()
+                                    .coerceIn(-32768, 32767).toShort()
+                            }
+                            // Model bisa mengembalikan sample rate selain 16 kHz.
+                            val outRate = denoised.sampleRate
+                            if (outRate > 0 && outRate != 16000) {
+                                id.notula.app.util.AudioUtil.resample(raw, outRate, 16000)
+                            } else raw
+                        } catch (t: Throwable) {
+                            debugLog("SpeechEnhancer") { "konversi/resample gagal: ${t.message}" }
+                            null
                         }
-                        // Model bisa mengembalikan sample rate selain 16 kHz.
-                        val outRate = denoised.sampleRate
-                        if (outRate > 0 && outRate != 16000) {
-                            res = id.notula.app.util.AudioUtil.resample(res, outRate, 16000)
+                        if (converted != null && converted.isNotEmpty()) {
+                            debugLog("SpeechEnhancer") {
+                                val ms = (System.nanoTime() - t0) / 1_000_000
+                                val rtf = ms / (pcm16.size / 16f)
+                                "enhance ${pcm16.size / 16}ms -> ${converted.size / 16}ms " +
+                                    "in ${ms}ms (RTF %.2f)".format(java.util.Locale.US, rtf)
+                            }
+                            result = converted
                         }
-                        debugLog("SpeechEnhancer") {
-                            val ms = (System.nanoTime() - t0) / 1_000_000
-                            val rtf = ms / (pcm16.size / 16f)
-                            "enhance ${pcm16.size / 16}ms -> ${res.size / 16}ms " +
-                                "in ${ms}ms (RTF %.2f)".format(java.util.Locale.US, rtf)
-                        }
-                        result = res
                     }
                 }
             }

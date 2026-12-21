@@ -65,7 +65,8 @@ class NotulaApp : Application() {
             if (!active) return
             if (!migrateStarted.compareAndSet(false, true)) return
             try {
-                withContext(Dispatchers.IO) { ModelPaths.migrateToPublic(appCtx) }
+                val done = withContext(Dispatchers.IO) { ModelPaths.migrateToPublic(appCtx) }
+                if (!done) migrateStarted.set(false)
             } catch (e: CancellationException) {
                 migrateStarted.set(false)
                 throw e

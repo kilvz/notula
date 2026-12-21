@@ -121,7 +121,7 @@ Can be turned off with the **Automatically download the best model** switch.
 - Source apps **may refuse** to share their audio (`allowAudioPlaybackCapture=false`). WhatsApp and some DRM players do this. The workaround: export/save the voice note as a file, then use **File → import audio**.
 - **Voice calls** cannot be recorded directly by third-party apps. Use **Microphone** mode with the loudspeaker.
 - Local transcription runs on-device: speed ±1–3× realtime depending on the phone's CPU. API mode is faster and more accurate for mixed languages.
-- API mode sends audio chunks to the chosen provider. Local mode sends no audio; transcript text is only sent to Google Translate if **Google (online)** translation is selected (model/language downloads still use the network).
+- API mode sends audio chunks to the chosen provider. Local mode sends no audio; transcript text is only sent to Google Translate if **Google (online)** translation is selected (model/language downloads still use the network). If the optional Gemini cloud engine is selected, Gemini translates inside that same cloud request; with Always translate off, non-Latin text still needs translation to a Latin-script output language, which uses Google Translate when Google (online) is selected.
 
 ## Build
 
@@ -143,8 +143,9 @@ Build output APK: `app/build/outputs/apk/release/app-release.apk` when signed by
 ```
 app/src/main/
   cpp/                     whisper.cpp + JNI (whisper_jni.cpp)
+  jniLibs/                 prebuilt sherpa-onnx / ONNX Runtime native libraries
+  assets/                  bundled YAMNet model/labels, license text, benchmark wav
   java/id/notula/app/
-    assets/                bundled YAMNet labels, license text, benchmark wav
     capture/               App detection (Usage Access; no Accessibility Service)
     core/                  models, preferences, state bus, session storage
     overlay/               floating caption overlay service

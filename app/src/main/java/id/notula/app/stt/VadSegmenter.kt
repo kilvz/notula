@@ -122,7 +122,12 @@ class VadSegmenter(
         return null
     }
 
-    /** Akhiri segmen yang sedang berjalan (mis. saat akhir file). */
+    /**
+     * Ambil satu segmen yang tertunda / akhiri segmen berjalan.
+     * Bila [push] pernah menghasilkan lebih dari satu segmen, pemanggil wajib
+     * memanggil berulang sampai null (atau gunakan [flushAll]) agar sisanya
+     * tidak tertinggal.
+     */
     fun flush(): ShortArray? {
         if (ready.isNotEmpty()) return ready.removeFirst()
         if (speechSamples < minSpeechSamples || len == 0) {

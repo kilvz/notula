@@ -148,15 +148,30 @@ fun OnboardingWizard(
         val sp = ctx.getSharedPreferences("notula_prefs", android.content.Context.MODE_PRIVATE)
         if (prefs.language == "auto" && !sp.getBoolean("lang_auto_picked_v1", false)) {
             sp.edit().putBoolean("lang_auto_picked_v1", true).apply()
-            val dev = Locale.getDefault().language.lowercase().let { lang ->
+            val dev = Locale.getDefault().language.lowercase(Locale.ROOT).let { lang ->
                 when (lang) {
                     "in" -> "id"
                     "tl" -> "fil"
                     else -> lang
                 }
             }
-            if (dev in AUDIO_LANGS) {
-                History.prefs.update { it.copy(language = dev) }
+            val outputUnset = !sp.contains("output_language")
+            val seededOutput = when (dev) {
+                "id" -> "id"
+                "ms" -> "ms"
+                "en" -> "en"
+                else -> "same"
+            }
+            if (dev in AUDIO_LANGS || outputUnset) {
+                History.prefs.update { cur ->
+                    val nextLang = if (dev in AUDIO_LANGS) dev else cur.language
+                    val nextOut = if (outputUnset) seededOutput else cur.outputLanguage
+                    cur.copy(
+                        language = nextLang,
+                        outputLanguage = nextOut,
+                        translateTo = translateToFor(nextOut)
+                    )
+                }
             }
         }
     }
@@ -520,9 +535,17 @@ private fun ModelStep(
                 Text(
                     UiText.getApiKeyAt(UiText.engineTitle(engine)),
                     color = VioletSoft, fontSize = 12.sp,
-                    modifier = Modifier.clickable {
-                        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(engine.docsUrl))) }
-                    }
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) {
+                            runCatching {
+                                ctx.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(engine.docsUrl))
+                                )
+                            }.onFailure {
+                                Toast.makeText(ctx, UiStrings.s122, Toast.LENGTH_SHORT).show()
+                            }
+                        }
                 )
             }
         }
@@ -568,7 +591,7 @@ private fun SourceStep(prefs: Prefs, permTick: Int, onOpenApps: () -> Unit) {
             )
         }
         Spacer(Modifier.height(12.dp))
-        val detectGranted = tick >= 0 && UsageTracker.hasAccess(ctx)
+        val detectGranted = tick >= 0 && UsageTracker.hasAccess(ctx, allowNudge = false)
         Text(
             if (detectGranted) UiText.appDetectOn
             else UiText.appDetectNeedsUsage,
@@ -579,13 +602,17 @@ private fun SourceStep(prefs: Prefs, permTick: Int, onOpenApps: () -> Unit) {
         Text(
             UiStrings.s052,
             color = VioletSoft, fontSize = 12.sp,
-            modifier = Modifier.clickable {
-                runCatching {
-                    ctx.startActivity(
-                        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
-                    )
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button) {
+                    runCatching {
+                        ctx.startActivity(
+                            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                        )
+                    }.onFailure {
+                        Toast.makeText(ctx, UiStrings.s122, Toast.LENGTH_SHORT).show()
+                    }
                 }
-            }
         )
     }
 }
@@ -629,6 +656,8 @@ private fun PermissionStep(permTick: Int, onRequestPermission: (String) -> Unit)
                             Uri.parse("package:" + ctx.packageName)
                         )
                     )
+                }.onFailure {
+                    Toast.makeText(ctx, UiStrings.s122, Toast.LENGTH_SHORT).show()
                 }
             }
         )
@@ -653,13 +682,19 @@ private fun FeaturesStep(prefs: Prefs, permTick: Int) {
             onChange = { v -> History.prefs.update { it.copy(soundDetection = v) } }
         )
         if (prefs.soundDetection) {
+            val safeSound = prefs.soundThreshold.takeIf { it.isFinite() }
+                ?.coerceIn(0.2f, 0.7f) ?: 0.35f
             Spacer(Modifier.height(6.dp))
             SliderRow(
                 label = UiStrings.s273,
-                value = prefs.soundThreshold,
+                value = safeSound,
                 range = 0.2f..0.7f,
-                valueText = "${(prefs.soundThreshold * 100).roundToInt()}%"
-            ) { v -> History.prefs.update { it.copy(soundThreshold = v) } }
+                valueText = "${(safeSound * 100).roundToInt()}%"
+            ) { v ->
+                if (v.isFinite()) History.prefs.update {
+                    it.copy(soundThreshold = v.coerceIn(0.2f, 0.7f))
+                }
+            }
         }
     }
     SectionCard(title = UiStrings.s218, accent = Mint) {
@@ -667,7 +702,11 @@ private fun FeaturesStep(prefs: Prefs, permTick: Int) {
             title = UiStrings.s139,
             subtitle = UiStrings.s148,
             checked = prefs.speakerId,
-            onChange = { v -> History.prefs.update { it.copy(speakerId = v) } }
+            onChange = { v ->
+                History.prefs.update {
+                    it.copy(speakerId = v, diarize = if (v) it.diarize else false)
+                }
+            }
         )
         if (prefs.speakerId) {
             Spacer(Modifier.height(10.dp))
@@ -679,13 +718,19 @@ private fun FeaturesStep(prefs: Prefs, permTick: Int) {
             )
         }
         if (prefs.speakerId && prefs.diarize) {
+            val safeDiar = prefs.diarizeThreshold.takeIf { it.isFinite() }
+                ?.coerceIn(0.25f, 0.65f) ?: 0.42f
             Spacer(Modifier.height(8.dp))
             SliderRow(
                 label = UiStrings.s141,
-                value = prefs.diarizeThreshold,
+                value = safeDiar,
                 range = 0.25f..0.65f,
-                valueText = "${(prefs.diarizeThreshold * 100).roundToInt()}%"
-            ) { v -> History.prefs.update { it.copy(diarizeThreshold = v) } }
+                valueText = "${(safeDiar * 100).roundToInt()}%"
+            ) { v ->
+                if (v.isFinite()) History.prefs.update {
+                    it.copy(diarizeThreshold = v.coerceIn(0.25f, 0.65f))
+                }
+            }
         }
     }
     SectionCard(title = UiStrings.s213, accent = Mint) {
@@ -704,6 +749,8 @@ private fun FeaturesStep(prefs: Prefs, permTick: Int) {
                                 Uri.parse("package:" + ctx.packageName)
                             )
                         )
+                    }.onFailure {
+                        Toast.makeText(ctx, UiStrings.s122, Toast.LENGTH_SHORT).show()
                     }
                 } else {
                     History.prefs.update { it.copy(overlayEnabled = v) }
@@ -739,6 +786,9 @@ private fun SummaryStep(prefs: Prefs, permTick: Int) {
     val ctx = LocalContext.current
     val modelProgress by id.notula.app.stt.ModelManager.progress.collectAsStateWithLifecycle()
     val qwenProgress by id.notula.app.stt.QwenManager.progress.collectAsStateWithLifecycle()
+    val effectiveLocalId = if (prefs.autoModel) {
+        prefs.bestModelId?.takeIf { it.isNotBlank() } ?: prefs.localModelId
+    } else prefs.localModelId
     val localReady by produceState<Boolean?>(
         initialValue = null,
         prefs.localModelId, prefs.autoModel, prefs.bestModelId, prefs.customModelPath,
@@ -749,10 +799,7 @@ private fun SummaryStep(prefs: Prefs, permTick: Int) {
             if (prefs.localModelId == "custom") {
                 prefs.customModelPath?.let { File(it).let { f -> f.isFile && f.length() > 0L } } == true
             } else {
-                val effective = if (prefs.autoModel) {
-                    prefs.bestModelId?.takeIf { it.isNotBlank() } ?: prefs.localModelId
-                } else prefs.localModelId
-                LocalModels.isInstalled(ctx, effective)
+                LocalModels.isInstalled(ctx, effectiveLocalId)
             }
         }
     }
@@ -775,7 +822,8 @@ private fun SummaryStep(prefs: Prefs, permTick: Int) {
             })
             add(UiStrings.s179 to UiText.engineTitle(prefs.engine))
             add(UiStrings.s196 to if (prefs.engine == Engine.LOCAL || prefs.engine == Engine.QWEN) {
-                if (prefs.engine == Engine.QWEN) "Qwen3-ASR" else prefs.localModelLabel
+                if (prefs.engine == Engine.QWEN) "Qwen3-ASR"
+                else LocalModels.byId(effectiveLocalId)?.title ?: effectiveLocalId
             } else "—")
             add(UiStrings.s287 to prefs.mode.label)
             add(UiText.filterAppsLabel to if (prefs.filterApps) {

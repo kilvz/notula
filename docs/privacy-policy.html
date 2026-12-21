@@ -28,40 +28,64 @@ does not show ads, and has no user accounts.</p>
   <li><strong>Audio</strong> from the microphone, other apps' audio (with the screen-capture
   permission you grant for each session), or audio files you import — processed to
   create transcripts.</li>
-  <li><strong>Transcripts and session history</strong> — stored only in the app's internal
-  storage on your device (never backed up to the cloud by the app).</li>
+  <li><strong>Transcripts and session history</strong> — stored encrypted with an Android
+  Keystore-protected key in the app's internal storage on your device. The app writes
+  atomically with a local backup file (not a cloud backup); it never backs up data to the
+  cloud automatically and the app excludes all app data from Android cloud backup and
+  device-transfer.</li>
   <li><strong>Voice profiles (optional)</strong> — if you name speakers, what is stored is a
   voice <em>embedding</em> (a mathematical representation), not your audio recordings.
-  Profiles stay on the device and can be deleted at any time.</li>
+  Profiles are stored encrypted with an Android Keystore-protected key in the app's
+  internal storage, stay on the device, and can be deleted at any time.</li>
   <li><strong>Your API keys</strong> (if you enter OpenAI/Groq/Gemini/ElevenLabs/
-  Deepgram/your own server keys) — stored encrypted on your device and used only
-  to contact the provider you choose.</li>
+  Deepgram/your own server keys) — stored encrypted with an Android Keystore-protected
+  key on your device and used only to contact the provider you choose.</li>
   <li><strong>Transcription model files</strong> you download inside the app — stored at
   the location you choose on your device (app internal storage, the app folder on
-  the SD card, or a folder you pick yourself through the system folder picker).</li>
+  the SD card, or a folder you pick yourself through the system folder picker).
+  Downloads are staged in internal storage first, verified (size + SHA-256), and used
+  from that staged copy when supported.</li>
+  <li><strong>Local diagnostics / crash logs</strong> — if a crash occurs, a short redacted
+  stack trace is written to the app's internal storage and shown only when you open
+  Diagnostics. It is never uploaded automatically; copying it is a manual action you take
+  (and copies of diagnostic text are marked sensitive to the clipboard on Android 13+).</li>
 </ul>
 
 <h2>2. Data sent off the device</h2>
 <p>Data is only sent when you choose a feature that needs it:</p>
 <ul>
-  <li><strong>The cloud engine you choose</strong> — audio chunks are sent to the API provider
-  you pick (OpenAI, Groq, Google Gemini, ElevenLabs, Deepgram, or your own server)
-  using your API key. Audio is never sent to any other provider.</li>
-  <li><strong>Translation</strong> — with the Local model (ML Kit) option,
-  translation runs on-device and transcript text is not sent to a separate
-  translation service. If you choose the Google (online) option, transcript text
-  (never audio) is sent to Google Translate; if that fails the app falls back to
-  on-device ML Kit. If you choose the optional Gemini cloud speech engine, Gemini
-  also translates the transcript inside the same Gemini cloud request when
-  translation is enabled. The first use of an ML Kit language pair downloads its
-  model (over Wi-Fi) from Google Play Services.</li>
+  <li><strong>The cloud engine you choose</strong> — audio chunks (or imported audio chunks)
+  are sent to the API provider you pick (OpenAI, Groq, Google Gemini, ElevenLabs, Deepgram,
+  or your own server) using your API key. Entering an API key also lets the app request
+  the provider's available model list directly from that provider. The provider's own
+  privacy policy governs its retention and deletion of data you send to it; Notula cannot
+  delete data held by third parties.</li>
+  <li><strong>Translation</strong> — the default <strong>Local model (ML Kit)</strong> option
+  runs translation on-device and transcript text is not sent to a separate translation
+  service. If you choose <strong>Google (online)</strong>, transcript text (never audio) is
+  sent to Google Translate; if that fails the app falls back to on-device ML Kit. When
+  Always translate is off, non-Latin transcript text is still translated into a Latin-script
+  output language, so with Google (online) selected that text is sent to Google Translate.
+  If you choose the optional Gemini cloud speech engine, Gemini also translates the
+  transcript inside the same Gemini cloud request when translation is enabled. The first
+  use of an ML Kit language pair downloads its model over Wi-Fi from Google Play Services.</li>
+  <li><strong>Android on-device speech recognition (optional)</strong> — the built-in
+  Android <code>SpeechRecognizer</code> runs only with the recognizer explicitly marked
+  on-device (Android 12+). The app requests offline recognition and on-device language
+  packs; the operating system/device vendor may still manage those packs or services under
+  its own policies. Transcript text is not sent to Notula servers by this engine.</li>
   <li><strong>Model downloads</strong> — when you download a model, your IP address is visible to
-  the download provider (e.g. GitHub/Hugging Face), as with any internet download.</li>
+  the download provider (e.g. GitHub/Hugging Face, or Google Play Services for ML Kit
+  language packs), as with any internet download.</li>
   <li><strong>Update check (direct-APK build only)</strong> — the GitHub APK variant
   queries the GitHub Releases API (api.github.com) for the latest release and its
   download links, as a normal HTTPS request; the Google Play variant does not perform
   this check and updates through Google Play only.</li>
 </ul>
+<p>Third-party providers listed above may retain or process data under their own terms and
+retention schedules. Uninstalling Notula or deleting local history cannot delete copies
+that a third-party provider already received; contact that provider or refer to its
+privacy policy and deletion tools for those copies.</p>
 <p>Apart from the above, Notula collects no analytics, installs no ad trackers,
 and does not share your data for marketing.</p>
 
@@ -69,6 +93,8 @@ and does not share your data for marketing.</p>
 <ul>
   <li><strong>Microphone</strong> — to record the speech being transcribed.</li>
   <li><strong>Notifications</strong> — to show the status of ongoing recording/transcription.</li>
+  <li><strong>Internet / network access</strong> — for cloud engines, online translation,
+  model downloads, and (direct-APK only) the GitHub update check.</li>
   <li><strong>Display over other apps (overlay)</strong> — only for the floating captions
   that you enable yourself; can be turned off at any time.</li>
   <li><strong>Screen/app-audio capture</strong> — only after you approve the system dialog
@@ -78,27 +104,40 @@ and does not share your data for marketing.</p>
   filtering. It reads the foreground package name on-device only, does not read screen
   content or keystrokes, and never leaves the device. You can revoke it at any time in
   system Settings.</li>
+  <li><strong>All files access (<code>MANAGE_EXTERNAL_STORAGE</code>, direct-APK/GitHub
+  build only)</strong> — never declared in the Google Play build. The non-Play APK uses
+  it only to read/write the optional public <code>/sdcard/Notula/models</code> folder
+  when you choose that storage option; internal, app-specific, and SAF storage remain
+  available otherwise.</li>
 </ul>
 
 <h2>4. Storage and deletion</h2>
-<p>All of the above data is stored on your device. You can delete it at any time:</p>
+<p>Local data is stored on your device. You can delete it at any time:</p>
 <ul>
-  <li>Transcripts: the "Delete" button on the main screen, or per session in History.</li>
+  <li>Transcripts: the "Delete" button on the main screen (History), or per session in History.</li>
   <li>Voice profiles: delete per profile in Settings → Speakers → Voice profiles.</li>
-  <li>Models: delete models in Settings → Local model.</li>
-  <li>Uninstalling the app deletes all internal app data and app-specific files.
-  Model files stored in a folder you picked yourself through the system folder picker
-  (SAF) remain in that folder outside the app until you delete them manually.</li>
+  <li>Models: delete models in Settings → Local model; downloaded/staged copies in internal
+  storage are removed with the app or by deleting that model.</li>
+  <li>API keys: clear the key in Settings (stored encrypted as described above).</li>
+  <li>Uninstalling the app deletes all internal app data (including encrypted history,
+  voice profiles, keys, and staged internal model copies) and app-specific files. Model
+  files stored in a folder you picked yourself through the system folder picker (SAF) or in
+  the optional public <code>/sdcard/Notula/models</code> folder (direct-APK build) remain in
+  that folder outside the app until you delete them manually.</li>
+  <li>Data already sent to a cloud STT, translation, or download provider is subject to that
+  provider's retention/deletion policy as described in Section 2.</li>
 </ul>
 
 <h2>5. Security</h2>
 <p>Communication leaving the app uses HTTPS. Cleartext HTTP is allowed only for
-localhost / 127.0.0.1 / ::1 custom endpoints on your own device. API keys you enter
-are stored encrypted with a key protected by the Android Keystore. The app
-never backs up data to the cloud automatically.</p>
+localhost / 127.0.0.1 / ::1 custom endpoints on your own device. API keys, session history,
+and voice profiles are encrypted at rest with keys protected by the Android Keystore.
+The app never backs up data to the cloud automatically; local atomic temporary/backup files
+are excluded from Android backup and device transfer.</p>
 
 <h2>6. Children</h2>
-<p>Notula is not designed for children and does not knowingly collect children's data.</p>
+<p>Notula is not designed for children under 13 and does not knowingly collect children's
+data.</p>
 
 <h2>7. Policy changes</h2>
 <p>If this policy changes, the newest version will be published on this page with
@@ -111,11 +150,13 @@ its updated date.</p>
 including personal data or API keys.</p>
 
 <hr>
-<p style="font-size:.85rem;color:#666">In short: Notula processes voice mostly on-device. Audio leaves
-the device only when you choose a cloud speech provider with your own API key; translation runs on-device with
-ML Kit when Local model is selected, transcript text (never audio) is sent to Google Translate when Google
-(online) is selected, while the Gemini cloud engine translates within the same Gemini cloud request when
-translation is enabled. Voice profiles store embeddings, not recordings.
-No ads, no accounts, no trackers. Everything can be deleted in-app or by uninstalling.</p>
+<p style="font-size:.85rem;color:#666">In short: Notula processes voice mostly on-device.
+Audio leaves the device only when you choose a cloud speech provider with your own API key;
+translation runs on-device with ML Kit when Local model is selected, transcript text (never
+audio) is sent to Google Translate when Google (online) is selected, and the Gemini cloud
+engine translates within the same Gemini cloud request when translation is enabled. Voice
+profiles store encrypted embeddings, not recordings. No ads, no accounts, no trackers.
+Local data can be deleted in-app or by uninstalling; third-party provider copies follow
+that provider's deletion policy.</p>
 </body>
 </html>

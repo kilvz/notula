@@ -58,6 +58,22 @@ class SessionBusStatusTest {
     }
 
     @Test
+    fun zeroTokenIsRejectedForAsyncUpdates() {
+        SessionBus.stop()
+        val beforeLabel = SessionBus.engineLabel.value
+        val beforeElapsed = SessionBus.elapsedMs.value
+        SessionBus.setEngineLabel("palsu", 0L)
+        SessionBus.status("palsu", 0L)
+        SessionBus.setElapsed(9_999L, 0L)
+        SessionBus.pushWave(1f, 0L)
+        SessionBus.offerAmplitude(1f, 0L)
+        SessionBus.setAmplitude(1f, 0L)
+        assertEquals(beforeLabel, SessionBus.engineLabel.value)
+        assertEquals(beforeElapsed, SessionBus.elapsedMs.value)
+        assertEquals(0f, SessionBus.amplitude.value, 0f)
+    }
+
+    @Test
     fun staleStopTokenCannotInvalidateNewerSession() {
         SessionBus.stop()
         val oldToken = SessionBus.tryStartToken("lama")

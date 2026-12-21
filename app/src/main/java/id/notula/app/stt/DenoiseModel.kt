@@ -117,7 +117,12 @@ object DenoiseModel {
 
     val ALL = listOf(GTCRN, DPDFNET, VOXLOCK)
 
-    fun spec(id: String?): Spec = ALL.firstOrNull { it.id == id } ?: GTCRN
+    fun spec(id: String?): Spec {
+        val key = id?.trim()?.lowercase(java.util.Locale.ROOT)
+        if (key.isNullOrEmpty()) return GTCRN
+        return ALL.firstOrNull { it.id == key }
+            ?: throw IllegalArgumentException("Model denoise tidak dikenal: $id")
+    }
 
     /** Semua berkas akhir (rel) yang dibutuhkan sebuah model. */
     fun rels(sp: Spec): List<String> =
@@ -266,8 +271,9 @@ object DenoiseModel {
     /** Cek ruang di volume folder tujuan nyata sebelum mengunduh/mengekstrak. */
     private fun requireSpace(dir: File, need: Long) {
         if (need <= 0) return
-        dir.mkdirs()
-        if (!dir.exists()) return
+        if (!dir.exists() && !dir.mkdirs() && !dir.exists()) {
+            error(UiText.saveModelFailed)
+        }
         val free = dir.usableSpace
         if (free < need) {
             val mb = ((need + 1024L * 1024L - 1L) / (1024L * 1024L)).coerceAtLeast(1L)
@@ -334,8 +340,7 @@ object DenoiseModel {
             ) {
                 if (ModelPaths.isSafMode() && !safValid(ctx, e.rel, e.size, e.sha256)) {
                     if (!ModelPaths.copyToSaf(ctx, e.rel, target)) {
-                        allLocalReady = false
-                        break
+                        error(UiText.copyToFolderFailed)
                     }
                     // Staging lokal dipertahankan agar sesi berikutnya tidak
                     // menyalin ulang arsip puluhan MB dari SAF.

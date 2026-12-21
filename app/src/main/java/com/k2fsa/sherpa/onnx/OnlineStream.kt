@@ -6,7 +6,7 @@ package com.k2fsa.sherpa.onnx
  * jadi jangan pernah memakai OfflineStream untuk hasil createStream()
  * milik SpeakerEmbeddingExtractor.
  */
-class OnlineStream(ptr: Long = 0) {
+class OnlineStream internal constructor(ptr: Long) : AutoCloseable {
     @Volatile private var ptr: Long = ptr
     private val lock = Any()
 
@@ -18,11 +18,20 @@ class OnlineStream(ptr: Long = 0) {
         check(it != 0L) { "OnlineStream already released" }
     }
 
-    internal fun <T> withHandle(block: (Long) -> T): T =
-        synchronized(lock) { block(handle()) }
+    internal fun <T> withHandle(block: (Long) -> T): T {
+        try {
+            return synchronized(lock) { block(handle()) }
+        } finally {
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
 
-    fun acceptWaveform(samples: FloatArray, sampleRate: Int) =
+    fun acceptWaveform(samples: FloatArray, sampleRate: Int) {
+        require(sampleRate > 0) { "sampleRate harus > 0" }
         withHandle { p -> acceptWaveform(p, samples, sampleRate) }
+    }
 
     fun inputFinished() = withHandle { p -> inputFinished(p) }
 
@@ -42,13 +51,7 @@ class OnlineStream(ptr: Long = 0) {
 
     fun release() = finalize()
 
-    fun use(block: (OnlineStream) -> Unit) {
-        try {
-            block(this)
-        } finally {
-            release()
-        }
-    }
+    override fun close() = release()
 
     private external fun acceptWaveform(ptr: Long, samples: FloatArray, sampleRate: Int)
     private external fun inputFinished(ptr: Long)

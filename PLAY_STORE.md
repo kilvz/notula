@@ -5,7 +5,7 @@ foreground service declaration) and reviewer testing. This variant is built
 from the `playstore` branch with:
 
 ```
-./gradlew bundleRelease -Pplay=true
+./gradlew :app:bundleRelease -Pplay=true
 ```
 
 The result is an AAB signed with the upload keystore in
@@ -40,10 +40,12 @@ The app **has no login**. Core functionality can be tested without any API key:
 
 The OpenAI/Groq/Gemini/ElevenLabs/Deepgram/own-server engines are
 *bring-your-own-key*: they work only after the tester enters their own key in
-**Settings → engine configuration**. No demo key is embedded in the app.
-Steps to create a free key: Groq (console.groq.com/keys) or Google AI Studio
-(aistudio.google.com/apikey). Reviewers can skip all cloud engines; the local
-path above covers all core functionality.
+**Settings → Transcription engine → engine configuration**. No demo key is
+embedded in the app. Steps to create a free key: Groq (console.groq.com/keys) or
+Google AI Studio (aistudio.google.com/apikey). Reviewers can skip all cloud
+engines; the local path above covers all core functionality. Android built-in
+on-device speech recognition (microphone only, where the device supports it) is
+another free no-key option.
 
 ### Foreground services (for the demo video)
 
@@ -64,12 +66,12 @@ path above covers all core functionality.
 
 | Data type | Collected | Shared | Processed on-device | For ads | User-deletable |
 |---|---|---|---|---|---|
-| Audio (voice recordings) | Yes (only when a cloud STT engine is selected) | Only to the cloud provider the user themselves chooses | Yes (default for local engines) | No | Yes (delete session / uninstall) |
-| Transcript text | Yes (only when cloud STT or Google translation is selected) | Only to the user-chosen cloud STT provider (Gemini may translate in that same request); if Google (online) translation is selected, text (never audio) is sent to Google Translate | Yes (on-device ML Kit translation when Local model is selected; Google/Gemini translate online only when selected) | No | Yes |
+| Audio (voice recordings) | Yes (only when a cloud STT engine is selected) | Audio chunks are sent only to the user-chosen cloud STT provider (or their custom server) | Yes (default for local engines and Android on-device STT) | No | Yes (delete session / uninstall) |
+| Transcript text | Yes (when cloud STT is selected, or Google online translation sends it) | Cloud STT replies stay between the app and the user's chosen provider; if Google (online) translation is selected, transcript text (never audio) is sent to Google Translate even when speech recognition is local; Gemini may translate inside the same Gemini request | Yes (default on-device ML Kit translation; Google/Gemini online only when selected) | No | Yes (local text; provider copies follow their policies) |
 | Imported audio files | Yes (only when a cloud STT engine is selected) | Only to the cloud STT provider the user themselves chooses | Yes | No | Yes |
 | User API keys (BYOK) | Yes (entered by user, stored encrypted on-device; sent only as auth headers to the provider the user selects) | No | N/A | No | Yes (clear the key in settings) |
 | Device/ad IDs | No | — | — | — | — |
-| Voice-profile embeddings (optional) | No (on-device only) | No | Yes | No | Yes (delete profile / uninstall) |
+| Voice-profile embeddings (optional) | No (on-device only, stored encrypted with Android Keystore) | No | Yes | No | Yes (delete profile / uninstall) |
 | Foreground app package (Usage Access, optional) | No (on-device only; no screen content) | No | Yes | No | Yes (revoke Usage Access / uninstall) |
 | Analytics/crash SDKs | None | — | — | — | — |
 
@@ -79,6 +81,9 @@ path above covers all core functionality.
 ## Play variant vs GitHub build differences
 
 - No GitHub update checking/downloading (updates via Google Play).
+- No `MANAGE_EXTERNAL_STORAGE`; the non-Play/GitHub APK declares it only for
+  the optional public `/sdcard/Notula/models` folder (other storage choices
+  remain internal, app-specific, or user-picked SAF).
 - Model locations are user-chosen: app internal storage (default), the app
   folder on the SD card (`Android/data`), or a folder picked via the system
   SAF folder picker (persistent per-folder grant, no

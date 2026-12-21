@@ -5,7 +5,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/kilvz/notula?style=flat)](https://github.com/kilvz/notula/stargazers)
 [![Latest release](https://img.shields.io/github/v/release/kilvz/notula?style=flat)](https://github.com/kilvz/notula/releases)
 
-Aplikasi Android (Kotlin + Jetpack Compose) yang menampilkan ucapan sebagai teks secara langsung, dari mikrofon maupun audio aplikasi lain (video, voice note, musik), dengan mesin transkripsi lokal **atau** API premium. Sangat membantu juga bagi pengguna Tuli dan kurang dengar untuk mengikuti percakapan, panggilan lewat speaker, kelas, rapat, dan video.
+Aplikasi Android (Kotlin + Jetpack Compose) yang menampilkan ucapan sebagai teks secara langsung, dari mikrofon maupun audio aplikasi lain (video, voice note, musik), dengan mesin transkripsi lokal **atau** API cloud. Sangat membantu juga bagi pengguna Tuli dan kurang dengar untuk mengikuti percakapan, panggilan lewat speaker, kelas, rapat, dan video.
 
 ## Unduh
 
@@ -54,7 +54,7 @@ Jangan sertakan API key atau data pribadi dalam laporan.
 
 ## Cara pakai singkat
 
-1. Pada peluncuran pertama, selesaikan **wizard** (dimulai dari bahasa yang diucapkan), atau buka **Atur → Mesin transkripsi** dan pilih mesin.
+1. Pada peluncuran pertama, selesaikan **wizard** (dimulai dari bahasa yang diucapkan), atau buka **Pengaturan → Mesin transkripsi** dan pilih mesin.
    - **Lokal**: unduh model (Base ±142 MB) sekali, lalu transkripsi jalan tanpa internet.
    - **API**: tempel API key, model bisa diubah.
 2. Pilih mode sumber di layar Transkrip: **Mikrofon / Suara aplikasi / Mic + aplikasi**.
@@ -121,7 +121,7 @@ Bisa dimatikan di sakelar **Unduh otomatis model terbaik**.
 - Aplikasi sumber **boleh menolak** dibagikan audionya (`allowAudioPlaybackCapture=false`). WhatsApp dan sebagian pemutar DRM melakukannya. Solusinya: ekspor/simpan voice note sebagai file, lalu pakai **File → impor audio**.
 - **Panggilan suara** tidak dapat direkam langsung oleh aplikasi pihak ketiga. Gunakan mode **Mikrofon** dengan pengeras suara.
 - Transkripsi lokal berjalan di perangkat: kecepatan ±1–3× realtime tergantung CPU HP. Mode API lebih cepat dan lebih akurat untuk bahasa campuran.
-- Mode API mengirim potongan audio ke penyedia yang dipilih. Mode lokal tidak mengirim audio; teks transkrip hanya dikirim ke Google Translate bila terjemahan **Google (online)** dipilih (unduhan model/bahasa tetap memakai jaringan).
+- Mode API mengirim potongan audio ke penyedia yang dipilih. Mode lokal tidak mengirim audio; teks transkrip hanya dikirim ke Google Translate bila terjemahan **Google (online)** dipilih (unduhan model/bahasa tetap memakai jaringan). Jika mesin cloud Gemini opsional dipilih, Gemini menerjemahkan di dalam permintaan cloud yang sama; dengan Selalu terjemahkan mati, teks non-Latin tetap perlu diterjemahkan ke bahasa output beraksara Latin, yang memakai Google Translate bila Google (online) dipilih.
 
 ## Build
 
@@ -143,13 +143,18 @@ APK hasil build: `app/build/outputs/apk/release/app-release.apk` bila ditandatan
 ```
 app/src/main/
   cpp/                     whisper.cpp + JNI (whisper_jni.cpp)
+  jniLibs/                 library native sherpa-onnx / ONNX Runtime siap pakai
+  assets/                  model/label YAMNet, lisensi, wav benchmark bawaan
   java/id/notula/app/
     capture/               Pelacak aplikasi via Akses penggunaan (tanpa Accessibility Service)
     core/                  model, preferensi, bus state, penyimpanan sesi
-    service/               foreground service perekaman & transkripsi
-    stt/                   mesin STT (Whisper lokal, API, VAD, decoder file)
+    overlay/               layanan overlay caption mengambang
+    service/               foreground service perekaman, transkripsi & unduhan
+    stt/                   mesin STT (Whisper lokal, Qwen, API, VAD, decoder file)
     ui/                    Compose: Live, Riwayat, Pengaturan, sheet
-    util/                  WAV, resampler, format waktu
+    update/                pemeriksa rilis/pembaruan GitHub
+    util/                  WAV, resampler, format waktu, hash, drawable
+  java/com/k2fsa/sherpa/onnx/  binding Kotlin sherpa-onnx
 ```
 
 ## ⭐ Beri bintang di repo ini

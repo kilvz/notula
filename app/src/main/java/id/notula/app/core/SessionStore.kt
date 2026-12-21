@@ -25,6 +25,8 @@ class SessionStore(private val context: Context) {
     private val lock = Any()
     private var loaded = false
     private var quarantinePending = false
+    /** True hanya bila sessions.json saat ini terbukti OK+terenkripsi, boleh dijadikan .bak. */
+    private var mainUsable = false
 
     private val _sessions = MutableStateFlow<List<Session>>(emptyList())
     val sessions: StateFlow<List<Session>> = _sessions.asStateFlow()
@@ -40,6 +42,7 @@ class SessionStore(private val context: Context) {
         if (!file.exists() && !backup.exists()) {
             loaded = true
             quarantinePending = false
+            mainUsable = false
             return true
         }
         val main = readFile(file)
@@ -54,12 +57,19 @@ class SessionStore(private val context: Context) {
             quarantinePending = false
             val sorted = chosen.sessions.sortedByDescending { it.startedAt }
             _sessions.value = sorted
-            if (main !is ReadResult.Ok || !main.encrypted) {
+            mainUsable = main is ReadResult.Ok && main.encrypted
+            if (!mainUsable) {
                 // Migrasi plaintext/backup ke format terenkripsi. Bila gagal,
                 // data tetap di memori dan percobaan tulis berikutnya mengulang.
-                runCatching { persistLocked(sorted) }
+                val migrated = runCatching { persistLocked(sorted) }.getOrDefault(false)
+                if (migrated) mainUsable = true
             }
-            if (looksEncrypted(file) && backup.exists() && !looksEncrypted(backup)) {
+            // Hapus backup plaintext HANYA setelah file utama terenkripsi dan
+            // terbukti bisa dibaca; jangan pernah menghapus satu-satunya salinan.
+            if (mainUsable && looksEncrypted(file) &&
+                backup.exists() && !looksEncrypted(backup) &&
+                readFile(file) is ReadResult.Ok
+            ) {
                 runCatching { backup.delete() }
             }
             return true
@@ -116,6 +126,31 @@ class SessionStore(private val context: Context) {
         }
     }
 
+    /**
+     * Ubah sesi yang MASIH ada di disk secara atomik di bawah lock store.
+     * Transform berjalan saat lock dipegang sehingga penghapusan/penyuntingan
+     * konkuren tidak bisa dihidupkan ulang atau ditimpa snapshot lama.
+     * Null bila sesi sudah tidak ada; melempar bila penyimpanan gagal.
+     */
+    suspend fun updateIfPresent(
+        id: String,
+        transform: (Session) -> Session?
+    ): Session? = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            if (!ensureLoadedLocked()) return@withContext null
+            val current = _sessions.value.firstOrNull { it.id == id }
+                ?: return@withContext null
+            val updated = transform(current) ?: return@withContext null
+            val next = (_sessions.value.filterNot { it.id == id } + updated)
+                .sortedByDescending { it.startedAt }
+            if (!persistLocked(next)) {
+                throw IllegalStateException(UiText.historySaveFailed)
+            }
+            _sessions.value = next
+            updated
+        }
+    }
+
     suspend fun delete(id: String): Boolean = withContext(Dispatchers.IO) {
         synchronized(lock) {
             if (!ensureLoadedLocked()) return@synchronized false
@@ -129,23 +164,30 @@ class SessionStore(private val context: Context) {
     }
 
     fun clearAllSync(): Boolean = synchronized(lock) {
-        loaded = true
-        quarantinePending = false
-        _sessions.value = emptyList()
         var ok = true
         if (file.exists() && !runCatching { file.delete() }.getOrDefault(false)) ok = false
         if (backup.exists() && !runCatching { backup.delete() }.getOrDefault(false)) ok = false
         if (tmp.exists() && !runCatching { tmp.delete() }.getOrDefault(false)) ok = false
         // Hapus juga salinan karantina .corrupt-* (bisa berisi transkrip
         // plaintext lama / embedding biometrik) agar tidak tertinggal.
-        runCatching {
-            context.filesDir.listFiles()?.forEach { f ->
+        val files = runCatching { context.filesDir.listFiles() }.getOrNull()
+        if (files == null) {
+            ok = false
+        } else {
+            files.forEach { f ->
                 if (f.name.startsWith("sessions.json.corrupt-") ||
                     f.name.startsWith("sessions.json.bak.corrupt-")
                 ) {
                     if (f.exists() && !runCatching { f.delete() }.getOrDefault(false)) ok = false
                 }
             }
+        }
+        if (ok) {
+            // Bersihkan UI hanya setelah disk benar-benar bersih.
+            loaded = true
+            quarantinePending = false
+            mainUsable = false
+            _sessions.value = emptyList()
         }
         ok
     }
@@ -166,9 +208,10 @@ class SessionStore(private val context: Context) {
 
     private fun readFile(f: File): ReadResult {
         if (!f.exists()) return ReadResult.Missing
+        if (f.length() > 64L * 1024L * 1024L) return ReadResult.TransientFailure
         val raw = try {
             f.readText()
-        } catch (t: Throwable) {
+        } catch (e: Exception) {
             return ReadResult.TransientFailure
         }
         val encrypted = raw.startsWith(PREFIX)
@@ -184,7 +227,7 @@ class SessionStore(private val context: Context) {
         } else raw
         return try {
             ReadResult.Ok(decode(jsonText), encrypted)
-        } catch (t: Throwable) {
+        } catch (e: Exception) {
             ReadResult.Corrupt
         }
     }
@@ -262,23 +305,38 @@ class SessionStore(private val context: Context) {
                 out.flush()
                 runCatching { out.fd.sync() }
             }
-            // Simpan versi baik sebelumnya sebagai cadangan HANYA bila sudah
-            // terenkripsi; berkas plaintext lama langsung dibuang.
+            // Simpan versi baik sebelumnya sebagai cadangan HANYA bila file
+            // utama terverifikasi OK+terenkripsi (bukan korup/plaintext).
             if (file.exists()) {
-                if (looksEncrypted(file)) {
-                    runCatching { backup.delete() }
-                    runCatching { file.renameTo(backup) }
+                if (mainUsable && looksEncrypted(file)) {
+                    // Salin (bukan pindahkan) berkas lama ke cadangan agar
+                    // tidak ada jeda tanpa sessions.json bila proses mati.
+                    runCatching {
+                        val btmp = File(backup.absolutePath + ".tmp")
+                        file.inputStream().use { inp ->
+                            FileOutputStream(btmp).use { out ->
+                                inp.copyTo(out, 256 * 1024)
+                                out.flush()
+                                runCatching { out.fd.sync() }
+                            }
+                        }
+                        if (!btmp.renameTo(backup)) {
+                            runCatching { backup.delete() }
+                            if (!btmp.renameTo(backup)) runCatching { btmp.delete() }
+                        }
+                    }
                 }
                 // Plaintext lama tidak dihapus sebelum tmp siap menggantikannya
                 // (rename menimpa secara atomik di POSIX).
             }
             if (!tmp.renameTo(file)) {
-                // Gagal memindahkan: coba pulihkan cadangan.
-                if (!file.exists() && backup.exists()) runCatching { backup.renameTo(file) }
+                // Gagal mengganti: berkas lama masih utuh di tempatnya.
+                runCatching { tmp.delete() }
                 return@runCatching false
             }
+            mainUsable = true
             true
-        }.getOrDefault(false)
+        }.onFailure { runCatching { tmp.delete() } }.getOrDefault(false)
     }
 
     companion object {

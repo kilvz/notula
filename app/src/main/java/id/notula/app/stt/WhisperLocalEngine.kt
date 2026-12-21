@@ -110,6 +110,11 @@ class WhisperLocalEngine(
         // Engine yang gagal muat sudah membebaskan keepAlive; jangan coba lagi
         // dengan handle SAF yang sudah ditutup.
         if (freed) throw IOException(UiText.whisperLoadFailed)
+        val modelFile = java.io.File(modelPath)
+        if (modelPath.isBlank() || !modelFile.isFile || modelFile.length() <= 0L) {
+            freeLocked()
+            throw IOException(UiText.whisperLoadFailed)
+        }
         val loaded = try {
             WhisperLib.nativeInit(modelPath.toByteArray(Charsets.UTF_8))
         } catch (t: Throwable) {

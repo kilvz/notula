@@ -52,6 +52,10 @@ object ModelManager {
     private val lock = Mutex()
     /** Naik setiap cancel(); unduhan yang menangkap epoch lama wajib berhenti. */
     private val cancelEpoch = AtomicInteger(0)
+    /** Epoch hapus per model agar unduhan yang sedang antre lock tidak menghidupkan ulang berkas. */
+    private val deleteEpochs = java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>()
+    private fun deleteEpoch(id: String): AtomicInteger =
+        deleteEpochs.getOrPut(id) { AtomicInteger(0) }
     private val activeCall = AtomicReference<Call?>(null)
     /** Hanya untuk penghapusan tertunda setelah unduhan aktif dibatalkan. */
 
@@ -149,12 +153,13 @@ object ModelManager {
         // Epoch ditangkap SEBELUM menunggu lock: cancel() yang datang saat
         // unduhan ini antre tidak boleh tertimpa reset di dalam lock.
         val epoch = cancelEpoch.get()
+        val delEpoch = deleteEpoch(id).get()
         if (!alreadyGuarded && !SessionGuard.tryEnterLocal()) {
             _progress.value = Progress(active = false, modelId = id, error = UiStrings.s366)
             return@withContext false
         }
         try {
-            lock.withLock { downloadLocked(ctx, id, manual, epoch) }
+            lock.withLock { downloadLocked(ctx, id, manual, epoch, delEpoch) }
         } finally {
             if (!alreadyGuarded) SessionGuard.exitLocal()
         }
@@ -164,9 +169,11 @@ object ModelManager {
         ctx: Context,
         id: String,
         manual: Boolean,
-        epoch: Int
+        epoch: Int,
+        delEpoch: Int
     ): Boolean {
-        fun cancelled() = cancelEpoch.get() != epoch
+        fun cancelled() = cancelEpoch.get() != epoch ||
+            deleteEpoch(id).get() != delEpoch
         val model = LocalModels.byId(id) ?: return false
         if (cancelled()) {
             _progress.value = Progress(active = false, modelId = id, error = UiText.cancelled)
@@ -182,7 +189,7 @@ object ModelManager {
         val total = if (model.bytes > 0) model.bytes else model.sizeMb.toLong() * 1024 * 1024
         _progress.value = Progress(active = true, modelId = id, total = total, manual = manual)
         return try {
-            val corrupt = History.prefs.prefs.corruptModels.contains(id)
+            var corrupt = History.prefs.prefs.corruptModels.contains(id)
             if (!corrupt && isInstalled(ctx, id)) {
                 // Sudah ada dengan ukuran persis: tetap verifikasi SHA-256
                 // sebelum dinyatakan selesai (berkas SAF/publik bisa diubah
@@ -205,6 +212,7 @@ object ModelManager {
                     }
                     Check.IO_ERROR -> error(UiText.downloadFailed)
                     Check.BAD -> {
+                        corrupt = true
                         History.prefs.update {
                             it.copy(
                                 corruptModels = it.corruptModels + id,
@@ -219,10 +227,16 @@ object ModelManager {
                 // Bersihkan hanya berkas yang benar-benar rusak; staging lokal
                 // yang sudah cocok ukuran+SHA-256 dipertahankan agar retry
                 // setelah gagal copyToSaf tidak mengunduh ulang ratusan MB.
-                if (ModelPaths.isSafMode()) ModelPaths.deleteSaf(ctx, model.file)
+                if (ModelPaths.isSafMode() &&
+                    !ModelPaths.deleteSaf(ctx, model.file)
+                ) error(UiText.copyToFolderFailed)
                 val localOk = target.isFile && target.length() == model.bytes &&
                     ModelPaths.fileMatchesSha(target, model.sha256)
-                if (!localOk) runCatching { target.delete() }
+                if (!localOk) {
+                    if (target.exists() && !runCatching { target.delete() }.getOrDefault(false)) {
+                        error(UiText.saveModelFailed)
+                    }
+                }
                 runCatching { part.delete() }
             }
             if (ModelPaths.isSafMode() && target.isFile && target.length() == model.bytes &&
@@ -423,48 +437,58 @@ object ModelManager {
 
     suspend fun delete(ctx: Context, id: String, alreadyGuarded: Boolean = false): Boolean =
         withContext(Dispatchers.IO) {
+            if (LocalModels.byId(id) == null) return@withContext false
             // Jangan hapus berkas model saat sesi memakainya (crash native).
             if (!alreadyGuarded && !SessionGuard.tryEnterLocal()) return@withContext false
             try {
                 val appCtx = ctx.applicationContext
+                // Naikkan epoch hapus model ini SEBELUM lock: unduhan yang
+                // menunggu lock dengan epoch lama harus ikut batal, bukan
+                // mengunduh ulang berkas yang baru saja dihapus.
+                deleteEpoch(id).incrementAndGet()
                 // Hanya batalkan unduhan bila yang aktif adalah model ini.
                 val p = _progress.value
                 if (p.active && p.modelId == id) cancel()
-                lock.withLock {
-                    if (alreadyGuarded || SessionGuard.isBusy()) {
-                        // token kita sendiri membuat isBusy true; sudah aman.
-                        deleteLocked(appCtx, id)
-                    }
-                }
-                true
+                lock.withLock { deleteLocked(appCtx, id) }
             } finally {
                 if (!alreadyGuarded) SessionGuard.exitLocal()
             }
         }
 
-    private fun deleteLocked(ctx: Context, id: String) {
-        val model = LocalModels.byId(id) ?: return
-        var safOk = true
-        if (ModelPaths.isSafMode()) {
-            safOk = ModelPaths.deleteSaf(ctx, model.file)
-        }
+    private fun deleteLocked(ctx: Context, id: String): Boolean {
+        val model = LocalModels.byId(id) ?: return false
+        val safOk = if (ModelPaths.isSafMode()) {
+            ModelPaths.deleteSaf(ctx, model.file)
+        } else true
+        var localOk = true
         ModelPaths.candidates(ctx).forEach { root ->
-            runCatching { File(root, model.file).delete() }
-            runCatching { File(root, model.file + ".part").delete() }
+            for (rel in listOf(model.file, model.file + ".part")) {
+                val f = File(root, rel)
+                if (f.exists()) {
+                    val deleted = runCatching { f.delete() }.getOrDefault(false)
+                    if (!deleted && f.exists()) localOk = false
+                }
+            }
         }
-        // Status hanya dibersihkan bila penghapusan SAF benar-benar berhasil;
+        val ok = safOk && localOk
+        // Status hanya dibersihkan bila semua berkas benar-benar terhapus;
         // bila gagal, berkas yatim tidak disembunyikan dari status UI.
-        if (safOk) {
+        if (ok) {
             History.prefs.update {
                 it.copy(
                     verifiedModels = it.verifiedModels - id,
                     corruptModels = it.corruptModels - id
                 )
             }
+            if (_progress.value.modelId == id) {
+                _progress.value = Progress()
+            }
+        } else if (_progress.value.modelId == id) {
+            _progress.value = _progress.value.copy(
+                active = false, error = UiText.saveModelFailed
+            )
         }
-        if (_progress.value.modelId == id) {
-            _progress.value = Progress()
-        }
+        return ok
     }
 
     fun clearMessage() {

@@ -18,7 +18,8 @@ class DenoiseDefaultsTest {
     fun denoiseModelsMetadata() {
         assertEquals(listOf("gtcrn", "dpdfnet", "voxlock"), DenoiseModel.ALL.map { it.id })
         assertEquals("gtcrn", DenoiseModel.spec(null).id)
-        assertEquals("gtcrn", DenoiseModel.spec("unknown").id)
+        val unknownThrew = runCatching { DenoiseModel.spec("unknown") }.exceptionOrNull()
+        assertTrue(unknownThrew is IllegalArgumentException)
         assertEquals("dpdfnet", DenoiseModel.spec("dpdfnet").id)
         assertEquals("enhance/gtcrn_simple.onnx", DenoiseModel.GTCRN.files.single().rel)
         assertEquals(535_638L, DenoiseModel.GTCRN.totalBytes)
@@ -37,8 +38,9 @@ class DenoiseDefaultsTest {
         }
         // VoxLock diunduh sebagai satu arsip tar.bz2 berisi dua model.
         val vx = DenoiseModel.VOXLOCK
-        assertEquals(2, vx.archive!!.entries.size)
-        assertTrue(vx.archive!!.url.startsWith("https://"))
+        val archive = requireNotNull(vx.archive)
+        assertEquals(2, archive.entries.size)
+        assertTrue(archive.url.startsWith("https://"))
         assertEquals(2, DenoiseModel.rels(vx).size)
     }
 }

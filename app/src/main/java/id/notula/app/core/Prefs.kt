@@ -130,14 +130,18 @@ class PrefsStore(context: Context) {
             overlayHeight = sp.getInt("overlay_height", 0),
             soundDetection = sp.getBoolean("sound_detection", false),
             denoise = sp.getBoolean("denoise", false),
-            denoiseModel = sp.getString("denoise_model", "gtcrn") ?: "gtcrn",
-            micGain = sp.getFloat("mic_gain", 1f).coerceIn(0.5f, 3f),
+            denoiseModel = (sp.getString("denoise_model", "gtcrn") ?: "gtcrn")
+                .let { if (it in setOf("gtcrn", "dpdfnet", "voxlock")) it else "gtcrn" },
+            micGain = sp.getFloat("mic_gain", 1f).takeIf { it.isFinite() }
+                ?.coerceIn(0.5f, 3f) ?: 1f,
             speakerId = sp.getBoolean("speaker_id", true),
             diarize = sp.getBoolean("diarize", true),
-            diarizeThreshold = sp.getFloat("diarize_threshold", 0.42f),
+            diarizeThreshold = sp.getFloat("diarize_threshold", 0.42f)
+                .takeIf { it.isFinite() }?.coerceIn(0.25f, 0.65f) ?: 0.42f,
             storageChoice = sp.getString("storage_choice", "internal") ?: "internal",
             storageTreeUri = sp.getString("storage_tree_uri", null),
-            soundThreshold = sp.getFloat("sound_threshold", 0.35f),
+            soundThreshold = sp.getFloat("sound_threshold", 0.35f)
+                .takeIf { it.isFinite() }?.coerceIn(0.2f, 0.7f) ?: 0.35f,
             autoDownloadLocal = sp.getBoolean("auto_download_local", true),
             autoTuneDone = sp.getBoolean("auto_tune_done", false),
             // Pengguna lama yang sudah punya preferensi tersimpan tidak perlu
@@ -241,7 +245,7 @@ class PrefsStore(context: Context) {
         val clearKeys = keysChanged && p.keys.values.all { it.isBlank() }
         // Jangan pernah menulis state dengan kunci yang gagal dienkripsi.
         if (keysChanged && !clearKeys && encKeys == null) return false
-        sp.edit().apply {
+        val editor = sp.edit().apply {
             putString("engine", p.engine.name)
             putString("language", p.language)
             putString("output_language", p.outputLanguage)
@@ -312,7 +316,9 @@ class PrefsStore(context: Context) {
                 // Bila enkripsi gagal: JANGAN pernah menulis kunci API dalam
                 // plaintext. Ciphertext lama dipertahankan apa adanya.
             }
-        }.apply()
+        }
+        // Perubahan kunci API harus selesai ditulis sebelum melapor sukses.
+        if (keysChanged) editor.commit() else editor.apply()
         return true
     }
 

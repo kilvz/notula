@@ -139,9 +139,11 @@ object KeystoreCrypto {
     }
 
     /** Enkripsi teks umum (riwayat sesi) dengan kunci AES-GCM terpisah. */
-    fun encryptText(plain: String): String? = runCatching {
+    fun encryptText(plain: String): String? = try {
         encryptWith(ALIAS_DATA, plain.toByteArray(Charsets.UTF_8))
-    }.getOrNull()
+    } catch (e: Exception) {
+        null
+    }
 
     fun decryptTextResult(encoded: String?): DecryptResult<String> {
         if (encoded.isNullOrEmpty()) return DecryptResult.PermanentFailure
@@ -149,7 +151,7 @@ object KeystoreCrypto {
             DecryptResult.Ok(
                 decryptToString(encoded, ALIAS_DATA, createIfMissing = false)
             )
-        } catch (t: Throwable) {
+        } catch (t: Exception) {
             classifyFailure(t)
         }
     }
@@ -160,11 +162,13 @@ object KeystoreCrypto {
             else -> null
         }
 
-    fun encryptKeys(keys: Map<String, String>): String? = runCatching {
+    fun encryptKeys(keys: Map<String, String>): String? = try {
         val json = JSONObject()
         keys.forEach { (k, v) -> if (v.isNotBlank()) json.put(k, v) }
         encryptWith(ALIAS, json.toString().toByteArray(Charsets.UTF_8))
-    }.getOrNull()
+    } catch (e: Exception) {
+        null
+    }
 
     fun decryptKeysResult(encoded: String?): DecryptResult<Map<String, String>> {
         if (encoded.isNullOrEmpty()) return DecryptResult.PermanentFailure
@@ -174,7 +178,7 @@ object KeystoreCrypto {
             val out = HashMap<String, String>()
             json.keys().forEach { k -> out[k] = json.optString(k) }
             DecryptResult.Ok(out)
-        } catch (t: Throwable) {
+        } catch (t: Exception) {
             classifyFailure(t)
         }
     }

@@ -53,7 +53,7 @@ class SessionGuardTest {
             assertTrue(SessionGuard.tryEnterLocal())
             val token = SessionBus.tryStartToken("mesin")
             assertEquals(0L, token)
-            assertNotEquals(CaptureStatus.STARTING, SessionBus.status.value)
+            assertEquals(CaptureStatus.IDLE, SessionBus.status.value)
         } finally {
             SessionGuard.exitLocal()
             SessionBus.stop()

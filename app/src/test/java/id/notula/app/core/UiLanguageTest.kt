@@ -24,6 +24,7 @@ class UiLanguageTest {
             assertTrue(UiStrings.isEnglish)
         } finally {
             UiStrings.syncLanguage("auto")
+            UiStrings.refreshLocale()
         }
     }
 
@@ -35,6 +36,19 @@ class UiLanguageTest {
         // "same" -> ikut bahasa audio
         assertEquals("id", UiText.soundLabelLanguage(Prefs(outputLanguage = "same", language = "id")))
         assertEquals("en", UiText.soundLabelLanguage(Prefs(outputLanguage = "same", language = "en")))
+    }
+
+    @Test
+    fun soundLabelLanguageUsesRootLocale() {
+        val prev = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"))
+            assertEquals("id", UiText.soundLabelLanguage(Prefs(outputLanguage = "ID")))
+            assertEquals("id", UiText.soundLabelLanguage(Prefs(outputLanguage = "in_ID")))
+            assertEquals("en", UiText.soundLabelLanguage(Prefs(outputLanguage = "same", language = "auto")))
+        } finally {
+            java.util.Locale.setDefault(prev)
+        }
     }
 
     @Test

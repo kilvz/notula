@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -28,10 +30,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -47,6 +51,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -87,16 +94,25 @@ fun ModelPickerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
     var models by remember { mutableStateOf<List<ApiModel>>(emptyList()) }
-    var manual by rememberSaveable { mutableStateOf("") }
+    var manual by rememberSaveable(engine, baseUrl) { mutableStateOf("") }
     var reload by remember { mutableStateOf(0) }
 
     LaunchedEffect(engine, apiKey, baseUrl, reload) {
         loading = true
         error = null
+        notice = null
         val result = ModelCatalog.fetch(engine, apiKey, baseUrl)
         result.onSuccess { list ->
-            models = list.ifEmpty { ModelCatalog.fallback(engine) }.distinctBy { it.id }
+            if (list.isEmpty()) {
+                notice = if (UiStrings.isEnglish)
+                    "Provider returned no models — showing suggested names"
+                else "Penyedia tidak mengembalikan model — menampilkan nama saran"
+                models = ModelCatalog.fallback(engine).distinctBy { it.id }
+            } else {
+                models = list.distinctBy { it.id }
+            }
         }.onFailure { e ->
             error = e.message ?: UiStrings.s086
             models = ModelCatalog.fallback(engine).distinctBy { it.id }
@@ -128,10 +144,21 @@ fun ModelPickerSheet(
                         .size(48.dp)
                         .clip(CircleShape)
                         .background(Surface2)
-                        .clickable(enabled = !loading) { if (!loading) reload++ },
+                        .clickable(
+                            enabled = !loading,
+                            role = Role.Button,
+                            onClickLabel = UiStrings.s202
+                        ) { if (!loading) reload++ },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Rounded.Refresh, UiStrings.s202, tint = if (loading) TextLow else TextMid, modifier = Modifier.size(17.dp))
+                }
+                Spacer(Modifier.width(4.dp))
+                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        Icons.Rounded.Close, UiStrings.s315,
+                        tint = TextMid, modifier = Modifier.size(20.dp)
+                    )
                 }
             }
 
@@ -155,6 +182,7 @@ fun ModelPickerSheet(
                         Row(
                             Modifier
                                 .fillMaxWidth()
+                                .semantics { liveRegion = LiveRegionMode.Polite }
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Amber.copy(alpha = 0.10f))
                                 .padding(10.dp),
@@ -164,16 +192,29 @@ fun ModelPickerSheet(
                             Spacer(Modifier.width(8.dp))
                             Column {
                                 Text(UiStrings.s166, color = Amber, fontSize = 11.5.sp)
-                                Text(error ?: "", color = TextLow, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(error ?: "", color = TextLow, fontSize = 10.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         Spacer(Modifier.height(10.dp))
+                    }
+                    notice?.let { msg ->
+                        Text(
+                            msg,
+                            color = Amber,
+                            fontSize = 10.5.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .padding(bottom = 8.dp)
+                        )
                     }
 
                     LazyColumn(
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 380.dp),
+                            .weight(1f, fill = false)
+                            .heightIn(max = 380.dp)
+                            .selectableGroup(),
                         verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         items(models, key = { it.id }) { model ->
@@ -199,6 +240,7 @@ fun ModelPickerSheet(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
                     imeAction = ImeAction.Done
                 ),
                 keyboardActions = KeyboardActions(onDone = {
@@ -223,7 +265,9 @@ fun ModelPickerSheet(
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
-                                .clickable {
+                                .heightIn(min = 48.dp)
+                                .widthIn(min = 48.dp)
+                                .clickable(role = Role.Button) {
                                     onSelect(manual.trim())
                                     onDismiss()
                                 }

@@ -76,20 +76,30 @@ object FileJob {
     }
 
     fun start(context: Context, uri: Uri, fileName: String) {
-        if (!running.compareAndSet(false, true)) return
+        synchronized(stateLock) {
+            if (!running.compareAndSet(false, true)) return
+            cancelled = false
+        }
         // Jangan tahan Activity Context di singleton selama pemrosesan panjang.
         val appCtx = context.applicationContext
         // Klaim sesi secara atomik SEBELUM kembali: mencegah balapan dengan
         // live capture yang dimulai tepat setelah impor ditekan.
-        val sessionToken = SessionBus.tryStartToken(UiText.audioFileSourceLabel)
+        val sessionToken = try {
+            SessionBus.tryStartToken(UiText.audioFileSourceLabel)
+        } catch (t: Throwable) {
+            synchronized(stateLock) { running.set(false) }
+            _state.value = State(
+                active = false, error = t.message ?: UiStrings.s085
+            )
+            return
+        }
         if (sessionToken == 0L) {
-            running.set(false)
+            synchronized(stateLock) { running.set(false) }
             _state.value = State(
                 active = false, error = id.notula.app.core.UiStrings.s365
             )
             return
         }
-        synchronized(stateLock) { cancelled = false }
         _state.value = State(active = true, fileName = fileName)
 
         val startedJob = scope.launch {
@@ -104,6 +114,7 @@ object FileJob {
             var lastError: String? = null
             var producedLines = 0
             try {
+                checkCancelled()
                 val basePrefs = History.prefs.prefs
                 val resolved = id.notula.app.core.EngineResolver.resolve(appCtx, basePrefs)
                 var prefs = if (resolved.engine != basePrefs.engine) {
@@ -151,7 +162,10 @@ object FileJob {
                 }
                 val engine = EngineFactory.create(prefs, modelPath)
                 engineRef = engine
-                activeEngine = engine
+                synchronized(stateLock) {
+                    if (cancelled) throw JobCancelled()
+                    activeEngine = engine
+                }
                 checkCancelled()
                 warmup = if (prefs.engine == id.notula.app.core.Engine.LOCAL ||
                     prefs.engine == id.notula.app.core.Engine.QWEN
@@ -163,8 +177,8 @@ object FileJob {
                         throw t
                     }
                 } else null
-                SessionBus.setEngineLabel("${engine.label} · file")
-                SessionBus.running("Mendekode audio…")
+                SessionBus.setEngineLabel("${engine.label} · file", sessionToken)
+                SessionBus.running("Mendekode audio…", sessionToken)
 
                 // Decode streaming -> VAD/sound detector: PCM penuh tidak pernah
                 // ditampung sebagai satu ShortArray besar (puncak heap turun).
@@ -176,7 +190,7 @@ object FileJob {
                 if (prefs.denoise) {
                     val handle = DenoiseModel.open(appCtx, prefs.denoiseModel)
                     if (handle != null) {
-                        SessionBus.status(UiText.reducingNoise)
+                        SessionBus.status(UiText.reducingNoise, sessionToken)
                         var enh: SpeechEnhancer? = null
                         try {
                             enh = runCatching { SpeechEnhancer(prefs.denoiseModel, handle.paths) }.getOrNull()
@@ -201,23 +215,23 @@ object FileJob {
                             runCatching { handle.close() }
                         }
                     } else {
-                        SessionBus.status(UiText.denoiseModelMissing)
+                        SessionBus.status(UiText.denoiseModelMissing, sessionToken)
                     }
                 }
 
                 _state.value = _state.value.copy(total = segments.size)
                 checkCancelled()
                 warmupFailure.get()?.let { throw it }
-                val speaker = if (prefs.speakerId || prefs.diarize) {
+                val speaker = if (prefs.speakerId) {
                     runCatching { SpeakerIdentifier(appCtx) }.getOrNull()
                 } else null
                 speakerRef = speaker
-                val diarizer = if (prefs.diarize) {
+                val diarizer = if (prefs.speakerId && prefs.diarize) {
                     SessionDiarizer(prefs.diarizeThreshold)
                 } else null
                 val warmupJob = warmup
                 if (warmupJob != null) {
-                    SessionBus.status(UiText.loadingLocalModel)
+                    SessionBus.status(UiText.loadingLocalModel, sessionToken)
                     // Tunggu warmup tapi tetap responsif terhadap cancel;
                     // join penutupnya ada di finally sebelum engine.close().
                     while (withTimeoutOrNull(200L) { warmupJob.await() } == null) {
@@ -230,7 +244,7 @@ object FileJob {
                     if (MemoryGuard.info(appCtx).availMb < 120L) {
                         error(UiText.lowRamStopped)
                     }
-                    SessionBus.status(UiText.transcribingPart(index + 1, segments.size))
+                    SessionBus.status(UiText.transcribingPart(index + 1, segments.size), sessionToken)
                     val text = try {
                         engine.transcribe(seg, 16000)
                     } catch (e: CancellationException) {
@@ -253,7 +267,7 @@ object FileJob {
                         }
                         failedSegments++
                         lastError = t.message ?: UiText.transcriptionFailed
-                        SessionBus.status(lastError ?: UiText.transcriptionFailed)
+                        SessionBus.status(lastError ?: UiText.transcriptionFailed, sessionToken)
                         ""
                     }
                     checkCancelled()
@@ -280,15 +294,14 @@ object FileJob {
                             // Offset asli segmen di file, termasuk jeda
                             // hening yang dibuang VAD.
                             audioOffsetMs = offsetMs,
-                            speaker = if (prefs.speakerId) turn?.name ?: guess?.name else turn?.name,
-                            speakerGender = if (prefs.speakerId) turn?.gender ?: guess?.gender else turn?.gender,
-                            speakerEmb = if (prefs.speakerId || prefs.diarize)
-                                turn?.emb?.let { VoiceStore.encodeEmb(it) } ?: guess?.embB64 else null,
-                            speakerProfileId = when {
-                                prefs.speakerId -> turn?.profileId ?: guess?.profile?.id
-                                prefs.diarize -> turn?.profileId
-                                else -> null
-                            },
+                            speaker = if (prefs.speakerId) turn?.name ?: guess?.name else null,
+                            speakerGender = if (prefs.speakerId)
+                                turn?.gender ?: guess?.gender else null,
+                            speakerEmb = if (prefs.speakerId)
+                                turn?.emb?.let { VoiceStore.encodeEmb(it) } ?: guess?.embB64
+                            else null,
+                            speakerProfileId = if (prefs.speakerId)
+                                turn?.profileId ?: guess?.profile?.id else null,
                             token = sessionToken
                         )
                         producedLines++
@@ -313,20 +326,20 @@ object FileJob {
                 finishedOk = true
                 if (failedSegments > 0) {
                     val warning = UiText.fileDonePartial(lines.size, failedSegments)
-                    SessionBus.status(warning)
+                    SessionBus.status(warning, sessionToken)
                     _state.value = _state.value.copy(
                         active = false, finished = true, warning = warning
                     )
                 } else {
-                    SessionBus.status(UiText.fileDone(lines.size))
+                    SessionBus.status(UiText.fileDone(lines.size), sessionToken)
                     _state.value = _state.value.copy(active = false, finished = true)
                 }
             } catch (e: JobCancelled) {
-                SessionBus.status(UiText.cancelled)
+                SessionBus.status(UiText.cancelled, sessionToken)
                 _state.value = _state.value.copy(active = false, error = UiText.cancelledByUser)
             } catch (t: Throwable) {
                 if (cancelled) {
-                    SessionBus.status(UiText.cancelled)
+                    SessionBus.status(UiText.cancelled, sessionToken)
                     _state.value = _state.value.copy(active = false, error = UiText.cancelledByUser)
                 } else {
                     val msg = if (t is OutOfMemoryError) UiText.modelTooBig
@@ -343,8 +356,13 @@ object FileJob {
                     warmup?.cancel()
                     runCatching { warmup?.join() }
                     runCatching { speakerRef?.close() }
-                    if (activeEngine === engineRef) activeEngine = null
-                    runCatching { engineRef?.closeAndJoin() }
+                    val toClose = synchronized(stateLock) {
+                        val e = engineRef
+                        if (activeEngine === e) activeEngine = null
+                        engineRef = null
+                        e
+                    }
+                    runCatching { toClose?.closeAndJoin() }
                 }
                 SessionBus.stop(
                     keepError = !finishedOk &&
@@ -434,8 +452,12 @@ object FileJob {
                 handleChunk(chunk, totalSamples)
                 totalSamples += pendingCount
             }
-            vad.flushAll().forEach { seg ->
-                out += ((totalSamples - seg.size).coerceAtLeast(0L)) * 1000L / 16000 to seg
+            val flushed = vad.flushAll()
+            val flushedTotal = flushed.sumOf { it.size.toLong() }
+            var flushedPos = (totalSamples - flushedTotal).coerceAtLeast(0L)
+            flushed.forEach { seg ->
+                out += flushedPos * 1000L / 16000 to seg
+                flushedPos += seg.size
             }
         } finally {
             runCatching { det?.close() }
@@ -454,6 +476,10 @@ object FileJob {
             var off = 0
             while (off < count) {
                 if (filled == 0) {
+                    checkCancelled()
+                    if (MemoryGuard.info(context).availMb < 96L) {
+                        error(UiText.lowRamStopped)
+                    }
                     cur = ShortArray(320_000)
                     chunkStart = total
                 }

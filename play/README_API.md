@@ -8,7 +8,7 @@ that, the agent runs:
 ```
 python3 scripts/play_upload.py \
   --keyfile ~/.notula-play/play-api.json \
-  --aab /home/pplg/Notula-1.60-play.aab \
+  --aab ~/Notula-1.60-play.aab \
   --track internal
 ```
 
@@ -65,7 +65,8 @@ developer agreement if prompted — the API cannot skip this step.
 The upload script handles the bundle + listing text; Data Safety
 (`scripts/play_datasafety.py`) and listing graphics (`scripts/play_upload_images.py`)
 are also scriptable via the API. The following forms are still filled in
-the browser (answer content is prepared in `PLAY_STORE.md`):
+the browser (answer content is prepared in `play/CONSOLE_CHECKLIST.md` and
+`PLAY_STORE.md`):
 
 - Content rating (IARC questionnaire) and target audience
 - Foreground service declaration + demo videos

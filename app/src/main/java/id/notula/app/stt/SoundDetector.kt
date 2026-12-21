@@ -18,9 +18,15 @@ import java.util.Locale
 class SoundDetector(
     context: Context,
     private val threshold: Float = 0.35f,
-    /** Bahasa label: "id" = Indonesia, selain itu label AudioSet Inggris. */
+    /** Bahasa label: "id"/"in" (termasuk varian region) = Indonesia, selain itu label AudioSet Inggris. */
     private val labelLang: String = "en"
 ) : Closeable {
+
+    private val useIndonesian: Boolean = run {
+        val tag = labelLang.trim().lowercase(Locale.ROOT)
+        val base = tag.substringBefore('-').substringBefore('_')
+        base == "id" || base == "in"
+    }
 
     private val appCtx = context.applicationContext
 
@@ -56,7 +62,7 @@ class SoundDetector(
     private var sinceRun = 0
 
     private val hop = 16_000 // ~1 detik (lebih ringan)
-    private val cooldown = HashMap<String, Long>()
+    private val cooldown = HashMap<Int, Long>()
 
     /** Menjaga feed() vs close() agar interpreter tidak dipakai setelah ditutup. */
     private val lock = Any()
@@ -75,6 +81,9 @@ class SoundDetector(
             val outputShape = interp.getOutputTensor(0).shape()
             require(inputShape.size in 1..2 && inputShape.isNotEmpty() && inputShape.last() > 0) {
                 "Shape input YAMNet tidak valid: ${inputShape.contentToString()}"
+            }
+            require(inputShape.size == 1 || inputShape[0] == 1) {
+                "Batch input YAMNet harus 1: ${inputShape.contentToString()}"
             }
             require(outputShape.size in 1..2 && outputShape.isNotEmpty() && outputShape.last() > 0) {
                 "Shape output YAMNet tidak valid: ${outputShape.contentToString()}"
@@ -211,15 +220,18 @@ class SoundDetector(
         if (best < 0) return null
         val raw = labels.getOrNull(best) ?: return null
 
-        val label = if (labelLang != "id") {
+        val label = if (!useIndonesian) {
             raw.substringBefore(',').trim().lowercase(Locale.ROOT)
         } else {
-            labelsId?.getOrNull(best)?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }
+            labelsId?.getOrNull(best)?.substringBefore(',')?.trim()
+                ?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }
                 ?: indonesian(raw)
         }
-        val last = cooldown[label] ?: -10_000L
+        // Cooldown per indeks kelas, bukan teks label: dua kelas berbeda yang
+        // kebetulan diterjemahkan sama tetap tidak saling menekan.
+        val last = cooldown[best] ?: -10_000L
         if (offsetMs - last < 2_500) return null
-        cooldown[label] = offsetMs
+        cooldown[best] = offsetMs
         return label to offsetMs
     }
 
@@ -241,7 +253,7 @@ class SoundDetector(
         // Cocokkan kata kunci terpanjang dulu dengan batas kata, agar
         // "train horn" tidak cocok "rain" dan "infant" tidak cocok "fan".
         MAP_PATTERNS.firstOrNull { it.first.containsMatchIn(l) }?.let { return it.second }
-        return l
+        return l.substringBefore(',').trim()
     }
 
     override fun close() {
@@ -281,7 +293,7 @@ class SoundDetector(
             "insect" to "serangga",
             "fart" to "kentut",
             "fan" to "kipas",
-            "air conditioning" to "AC",
+            "air conditioning" to "ac",
             "refrigerator" to "kulkas",
             "washing machine" to "mesin cuci",
             "hair dryer" to "pengering rambut",

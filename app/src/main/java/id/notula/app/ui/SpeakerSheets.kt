@@ -106,6 +106,7 @@ fun SpeakerRenameDialog(
     initial: String,
     genderHint: String?,
     hasVoiceSample: Boolean,
+    hasLinkedProfile: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
@@ -121,7 +122,7 @@ fun SpeakerRenameDialog(
         onDismissRequest = onDismiss,
         title = { Text(UiStrings.s204) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     UiStrings.s041,
                     color = TextLow, fontSize = 12.sp
@@ -173,6 +174,10 @@ fun SpeakerRenameDialog(
                     Spacer(Modifier.height(10.dp))
                     val text = if (speakerModelInstalled == false) {
                         UiStrings.s259 + UiStrings.s340
+                    } else if (hasLinkedProfile) {
+                        if (UiStrings.isEnglish)
+                            "No new voice sample is learned; lines linked to this speaker profile are renamed too."
+                        else "Tidak ada sampel suara baru yang dipelajari; baris yang tertaut ke profil pembicara ini ikut diganti namanya."
                     } else if (UiStrings.isEnglish) {
                         "This line's voice sample is too short to identify; only its text name changes."
                     } else {
@@ -209,7 +214,10 @@ fun SpeakerRenameDialog(
 /** Kelola profil suara + unduh model pengenal + rekam sampel baru. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SpeakerSheet(onDismiss: () -> Unit) {
+fun SpeakerSheet(
+    onDismiss: () -> Unit,
+    onRequestPermission: ((String) -> Unit)? = null
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -217,15 +225,24 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
     val progress by SpeakerModel.progress.collectAsStateWithLifecycle()
     val sessionStatus by SessionBus.status.collectAsStateWithLifecycle()
     val fileBusy by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
+    val localCount by id.notula.app.core.SessionGuard.localCountFlow
+        .collectAsStateWithLifecycle()
     val captureBusy = sessionStatus == CaptureStatus.RUNNING ||
         sessionStatus == CaptureStatus.STARTING ||
         sessionStatus == CaptureStatus.STOPPING || fileBusy.active
     var installed by remember { mutableStateOf<Boolean?>(null) }
     var recording by remember { mutableStateOf(false) }
+    val localBusy = localCount > 0 && !recording
+    val busyAny = captureBusy || localBusy
     var starting by remember { mutableStateOf(false) }
     var analyzing by remember { mutableStateOf(false) }
-    var pendingEmb by remember { mutableStateOf<FloatArray?>(null) }
-    var pendingGender by remember { mutableStateOf<String?>(null) }
+    // Embedding/gender disimpan sebagai string saveable agar rekaman 5 detik
+    // tidak hilang saat rotasi/konfigurasi berubah.
+    var pendingEmbB64 by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingGender by rememberSaveable { mutableStateOf<String?>(null) }
+    val pendingEmb: FloatArray? = remember(pendingEmbB64) {
+        VoiceStore.decodeEmb(pendingEmbB64)
+    }
     var pendingName by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var deleteProfile by remember { mutableStateOf<VoiceProfile?>(null) }
@@ -265,7 +282,15 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            Toast.makeText(ctx, UiStrings.s039, Toast.LENGTH_SHORT).show()
+            if (onRequestPermission != null) {
+                onRequestPermission(Manifest.permission.RECORD_AUDIO)
+            } else {
+                Toast.makeText(ctx, UiStrings.s039, Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        if (id.notula.app.core.SessionGuard.localCountFlow.value > 0) {
+            Toast.makeText(ctx, UiText.busyWaiting, Toast.LENGTH_SHORT).show()
             return
         }
         val mem = MemoryGuard.info(ctx)
@@ -279,11 +304,10 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
         }
         if (recording || analyzing || starting) return
         starting = true
-        pendingEmb = null
         scope.launch {
             if (!id.notula.app.core.SessionGuard.tryEnterLocal()) {
                 starting = false
-                Toast.makeText(ctx, UiStrings.s110, Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, UiText.busyWaiting, Toast.LENGTH_SHORT).show()
                 return@launch
             }
             recording = true
@@ -337,9 +361,11 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                     Toast.makeText(ctx, UiStrings.s285, Toast.LENGTH_SHORT).show()
                     return@launch
                 }
-                pendingEmb = emb
+                pendingEmbB64 = VoiceStore.encodeEmb(emb)
                 pendingGender = guess.profile?.gender ?: guess.gender
-                pendingName = guess.profile?.name ?: guess.name.orEmpty()
+                // Jangan prefill label generik "Suara Wanita/Pria" sebagai nama
+                // profil; hanya profil terdaftar yang boleh diisi otomatis.
+                pendingName = guess.profile?.name.orEmpty()
             } catch (e: CancellationException) {
                 throw e
             } finally {
@@ -431,7 +457,10 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         .clip(RoundedCornerShape(13.dp))
                         .background(Mint.copy(alpha = 0.10f))
                         .border(1.dp, Mint.copy(alpha = 0.35f), RoundedCornerShape(13.dp))
-                        .clickable(enabled = !recording && !captureBusy && !analyzing, role = Role.Button) { startRecording() }
+                        .clickable(
+                            enabled = !recording && !starting && !busyAny && !analyzing,
+                            role = Role.Button
+                        ) { startRecording() }
                         .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -445,10 +474,10 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                             when {
                                 recording -> UiStrings.s178
                                 analyzing -> UiStrings.s168
-                                captureBusy -> UiStrings.s311
+                                captureBusy || localBusy -> UiStrings.s311
                                 else -> UiStrings.s063
                             },
-                            color = if (captureBusy) TextMid else TextHigh,
+                            color = if (busyAny) TextMid else TextHigh,
                             fontSize = 12.5.sp, fontWeight = FontWeight.Medium
                         )
                         Text(
@@ -456,6 +485,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                                 recording -> UiStrings.s317
                                 analyzing -> UiStrings.s167
                                 captureBusy -> UiStrings.s110
+                                localBusy -> UiText.busyWaiting
                                 else -> UiStrings.s247
                             },
                             color = TextLow, fontSize = 10.5.sp
@@ -499,7 +529,8 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         Text(UiStrings.s362.format(it), color = TextLow, fontSize = 10.5.sp)
                     }
                     Spacer(Modifier.height(9.dp))
-                    val canSave = pendingName.isNotBlank() && !busy && !recording && !analyzing && !captureBusy
+                    val canSave = pendingName.isNotBlank() && !busy && !recording &&
+                        !starting && !analyzing && !busyAny
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
                             Modifier
@@ -523,7 +554,8 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                                         }
                                         busy = false
                                         if (ok) {
-                                            pendingEmb = null
+                                            pendingEmbB64 = null
+                                            pendingGender = null
                                             pendingName = ""
                                         }
                                         Toast.makeText(
@@ -548,7 +580,8 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(Surface1)
                                 .clickable(
-                                    enabled = !busy && !recording && !analyzing && !captureBusy,
+                                    enabled = !busy && !recording && !starting &&
+                                        !analyzing && !busyAny,
                                     role = Role.Button
                                 ) { startRecording() }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -556,7 +589,9 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         ) {
                             Text(
                                 UiStrings.s320,
-                                color = if (busy || recording || analyzing || captureBusy) TextLow else TextMid,
+                                color = if (busy || recording || starting ||
+                                    analyzing || busyAny
+                                ) TextLow else TextMid,
                                 fontSize = 12.sp
                             )
                         }
@@ -601,12 +636,17 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                 TextButton(onClick = {
                     deleteProfile = null
                     scope.launch {
-                        try {
+                        val ok = try {
                             withContext(NonCancellable) { History.voices.delete(p.id) }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (t: Throwable) {
-                            Toast.makeText(ctx, UiText.deleteProfileFailed, Toast.LENGTH_SHORT).show()
+                            false
+                        }
+                        if (!ok) {
+                            Toast.makeText(
+                                ctx, UiText.deleteProfileFailed, Toast.LENGTH_SHORT
+                            ).show()
                         }
                     }
                 }) { Text(UiStrings.s099, color = Coral) }
@@ -710,8 +750,15 @@ private suspend fun recordSample(seconds: Int): FloatArray? = withContext(Dispat
     val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion(
         onCancelling = true
     ) { cause ->
-        if (cause != null) synchronized(recLock) {
-            if (started && !released) runCatching { rec.stop() }
+        if (cause != null) {
+            // Callback bisa berjalan di Main; jangan blok UI dengan stop().
+            runCatching {
+                Thread({
+                    synchronized(recLock) {
+                        if (started && !released) runCatching { rec.stop() }
+                    }
+                }, "notula-rec-cancel").apply { isDaemon = true }.start()
+            }
         }
     }
     try {

@@ -11,6 +11,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -75,6 +77,8 @@ import id.notula.app.ui.theme.VioletSoft
 import id.notula.app.util.toImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import id.notula.app.core.UiStrings
 import id.notula.app.core.UiText
 import java.util.Locale
@@ -88,60 +92,51 @@ private val appIconCache = android.util.LruCache<String, ImageBitmap>(128)
 suspend fun loadInstalledApps(context: android.content.Context): List<InstalledApp> =
     withContext(Dispatchers.IO) {
         val pm = context.packageManager
-        fun queryPkgs(intent: Intent, flags: Int): List<String> =
+        fun queryInfos(intent: Intent, flags: Int): List<android.content.pm.ApplicationInfo> =
             if (Build.VERSION.SDK_INT >= 33) {
                 pm.queryIntentActivities(
                     intent,
                     PackageManager.ResolveInfoFlags.of(flags.toLong())
-                ).map { it.activityInfo.packageName }
+                ).map { it.activityInfo.applicationInfo }
             } else {
                 @Suppress("DEPRECATION")
-                pm.queryIntentActivities(intent, flags).map { it.activityInfo.packageName }
+                pm.queryIntentActivities(intent, flags).map { it.activityInfo.applicationInfo }
             }
 
+        val appInfos = LinkedHashMap<String, android.content.pm.ApplicationInfo>()
+        var anySuccess = false
+        var firstError: Throwable? = null
+        fun tryQuery(block: () -> List<android.content.pm.ApplicationInfo>) {
+            runCatching(block).onSuccess { list ->
+                anySuccess = true
+                list.forEach { info -> appInfos.putIfAbsent(info.packageName, info) }
+            }.onFailure { if (firstError == null) firstError = it }
+        }
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val fromLauncher = runCatching {
-            queryPkgs(launcherIntent, 0)
-        }.getOrDefault(emptyList())
-        val fromMain = runCatching {
-            queryPkgs(Intent(Intent.ACTION_MAIN), 0)
-        }.getOrDefault(emptyList())
+        tryQuery { queryInfos(launcherIntent, 0) }
+        tryQuery { queryInfos(Intent(Intent.ACTION_MAIN), 0) }
         // Varian Play: tanpa QUERY_ALL_PACKAGES. Daftar hanya dari kueri
-        // MAIN/LAUNCHER di atas (dideklarasikan di <queries> manifest),
-        // itulah satu-satunya daftar aplikasi yang boleh terlihat.
-        val fromInstalled = if (BuildConfig.PLAY) {
-            emptyList()
-        } else {
-            runCatching {
-                val infos = if (Build.VERSION.SDK_INT >= 33) {
+        // MAIN/LAUNCHER yang dideklarasikan di <queries> manifest.
+        if (!BuildConfig.PLAY) {
+            tryQuery {
+                if (Build.VERSION.SDK_INT >= 33) {
                     pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
                 } else {
                     @Suppress("DEPRECATION")
                     pm.getInstalledApplications(0)
                 }
-                infos.map { it.packageName }
-            }.getOrDefault(emptyList())
+            }
         }
+        if (!anySuccess && firstError != null) throw firstError!!
+        appInfos.remove(context.packageName)
 
-        val packages = LinkedHashSet<String>()
-        packages.addAll(fromLauncher)
-        packages.addAll(fromMain)
-        packages.addAll(fromInstalled)
-        packages.remove(context.packageName)
-
-        val apps = packages.mapNotNull { pkg ->
+        val apps = appInfos.values.mapNotNull { info ->
+            currentCoroutineContext().ensureActive()
             runCatching {
-                val info = if (Build.VERSION.SDK_INT >= 33) {
-                    pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0L))
-                } else {
-                    @Suppress("DEPRECATION")
-                    pm.getApplicationInfo(pkg, 0)
-                }
                 val label = pm.getApplicationLabel(info).toString()
-                InstalledApp(pkg, label.ifBlank { pkg })
+                InstalledApp(info.packageName, label.ifBlank { info.packageName })
             }.getOrNull()
         }.sortedBy { it.label.lowercase(Locale.getDefault()) }
-
         apps
     }
 
@@ -151,8 +146,20 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val appCtx = remember(ctx) { ctx.applicationContext }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val apps by produceState<List<InstalledApp>?>(initialValue = null) {
-        value = loadInstalledApps(appCtx)
+    var apps by remember { mutableStateOf<List<InstalledApp>?>(null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var reload by remember { mutableStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(reload) {
+        apps = null
+        loadError = null
+        runCatching { loadInstalledApps(appCtx) }
+            .onSuccess { apps = it }
+            .onFailure {
+                loadError = it.message?.takeIf { m -> m.isNotBlank() }
+                    ?: if (UiStrings.isEnglish) "Could not load installed apps"
+                    else "Gagal memuat daftar aplikasi"
+                apps = emptyList()
+            }
     }
     var query by remember { mutableStateOf("") }
     val filtered = remember(apps, query) {
@@ -172,6 +179,7 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
             Modifier
                 .padding(horizontal = 16.dp)
                 .navigationBarsPadding()
+                .imePadding()
         ) {
             Text(UiStrings.s286, color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
             Text(
@@ -218,6 +226,7 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
             LazyColumn(
                 Modifier
                     .fillMaxWidth()
+                    .weight(1f, fill = false)
                     .heightIn(max = 420.dp)
             ) {
                 if (apps == null) {
@@ -237,7 +246,20 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
                     }
                 } else if (filtered.isEmpty()) {
                     item {
-                        Text(
+                        if (loadError != null) {
+                            Column(Modifier.fillMaxWidth().padding(vertical = 18.dp)) {
+                                Text(loadError.orEmpty(), color = TextLow, fontSize = 12.sp)
+                                Spacer(Modifier.height(8.dp))
+                                Box(
+                                    Modifier.heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Surface2)
+                                        .clickable(role = Role.Button) { reload++ }
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) { Text(UiStrings.s202, color = VioletSoft, fontSize = 12.sp) }
+                            }
+                        } else Text(
                             UiText.noAppsFound,
                             color = TextLow, fontSize = 12.sp,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp)
@@ -319,6 +341,10 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
 @Composable
 fun FontSheet(prefs: Prefs, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val safeFontSize = prefs.fontSize.takeIf { it.isFinite() }?.coerceIn(13f, 40f) ?: 21f
+    val safeFontWeight = prefs.fontWeight.coerceIn(300, 700)
+    val safeLetterSpacing = prefs.letterSpacing.takeIf { it.isFinite() }?.coerceIn(-0.5f, 2.5f) ?: 0f
+    val safeLineHeight = prefs.lineHeight.takeIf { it.isFinite() }?.coerceIn(1f, 2f) ?: 1.35f
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -350,20 +376,23 @@ fun FontSheet(prefs: Prefs, onDismiss: () -> Unit) {
                     .border(1.dp, Line.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
                     .padding(16.dp)
             ) {
-                val previewSize = prefs.fontSize.coerceIn(10f, 40f)
+                val previewSize = safeFontSize
                 Text(
                     UiStrings.s097,
                     color = TextHigh,
                     fontSize = previewSize.sp,
                     fontFamily = Fonts.family(prefs.fontId),
-                    fontWeight = FontWeight(prefs.fontWeight.coerceIn(100, 900)),
-                    letterSpacing = prefs.letterSpacing.coerceIn(-0.5f, 2.5f).sp,
-                    lineHeight = (previewSize * prefs.lineHeight.coerceIn(1f, 2f)).sp
+                    fontWeight = FontWeight(safeFontWeight),
+                    letterSpacing = safeLetterSpacing.sp,
+                    lineHeight = (previewSize * safeLineHeight).sp
                 )
             }
 
             Spacer(Modifier.height(14.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                Modifier.selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Fonts.choices.chunked(2).forEach { row ->
                     Row(
                         Modifier.fillMaxWidth(),
@@ -411,28 +440,44 @@ fun FontSheet(prefs: Prefs, onDismiss: () -> Unit) {
             Spacer(Modifier.height(10.dp))
             SliderRow(
                 label = UiStrings.s318,
-                value = prefs.fontSize,
+                value = safeFontSize,
                 range = 13f..40f,
-                valueText = "${prefs.fontSize.roundToInt()} sp"
-            ) { v -> History.prefs.update { it.copy(fontSize = v.roundToInt().toFloat()) } }
+                valueText = "${safeFontSize.roundToInt()} sp"
+            ) { v ->
+                if (v.isFinite()) History.prefs.update {
+                    it.copy(fontSize = v.roundToInt().coerceIn(13, 40).toFloat())
+                }
+            }
             SliderRow(
                 label = UiStrings.s143,
-                value = prefs.fontWeight.toFloat(),
+                value = safeFontWeight.toFloat(),
                 range = 300f..700f,
-                valueText = "${prefs.fontWeight}"
-            ) { v -> History.prefs.update { it.copy(fontWeight = ((v / 100f).roundToInt() * 100).coerceIn(300, 700)) } }
+                valueText = "$safeFontWeight"
+            ) { v ->
+                if (v.isFinite()) History.prefs.update {
+                    it.copy(fontWeight = ((v / 100f).roundToInt() * 100).coerceIn(300, 700))
+                }
+            }
             SliderRow(
                 label = UiStrings.s128,
-                value = prefs.letterSpacing,
+                value = safeLetterSpacing,
                 range = -0.5f..2.5f,
-                valueText = String.format(Locale.US, "%.1f", prefs.letterSpacing)
-            ) { v -> History.prefs.update { it.copy(letterSpacing = (v * 10f).roundToInt() / 10f) } }
+                valueText = String.format(Locale.US, "%.1f", safeLetterSpacing)
+            ) { v ->
+                if (v.isFinite()) History.prefs.update {
+                    it.copy(letterSpacing = ((v * 10f).roundToInt() / 10f).coerceIn(-0.5f, 2.5f))
+                }
+            }
             SliderRow(
                 label = UiStrings.s305,
-                value = prefs.lineHeight,
+                value = safeLineHeight,
                 range = 1.0f..2.0f,
-                valueText = String.format(Locale.US, "%.2f", prefs.lineHeight)
-            ) { v -> History.prefs.update { it.copy(lineHeight = (v * 100f).roundToInt() / 100f) } }
+                valueText = String.format(Locale.US, "%.2f", safeLineHeight)
+            ) { v ->
+                if (v.isFinite()) History.prefs.update {
+                    it.copy(lineHeight = ((v * 100f).roundToInt() / 100f).coerceIn(1f, 2f))
+                }
+            }
             Spacer(Modifier.height(20.dp))
             Spacer(Modifier.navigationBarsPadding())
         }

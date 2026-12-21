@@ -61,6 +61,7 @@ jobs:
           fi
           APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           trap 'rm -f ci-keystore.jks' EXIT
+          umask 077
           echo "$CI_KEYSTORE_B64" | base64 -d > ci-keystore.jks
           chmod 600 ci-keystore.jks
           CI_KEYSTORE_PASSWORD="$CI_KEYSTORE_PASSWORD" "$APKSIGNER" sign \
@@ -80,7 +81,11 @@ jobs:
             exit 1
           fi
           VER=$(printf '%s' "$GITHUB_REF_NAME" | sed 's#[^A-Za-z0-9._-]#-#g')
-          OUT="app/build/outputs/apk/release/notula-${VER}-arm64-v8a.apk"
+          SUFFIX=""
+          case "$APK" in
+            *-unsigned.apk) SUFFIX="-unsigned" ;;
+          esac
+          OUT="app/build/outputs/apk/release/notula-${VER}-arm64-v8a${SUFFIX}.apk"
           if [ "$APK" != "$OUT" ]; then
             mv "$APK" "$OUT"
           fi

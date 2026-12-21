@@ -81,6 +81,8 @@ object QwenManager {
     private val downloadMutex = Mutex()
     /** Naik setiap cancel(); unduhan yang menangkap epoch lama wajib berhenti. */
     private val cancelEpoch = AtomicInteger(0)
+    /** Epoch hapus: unduhan yang antre sebelum delete tidak boleh menghidupkan ulang berkas. */
+    private val deleteEpoch = AtomicInteger(0)
     private val activeCall = AtomicReference<Call?>(null)
     /** Hanya untuk penghapusan tertunda setelah unduhan aktif dibatalkan. */
 
@@ -142,20 +144,22 @@ object QwenManager {
         return sum > 0L && sum < totalBytes
     }
 
-    fun isVerified(context: Context): Boolean =
-        if (ModelPaths.isSafMode()) {
+    fun isVerified(context: Context): Boolean {
+        if (History.prefs.prefs.corruptModels.contains("qwen")) return false
+        return if (ModelPaths.isSafMode()) {
             ModelPaths.safDocument(context, "qwen3-asr/.verified") != null
         } else {
             File(dir(context), ".verified").exists()
         }
+    }
 
-    private enum class Check { OK, BAD, IO_ERROR }
+    private enum class Check { OK, BAD, IO_ERROR, MISSING }
 
     /** Periksa satu berkas Qwen di lokasi aktif: ukuran persis + SHA-256. */
     private fun checkFile(context: Context, root: File, f: Remote): Check {
         if (ModelPaths.isSafMode()) {
             val docs = ModelPaths.safDocuments(context, "qwen3-asr/${f.path}")
-            if (docs.isEmpty()) return Check.BAD
+            if (docs.isEmpty()) return Check.MISSING
             val sized = docs.filter { ModelPaths.documentSize(context, it) == f.bytes }
             if (sized.isEmpty()) return Check.BAD
             var ioError = false
@@ -170,6 +174,7 @@ object QwenManager {
             return if (ioError) Check.IO_ERROR else Check.BAD
         }
         val file = File(root, f.path)
+        if (!file.exists()) return Check.MISSING
         if (!file.isFile || file.length() != f.bytes) return Check.BAD
         val hash = Hash.sha256(file) ?: return Check.IO_ERROR
         return if (hash.equals(f.sha256, ignoreCase = true)) Check.OK else Check.BAD
@@ -218,15 +223,29 @@ object QwenManager {
                     true
                 }
                 Check.BAD -> {
-                    if (ModelPaths.isSafMode()) {
-                        ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
+                    val markerRemoved = if (ModelPaths.isSafMode()) {
+                        ModelPaths.safDocuments(context, "qwen3-asr/.verified").isEmpty() ||
+                            ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
+                    } else {
+                        val m = File(root, ".verified")
+                        !m.exists() || runCatching { m.delete() }.getOrDefault(false) || !m.exists()
                     }
-                    runCatching { File(root, ".verified").delete() }
                     History.prefs.update {
                         it.copy(
                             corruptModels = it.corruptModels + "qwen",
                             verifiedModels = it.verifiedModels - "qwen"
                         )
+                    }
+                    markerRemoved
+                }
+                Check.MISSING -> {
+                    if (ModelPaths.isSafMode()) {
+                        ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
+                    } else {
+                        runCatching { File(root, ".verified").delete() }
+                    }
+                    History.prefs.update {
+                        it.copy(verifiedModels = it.verifiedModels - "qwen")
                     }
                     false
                 }
@@ -256,8 +275,8 @@ object QwenManager {
         return true
     }
 
-    fun isInstalled(context: Context): Boolean {
-        if (History.prefs.prefs.corruptModels.contains("qwen")) return false
+    fun isInstalled(context: Context, ignoreCorrupt: Boolean = false): Boolean {
+        if (!ignoreCorrupt && History.prefs.prefs.corruptModels.contains("qwen")) return false
         if (ModelPaths.isSafMode()) {
             return FILES.all { f ->
                 ModelPaths.safLength(context, "qwen3-asr/${f.path}", f.bytes) == f.bytes
@@ -442,19 +461,20 @@ object QwenManager {
         // Epoch ditangkap SEBELUM menunggu mutex: cancel() yang datang saat
         // unduhan ini antre tidak boleh tertimpa reset di dalam lock.
         val epoch = cancelEpoch.get()
+        val delEpoch = deleteEpoch.get()
         if (!SessionGuard.tryEnterLocal()) {
             _progress.value = Progress(active = false, error = UiStrings.s366)
             return@withContext false
         }
         try {
-            downloadMutex.withLock { downloadLocked(context, epoch) }
+            downloadMutex.withLock { downloadLocked(context, epoch, delEpoch) }
         } finally {
             SessionGuard.exitLocal()
         }
     }
 
-    private suspend fun downloadLocked(context: Context, epoch: Int): Boolean {
-        fun cancelled() = cancelEpoch.get() != epoch
+    private suspend fun downloadLocked(context: Context, epoch: Int, delEpoch: Int): Boolean {
+        fun cancelled() = cancelEpoch.get() != epoch || deleteEpoch.get() != delEpoch
         if (cancelled()) {
             _progress.value = Progress(active = false, error = UiText.cancelled)
             return false
@@ -470,7 +490,15 @@ object QwenManager {
                     for (f in FILES) {
                         when (checkFile(context, root, f)) {
                             Check.OK -> {}
-                            Check.BAD -> ModelPaths.deleteSaf(context, "qwen3-asr/${f.path}")
+                            Check.BAD -> {
+                                if (!ModelPaths.deleteSaf(context, "qwen3-asr/${f.path}")) {
+                                    _progress.value = Progress(
+                                        active = false, error = UiText.copyToFolderFailed
+                                    )
+                                    return false
+                                }
+                            }
+                            Check.MISSING -> Unit
                             Check.IO_ERROR -> {
                                 // Gangguan baca sementara: jangan hapus berkas SAF.
                                 _progress.value = Progress(
@@ -482,8 +510,22 @@ object QwenManager {
                     }
                     ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
                 }
-                legacyDirs(context).filter { it.absolutePath != root.absolutePath }.forEach {
-                    runCatching { it.deleteRecursively() }
+                // Jangan deleteRecursively root internal: bisa berisi tokenizer
+                // staging terverifikasi. Hapus per berkas hanya yang tidak cocok
+                // ukuran + SHA-256.
+                legacyDirs(context).filter { it.absolutePath != root.absolutePath }.forEach { d ->
+                    var complete = true
+                    for (f in FILES) {
+                        val local = File(d, f.path)
+                        val ok = local.isFile && local.length() == f.bytes &&
+                            ModelPaths.fileMatchesSha(local, f.sha256)
+                        if (!ok) {
+                            complete = false
+                            if (local.exists()) runCatching { local.delete() }
+                            runCatching { File(local.absolutePath + ".part").delete() }
+                        }
+                    }
+                    if (!complete) runCatching { File(d, ".verified").delete() }
                 }
                 for (f in FILES) {
                     val local = File(root, f.path)
@@ -504,9 +546,22 @@ object QwenManager {
             for (f in FILES) {
                 if (cancelled()) throw CancellationException("cancelled")
                 val target = File(root, f.path)
-                if (safMode && checkFile(context, root, f) == Check.OK) {
-                    safValid += f.path
-                } else if (target.isFile && target.length() == f.bytes &&
+                if (safMode) {
+                    when (checkFile(context, root, f)) {
+                        Check.OK -> {
+                            safValid += f.path
+                            continue
+                        }
+                        Check.IO_ERROR -> {
+                            _progress.value = Progress(
+                                active = false, error = UiText.qwenDownloadFailedShort
+                            )
+                            return false
+                        }
+                        Check.MISSING, Check.BAD -> Unit
+                    }
+                }
+                if (target.isFile && target.length() == f.bytes &&
                     ModelPaths.fileMatchesSha(target, f.sha256)
                 ) {
                     localValid += f.path
@@ -577,6 +632,18 @@ object QwenManager {
                 if (hash == null) error(UiText.qwenDownloadFailedShort)
                 if (!hash.equals(f.sha256, ignoreCase = true)) {
                     runCatching { part.delete() }
+                    if (target.isFile) {
+                        History.prefs.update {
+                            it.copy(
+                                corruptModels = it.corruptModels + "qwen",
+                                verifiedModels = it.verifiedModels - "qwen"
+                            )
+                        }
+                        if (ModelPaths.isSafMode()) {
+                            ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
+                        }
+                        runCatching { File(root, ".verified").delete() }
+                    }
                     error(UiText.checksumMismatchFor(f.path))
                 }
                 if (!replaceModelFile(part, target)) error(UiText.saveModelFailed)
@@ -588,6 +655,15 @@ object QwenManager {
             }
             if (cancelled()) throw CancellationException("cancelled")
             if (safMode) {
+                // Hapus penanda .verified SAF lama sebelum memperbarui isi
+                // folder: bila penyalinan sebagian gagal, marker tidak boleh
+                // membuat campuran berkas lama/baru tampak terverifikasi.
+                if (ModelPaths.safDocument(context, "qwen3-asr/.verified") != null &&
+                    !ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
+                ) {
+                    error(UiText.copyToFolderFailed)
+                }
+                runCatching { File(root, ".verified").delete() }
                 // Salin hasil unduhan ke folder pilihan SEBELUM ditandai
                 // terverifikasi/selesai; staging dibiarkan agar engine native
                 // tidak menyalin ulang ~940 MB dari SAF pada sesi berikutnya.
@@ -673,40 +749,55 @@ object QwenManager {
         if (!SessionGuard.tryEnterLocal()) return@withContext false
         try {
             val appCtx = context.applicationContext
-            // Unduhan/verifikasi sedang berjalan: batalkan, lalu hapus
-            // setelah mutex bebas agar tidak balapan dengan penulis berkas.
+            // Naikkan epoch hapus SEBELUM menunggu mutex: unduhan yang antre
+            // dengan epoch lama ikut batal dan tidak mengunduh ulang.
+            deleteEpoch.incrementAndGet()
             if (_progress.value.active) cancel()
             downloadMutex.withLock { deleteLocked(appCtx) }
-            true
         } finally {
             SessionGuard.exitLocal()
         }
     }
 
-    private fun deleteLocked(context: Context) {
+    private fun deleteLocked(context: Context): Boolean {
         var safOk = true
         if (ModelPaths.isSafMode()) {
             FILES.forEach {
-                if (!ModelPaths.deleteSaf(context, "qwen3-asr/${it.path}")) safOk = false
+                if (ModelPaths.safDocuments(context, "qwen3-asr/${it.path}").isNotEmpty() &&
+                    !ModelPaths.deleteSaf(context, "qwen3-asr/${it.path}")
+                ) safOk = false
             }
-            if (!ModelPaths.deleteSaf(context, "qwen3-asr/.verified")) safOk = false
+            if (ModelPaths.safDocuments(context, "qwen3-asr/.verified").isNotEmpty() &&
+                !ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
+            ) safOk = false
         }
         // Hapus dari SEMUA root kandidat (internal, folder publik, kartu SD)
         // agar tidak ada salinan 940 MB yatim di SD.
-        ModelPaths.candidates(context).forEach { root ->
-            runCatching { File(root, "qwen3-asr").deleteRecursively() }
-        }
-        legacyDirs(context).forEach { runCatching { it.deleteRecursively() } }
-        // Status hanya dibersihkan bila penghapusan SAF benar-benar berhasil.
-        if (safOk) {
+        var localOk = true
+        (ModelPaths.candidates(context).map { File(it, "qwen3-asr") } + legacyDirs(context))
+            .distinctBy { it.absolutePath }
+            .forEach { dir ->
+                if (dir.exists()) {
+                    val deleted = runCatching { dir.deleteRecursively() }.getOrDefault(false)
+                    if (!deleted && dir.exists()) localOk = false
+                }
+            }
+        val ok = safOk && localOk
+        // Status hanya dibersihkan bila semua berkas benar-benar terhapus.
+        if (ok) {
             History.prefs.update {
                 it.copy(
                     verifiedModels = it.verifiedModels - "qwen",
                     corruptModels = it.corruptModels - "qwen"
                 )
             }
+            _progress.value = Progress()
+        } else {
+            _progress.value = _progress.value.copy(
+                active = false, error = UiText.qwenDownloadFailedShort
+            )
         }
-        _progress.value = Progress()
+        return ok
     }
 
     fun clearMessage() {

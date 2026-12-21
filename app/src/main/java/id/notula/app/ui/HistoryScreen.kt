@@ -5,6 +5,8 @@ import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -179,7 +182,7 @@ private fun SessionCard(session: Session, onClick: () -> Unit) {
             .clip(RoundedCornerShape(18.dp))
             .background(Surface1.copy(alpha = 0.8f))
             .border(1.dp, Line.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
-            .clickable { onClick() }
+            .clickable(role = Role.Button) { onClick() }
             .padding(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -237,7 +240,10 @@ private fun SessionDetail(
                 color = TextLow, fontSize = 11.5.sp
             )
             Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState())
+            ) {
                 ActionPill(UiStrings.s256, Icons.Rounded.ContentCopy, VioletSoft) {
                     scope.launch {
                         val full = withContext(Dispatchers.Default) { session.plainText }
@@ -347,11 +353,20 @@ private fun SessionDetail(
                                 }
                                 line.source?.let {
                                     if (prefs.showTimestamps) Spacer(Modifier.width(8.dp))
-                                    Text(it.label.ifBlank { UiText.microphone }, color = Mint, fontSize = 10.sp)
+                                    Text(
+                                        it.label.ifBlank { UiText.microphone },
+                                        color = Mint, fontSize = 10.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
                                 }
                                 line.speaker?.let { spk ->
                                     Spacer(Modifier.width(8.dp))
-                                    SpeakerBadge(spk, line.speakerGender, onClick = { renameLine = line })
+                                    SpeakerBadge(
+                                        spk, line.speakerGender,
+                                        onClick = { renameLine = line },
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
                                 }
                             }
                             Spacer(Modifier.height(2.dp))
@@ -378,12 +393,18 @@ private fun SessionDetail(
             initial = line.speaker.orEmpty(),
             genderHint = line.speakerGender,
             hasVoiceSample = line.speakerEmb != null,
+            hasLinkedProfile = line.speakerProfileId != null,
             onDismiss = { renameLine = null },
             onConfirm = { name ->
                 renameLine = null
                 scope.launch {
                     val result = withContext(NonCancellable) {
-                        runCatching { onUpdated(SpeakerActions.applySession(session, line, name)) }
+                        runCatching {
+                            val updated = SpeakerActions.applySession(
+                                session.id, line.id, name
+                            )
+                            if (updated != null) onUpdated(updated)
+                        }
                     }
                     result.exceptionOrNull()?.let { e ->
                         Toast.makeText(
@@ -434,7 +455,7 @@ private fun ActionPill(
             .background(tone.copy(alpha = 0.10f))
             .border(1.dp, tone.copy(alpha = 0.28f), RoundedCornerShape(11.dp))
             .heightIn(min = 48.dp)
-            .clickable { onClick() }
+            .clickable(role = Role.Button) { onClick() }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

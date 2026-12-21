@@ -16,7 +16,7 @@ data class SpeakerEmbeddingExtractorConfig(
 class SpeakerEmbeddingExtractor(
     assetManager: AssetManager? = null,
     config: SpeakerEmbeddingExtractorConfig,
-) {
+) : AutoCloseable {
     @Volatile private var ptr: Long
     private val lock = Any()
 
@@ -44,6 +44,8 @@ class SpeakerEmbeddingExtractor(
     }
 
     fun release() = finalize()
+
+    override fun close() = release()
 
     fun createStream(): OnlineStream = synchronized(lock) {
         OnlineStream(createStream(handle()))

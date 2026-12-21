@@ -189,8 +189,18 @@ fun LocalModelsCard(
                 if (!persisted) {
                     Toast.makeText(ctx, UiText.safAccessLost, Toast.LENGTH_SHORT).show()
                 } else {
+                    val oldUri = History.prefs.prefs.storageTreeUri
                     History.prefs.update {
                         it.copy(storageChoice = "saf", storageTreeUri = uri.toString())
+                    }
+                    if (!oldUri.isNullOrBlank() && oldUri != uri.toString()) {
+                        runCatching {
+                            ctx.contentResolver.releasePersistableUriPermission(
+                                Uri.parse(oldUri),
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            )
+                        }
                     }
                     scope.launch {
                         val found = withContext(Dispatchers.IO) {
@@ -232,7 +242,8 @@ fun LocalModelsCard(
     LaunchedEffect(
         modelsRev, progress.done, progress.active, progress.modelId,
         qwen.done, qwen.active,
-        prefs.storageChoice, prefs.storageTreeUri, publicStorage
+        prefs.storageChoice, prefs.storageTreeUri, publicStorage,
+        prefs.corruptModels, prefs.rejectedModels
     ) {
         uiState = withContext(Dispatchers.IO) {
             val folderName = prefs.storageTreeUri?.let { tree ->
@@ -483,9 +494,13 @@ fun LocalModelsCard(
                                 Toast.LENGTH_LONG
                             ).show()
                         } else {
-                            val target = recommended
                             scope.launch {
-                                if (downloadsActive()) {
+                                val target = withContext(Dispatchers.IO) {
+                                    LocalModels.recommended(ctx)
+                                }
+                                if (id.notula.app.core.SessionGuard.isBusy() ||
+                                    downloadsActive()
+                                ) {
                                     Toast.makeText(
                                         ctx,
                                         if (UiStrings.isEnglish)
@@ -498,14 +513,25 @@ fun LocalModelsCard(
                                 val recInstalled = withContext(Dispatchers.IO) {
                                     ModelManager.isInstalled(ctx, target.id)
                                 }
-                                if (!recInstalled &&
-                                    !(ModelManager.progress.value.active &&
-                                        ModelManager.progress.value.modelId == target.id)
-                                ) {
-                                    onDownloadModel(target.id)
+                                if (!recInstalled) {
+                                    if (!(ModelManager.progress.value.active &&
+                                            ModelManager.progress.value.modelId == target.id)
+                                    ) {
+                                        onDownloadModel(target.id)
+                                    }
+                                    // Jangan pindah ke LOCAL sebelum model benar-
+                                    // benar terpasang; unduhan berjalan di latar.
+                                    return@launch
                                 }
-                                History.prefs.update {
-                                    it.copy(engine = Engine.LOCAL, localModelId = target.id, autoModel = false)
+                                val saved = History.prefs.updateChecked {
+                                    it.copy(
+                                        engine = Engine.LOCAL,
+                                        localModelId = target.id,
+                                        autoModel = false
+                                    )
+                                }
+                                if (!saved) {
+                                    Toast.makeText(ctx, UiText.saveModelFailed, Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }
@@ -1014,8 +1040,15 @@ fun LocalModelsCard(
                                         if (f == null || !f.exists()) true
                                         else {
                                             val allowed = runCatching {
-                                                f.canonicalFile.parentFile ==
-                                                    id.notula.app.core.ModelPaths.root(ctx).canonicalFile
+                                                val nameOk = f.name.matches(
+                                                    Regex("""custom-\d+\.bin(\.tmp)?""")
+                                                )
+                                                val roots = id.notula.app.core.ModelPaths
+                                                    .candidates(ctx)
+                                                    .map { it.canonicalFile }
+                                                    .toSet()
+                                                val parent = f.canonicalFile.parentFile
+                                                nameOk && parent != null && parent in roots
                                             }.getOrDefault(false)
                                             allowed && f.delete()
                                         }
@@ -1091,7 +1124,9 @@ fun LocalModelsCard(
                             withContext(NonCancellable) {
                                 val deleted = withContext(Dispatchers.IO) {
                                     ModelManager.delete(ctx, target.id) &&
-                                        !ModelManager.isInstalled(ctx, target.id)
+                                        !ModelManager.isInstalled(
+                                            ctx, target.id, ignoreCorrupt = true
+                                        )
                                 }
                                 if (deleted) {
                                     val next = withContext(Dispatchers.IO) {
@@ -1150,7 +1185,8 @@ fun LocalModelsCard(
                         scope.launch {
                             withContext(NonCancellable) {
                                 val deleted = withContext(Dispatchers.IO) {
-                                    QwenManager.delete(ctx) && !QwenManager.isInstalled(ctx)
+                                    QwenManager.delete(ctx) &&
+                                        !QwenManager.isInstalled(ctx, ignoreCorrupt = true)
                                 }
                                 if (deleted) {
                                     History.prefs.update {

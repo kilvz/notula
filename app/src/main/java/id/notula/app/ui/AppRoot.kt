@@ -20,6 +20,7 @@ import androidx.core.app.ActivityCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,6 +72,7 @@ import id.notula.app.core.CaptureStatus
 import id.notula.app.core.Engine
 import id.notula.app.core.EngineResolver
 import id.notula.app.core.History
+import id.notula.app.core.Prefs
 import id.notula.app.core.LocalModels
 import id.notula.app.core.SessionBus
 import id.notula.app.service.CaptureService
@@ -236,17 +238,19 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isEmpty()) return
-        // Sudah ditolak permanen (dialog sistem tidak muncul lagi): buka
-        // halaman izin aplikasi di Pengaturan sistem.
-        if (missing.any { isPermPermanentlyDenied(it) }) {
+        // Tolak permanen hanya menghalangi izin itu sendiri: izin opsional
+        // (POST_NOTIFICATIONS) yang ditolak permanen tidak boleh mencegah
+        // dialog RECORD_AUDIO. Buka Settings hanya bila tak ada yang bisa diminta.
+        val ask = missing.filterNot { isPermPermanentlyDenied(it) }
+        if (ask.isEmpty()) {
             openAppSettings()
             return
         }
         val now = System.currentTimeMillis()
         if (now - lastPermRequest < 1500) return
         lastPermRequest = now
-        markPermRequested(missing)
-        runCatching { fixPermLauncher.launch(missing.toTypedArray()) }
+        runCatching { fixPermLauncher.launch(ask.toTypedArray()) }
+            .onSuccess { markPermRequested(ask) }
             .onFailure { toast(it.message ?: UiStrings.s122) }
     }
     fun requestPermission(permission: String) = launchPermissionRequest(arrayOf(permission))
@@ -329,7 +333,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         }
         // Adopsi model yang sudah ada di folder pilihan sebelum memutuskan
         // untuk mengunduh (mis. setelah reinstall atau setelah folder dipilih).
-        if (id.notula.app.core.ModelPaths.isSafMode()) {
+        if (id.notula.app.BuildConfig.PLAY && prefs.storageChoice == "saf") {
             val accessOk = withContext(Dispatchers.IO) {
                 runCatching { id.notula.app.core.ModelPaths.adoptExistingSafModels(ctx) }
                 id.notula.app.core.ModelPaths.safAccessValid(ctx)
@@ -391,6 +395,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
             CaptureService.start(ctx, result.resultCode, data)
+                .onFailure { toast(it.message ?: UiStrings.s122) }
         } else {
             toast(UiStrings.s120)
         }
@@ -415,18 +420,19 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 .onFailure { toast(UiText.cannotOpenCapturePermission(it.message)) }
         } else {
             CaptureService.start(ctx)
+                .onFailure { toast(it.message ?: UiStrings.s122) }
         }
     }
 
     // I/O berkas/SAF di dalamnya: hanya panggil dari Dispatchers.IO.
-    fun engineReady(engine: Engine = prefs.engine): Boolean = when (engine) {
+    fun engineReady(engine: Engine = prefs.engine, p: Prefs = prefs): Boolean = when (engine) {
         Engine.LOCAL -> History.prefs.modelPath(Engine.LOCAL) != null
         Engine.QWEN -> QwenManager.isInstalled(ctx)
         Engine.ANDROID -> id.notula.app.core.EngineResolver.isAndroidOnDeviceAvailable(ctx)
         Engine.CUSTOM ->
-            id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl) &&
-                prefs.keyOf(Engine.CUSTOM).isNotBlank()
-        else -> prefs.keyOf(engine).isNotBlank()
+            id.notula.app.stt.Http.isAllowedBaseUrl(p.customBaseUrl) &&
+                p.keyOf(Engine.CUSTOM).isNotBlank()
+        else -> p.keyOf(engine).isNotBlank()
     }
 
     val overlayLauncher = rememberLauncherForActivityResult(
@@ -514,16 +520,15 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             return
         }
         starting = true
-        runCatching { History.prefs.retryKeysIfNeeded() }
-        val prefsSnapshot = History.prefs.prefs
         scope.launch {
             try {
-                // Fallback: online → lokal → Android built-in. Hanya berhenti bila
-                // tidak ada mesin yang benar-benar siap. Resolusi + cek kesiapan
-                // menyentuh berkas/SAF, jadi di IO, bukan main thread.
-                val (choice, ready) = withContext(Dispatchers.IO) {
-                    val resolved = EngineResolver.resolve(ctx, prefsSnapshot)
-                    resolved to engineReady(resolved.engine)
+                // retryKeysIfNeeded menyentuh Keystore (IPC): lakukan di IO dan
+                // ambil snapshot SETELAH pemulihan agar kunci tidak terbaca basi.
+                val (prefsSnapshot, choice, ready) = withContext(Dispatchers.IO) {
+                    runCatching { History.prefs.retryKeysIfNeeded() }
+                    val snap = History.prefs.prefs
+                    val resolved = EngineResolver.resolve(ctx, snap)
+                    Triple(snap, resolved, engineReady(resolved.engine, snap))
                 }
                 if (!ready) {
                     tab = TAB_SETTINGS
@@ -585,8 +590,8 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                     FileJob.clear()
                     launchCapture()
                 } else {
-                    markPermRequested(toAsk)
                     runCatching { permissionLauncher.launch(toAsk.toTypedArray()) }
+                        .onSuccess { markPermRequested(toAsk) }
                         .onFailure { toast(it.message ?: UiStrings.s122) }
                 }
             } finally {
@@ -672,9 +677,13 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 withContext(NonCancellable) {
                     try {
                     runCatching {
-                        // Ikuti lokasi penyimpanan model aktif (publik/external/
-                        // internal); SAF tetap memakai staging internal.
-                        val dir = id.notula.app.core.ModelPaths.root(appCtx).apply { mkdirs() }
+                        // Simpan model kustom di penyimpanan internal privat:
+                        // path bersama (/sdcard) bisa diubah aplikasi lain dan
+                        // dipakai langsung oleh engine tanpa verifikasi hash.
+                        val dir = id.notula.app.core.ModelPaths.internalRoot(appCtx)
+                        if (!dir.exists() && !dir.mkdirs() && !dir.exists()) {
+                            error(UiText.saveModelFailed)
+                        }
                         val stamp = System.currentTimeMillis()
                         val tmp = File(dir, "custom-$stamp.bin.tmp")
                         val target = File(dir, "custom-$stamp.bin")
@@ -690,8 +699,14 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                                     if (idx >= 0 && c.moveToFirst() && !c.isNull(idx)) c.getLong(idx) else -1L
                                 } ?: -1L
                             }.getOrDefault(-1L)
-                            val free = StatFs(dir.absolutePath).availableBytes
-                            val reserve = 16L * 1024L * 1024L
+                            val free = runCatching { StatFs(dir.absolutePath).availableBytes }
+                                .getOrElse {
+                                    error(
+                                        if (UiStrings.isEnglish) "Cannot check free storage"
+                                        else "Tidak bisa memeriksa ruang penyimpanan"
+                                    )
+                                }
+                            val reserve = 64L * 1024L * 1024L
                             val maxBytes = minOf(4L * 1024L * 1024L * 1024L, free - reserve)
                             if (free <= reserve + 1_000_000L ||
                                 (sourceSize > 0 && sourceSize > maxBytes)
@@ -745,31 +760,47 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                                             error(
                                                 if (UiStrings.isEnglish)
                                                     "Model file is too large to import"
-                                                else "Berkas model terlalu besar untuk diimpor"
+                                                else
+                                                    "Berkas model terlalu besar untuk diimpor"
                                             )
                                         }
                                         out.write(buf, 0, n)
                                     }
+                                    out.flush()
+                                    runCatching { out.fd.sync() }
                                 }
                             }
                             if (tmp.length() < 1_000_000) error(UiStrings.s045)
                             if (!tmp.renameTo(target)) error(UiStrings.s087)
                             committed = true
-                            dir.listFiles()?.forEach { old ->
-                                if (old != target &&
-                                    (old.name.startsWith("custom-") &&
-                                        (old.name.endsWith(".bin") || old.name.endsWith(".bin.tmp")))
-                                ) {
-                                    old.delete()
-                                }
-                            }
-                            History.prefs.update {
+                            // Perbarui prefs DULU; berkas lama baru dihapus bila
+                            // prefs benar-benar tersimpan (tidak ada data loss).
+                            val saved = History.prefs.updateChecked {
                                 it.copy(
                                     customModelPath = target.absolutePath,
                                     localModelId = "custom",
                                     autoModel = false,
                                     engine = Engine.LOCAL
                                 )
+                            }
+                            if (!saved) {
+                                runCatching { target.delete() }
+                                committed = false
+                                error(UiText.saveModelFailed)
+                            }
+                            // Bersihkan model kustom lama di SEMUA root kandidat
+                            // (termasuk setelah pengguna mengganti lokasi simpan).
+                            val roots = (id.notula.app.core.ModelPaths.candidates(appCtx) +
+                                dir).distinctBy { it.absolutePath }
+                            roots.forEach { root ->
+                                root.listFiles()?.forEach { old ->
+                                    if (old != target && old.name.startsWith("custom-") &&
+                                        (old.name.endsWith(".bin") ||
+                                            old.name.endsWith(".bin.tmp"))
+                                    ) {
+                                        runCatching { old.delete() }
+                                    }
+                                }
                             }
                         } catch (t: Throwable) {
                             runCatching { tmp.delete() }
@@ -786,7 +817,10 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             }
             withContext(Dispatchers.Main) {
                 result.onSuccess { toast(UiStrings.s195) }
-                    .onFailure { toast(UiStrings.s087) }
+                    .onFailure { t ->
+                        val msg = t.message?.takeIf { it.isNotBlank() } ?: UiStrings.s087
+                        toast(msg)
+                    }
             }
         }
     }
@@ -926,6 +960,7 @@ private fun BottomNav(current: Int, onSelect: (Int) -> Unit) {
             .clip(RoundedCornerShape(20.dp))
             .background(Surface1.copy(alpha = 0.94f))
             .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+            .selectableGroup()
             .padding(5.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {

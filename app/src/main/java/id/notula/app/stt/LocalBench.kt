@@ -8,6 +8,7 @@ import id.notula.app.core.SessionGuard
 import id.notula.app.core.UiStrings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.CoroutineScope
@@ -72,27 +73,36 @@ object LocalBench {
     fun isRunning(): Boolean = active.get()
 
     fun cancel() {
-        cancelled = true
-        runCatching { activeEngine?.abort() }
-        job?.cancel()
+        synchronized(stateLock) {
+            cancelled = true
+            runCatching { activeEngine?.abort() }
+            job?.cancel()
+        }
     }
 
     fun run(context: Context) {
         val appCtx = context.applicationContext
-        if (!active.compareAndSet(false, true)) return
+        synchronized(stateLock) {
+            if (!active.compareAndSet(false, true)) return
+            cancelled = false
+        }
         if (!SessionGuard.tryEnterLocal()) {
-            active.set(false)
+            synchronized(stateLock) {
+                active.set(false)
+                cancelled = false
+            }
             _state.value = BenchState(error = id.notula.app.core.UiText.busyWaiting)
             return
         }
         // Benchmark memakai ModelPaths.openNativeModel() yang mendukung SAF.
-        cancelled = false
         _state.value = BenchState(
             running = true,
             current = if (UiStrings.isEnglish) "Preparing…" else "Menyiapkan…"
         )
         job = scope.launch {
             try {
+                currentCoroutineContext().ensureActive()
+                if (cancelled) throw CancellationException("cancelled")
                 val installed = withContext(Dispatchers.IO) {
                     LocalModels.ALL.filter { ModelManager.isInstalled(appCtx, it.id) }
                 }
@@ -137,57 +147,71 @@ object LocalBench {
                             runCatching { handle.close() }
                             throw t
                         }
-                        activeEngine = engine
+                        synchronized(stateLock) {
+                            if (cancelled) {
+                                engine.close()
+                                throw CancellationException("cancelled")
+                            }
+                            activeEngine = engine
+                        }
                         try {
                             // Pemanasan dulu: muat model/nativeInit tidak
                             // boleh ikut terukur sebagai waktu inferensi.
+                            var warmupOom = false
                             try {
                                 engine.transcribe(pcm, 16000)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Throwable) {
                                 if (e is OutOfMemoryError) {
+                                    warmupOom = true
                                     runCatching {
                                         History.prefs.update {
                                             it.copy(rejectedModels = it.rejectedModels + model.id)
                                         }
                                     }
                                 }
-                                // hasil pemanasan diabaikan; pengukuran di bawah
-                                // yang menentukan berhasil/gagal
+                                // hasil pemanasan biasa diabaikan; OOM membatalkan
+                                // pengukuran model ini agar tidak OOM dua kali.
                             }
-                            currentCoroutineContext().ensureActive()
-                            if (cancelled) throw CancellationException("cancelled")
-                            val started = System.nanoTime()
-                            val text = try {
-                                engine.transcribe(pcm, 16000)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Throwable) {
-                                if (e is OutOfMemoryError) {
-                                    runCatching {
-                                        History.prefs.update {
-                                            it.copy(rejectedModels = it.rejectedModels + model.id)
+                            if (!warmupOom) {
+                                currentCoroutineContext().ensureActive()
+                                if (cancelled) throw CancellationException("cancelled")
+                                val started = System.nanoTime()
+                                val text = try {
+                                    engine.transcribe(pcm, 16000)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Throwable) {
+                                    if (e is OutOfMemoryError) {
+                                        runCatching {
+                                            History.prefs.update {
+                                                it.copy(rejectedModels = it.rejectedModels + model.id)
+                                            }
                                         }
                                     }
+                                    ""
                                 }
-                                ""
-                            }
-                            currentCoroutineContext().ensureActive()
-                            val elapsed = (System.nanoTime() - started) / 1_000_000
-                            if (text.isNotBlank()) {
-                                results += BenchResult(
-                                    modelId = model.id,
-                                    title = model.title,
-                                    ms = elapsed,
-                                    wer = wordErrorRate(REFERENCE, text),
-                                    text = text,
-                                    sampleSeconds = sampleSeconds
-                                )
+                                currentCoroutineContext().ensureActive()
+                                val elapsed = (System.nanoTime() - started) / 1_000_000
+                                if (text.isNotBlank()) {
+                                    results += BenchResult(
+                                        modelId = model.id,
+                                        title = model.title,
+                                        ms = elapsed,
+                                        wer = wordErrorRate(REFERENCE, text),
+                                        text = text,
+                                        sampleSeconds = sampleSeconds
+                                    )
+                                }
                             }
                         } finally {
-                            if (activeEngine === engine) activeEngine = null
-                            engine.close()
+                            synchronized(stateLock) {
+                                if (activeEngine === engine) activeEngine = null
+                            }
+                            withContext(NonCancellable) {
+                                runCatching { engine.closeAndJoin() }
+                            }
                         }
                     }
                     _state.value = _state.value.copy(done = index + 1, results = results.toList())

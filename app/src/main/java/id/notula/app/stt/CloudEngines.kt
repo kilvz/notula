@@ -67,7 +67,9 @@ internal object Http {
      * network_security_config.xml.
      */
     fun isAllowedBaseUrl(baseUrl: String): Boolean {
-        val trimmed = baseUrl.trim()
+        // Trim HANYA spasi ASCII: karakter kontrol harus ditolak, bukan dibuang.
+        // (baris kontrol seperti CR/LF/TAB tidak boleh lolos validasi.)
+        val trimmed = baseUrl.trim { it == ' ' }
         if (trimmed.isEmpty()) return false
         if (trimmed.any { it.code < 0x20 || it.code == 0x7F }) return false
         val url = trimmed.toHttpUrlOrNull() ?: return false
@@ -79,7 +81,7 @@ internal object Http {
 
     /** Header API key aman: tanpa newline/kontrol; karakter non-ASCII ditolak jelas. */
     fun apiKeyHeader(raw: String): String {
-        val v = raw.trim()
+        val v = raw.trim { it == ' ' }
         if (v.isEmpty()) return ""
         if (v.any { it.code !in 0x21..0x7E }) throw IOException(UiText.apiKeyInvalidChars)
         return v
@@ -98,17 +100,18 @@ internal object Http {
     }
 
     fun requireModel(raw: String): String {
-        val m = raw.trim()
-        if (m.isEmpty() || m.length > 160 || m.any { it.isWhitespace() || it.code < 0x21 }) {
+        val m = raw.trim { it == ' ' }
+        if (m.isEmpty() || m.length > 160 ||
+            m.any { it.code !in 0x21..0x7E }
+        ) {
             throw IOException(UiText.modelNameInvalid)
         }
         return m
     }
 
     fun errorBody(code: Int, body: String): String {
-        val snippet = id.notula.app.core.Diagnostics.redactSecrets(
-            body.replace(Regex("[\u0000-\u001F\u007F]+"), " ").take(220)
-        )
+        val cleaned = body.replace(Regex("[\u0000-\u001F\u007F]+"), " ")
+        val snippet = id.notula.app.core.Diagnostics.redactSecrets(cleaned).take(220)
         return when (code) {
             401, 403 -> UiText.apiKeyRejected(code)
             402 -> UiText.quotaExhausted(code)

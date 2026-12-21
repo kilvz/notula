@@ -69,6 +69,7 @@ object LocalAutoTuner {
     fun cancel() {
         synchronized(lock) {
             cancelled = true
+            restartCtx = null
             runCatching { activeEngine?.abort() }
             if (active.get()) ModelManager.cancel()
             job?.cancel()
@@ -90,6 +91,7 @@ object LocalAutoTuner {
                 ModelManager.cancel()
                 job?.cancel()
             }
+            restartCtx = null
             _state.value = State()
         }
     }
@@ -125,16 +127,9 @@ object LocalAutoTuner {
     }
 
     private suspend fun run(context: Context) {
-        var preExisting: Set<String> = emptySet()
-        var snapshotTaken = false
+        val downloadedByTuner = HashSet<String>()
         var succeeded = false
         try {
-            preExisting = LocalModels.ALL
-                .filter { ModelManager.isInstalled(context, it.id) }
-                .map { it.id }
-                .toSet()
-            snapshotTaken = true
-
             val startId = LocalModels.recommended(context).id
             val startIndex = ORDER.indexOf(startId)
             val candidates = if (startIndex >= 0) ORDER.drop(startIndex) else ORDER
@@ -181,6 +176,7 @@ object LocalAutoTuner {
                         )
                         continue
                     }
+                    downloadedByTuner += id
                 }
                 checkCancelled()
 
@@ -196,7 +192,10 @@ object LocalAutoTuner {
                         message = UiText.modelTestFailedSkipped(model.title),
                         error = null
                     )
-                    if (id !in preExisting) ModelManager.delete(context, id, alreadyGuarded = true)
+                    if (id in downloadedByTuner) {
+                        ModelManager.delete(context, id, alreadyGuarded = true)
+                        downloadedByTuner.remove(id)
+                    }
                     continue
                 }
 
@@ -205,13 +204,15 @@ object LocalAutoTuner {
                 if (chosenId == null || ms < chosenMs) {
                     if (chosenId != null && chosenWasAuto && chosenId != id) {
                         ModelManager.delete(context, chosenId, alreadyGuarded = true)
+                        downloadedByTuner.remove(chosenId)
                     }
                     chosenId = id
                     chosenMs = ms
-                    chosenWasAuto = id !in preExisting
-                } else if (id !in preExisting) {
+                    chosenWasAuto = id in downloadedByTuner
+                } else if (id in downloadedByTuner) {
                     // Kandidat baru lebih lambat (mis. throttling): hapus segera.
                     ModelManager.delete(context, id, alreadyGuarded = true)
+                    downloadedByTuner.remove(id)
                 }
 
                 _state.value = _state.value.copy(
@@ -240,12 +241,16 @@ object LocalAutoTuner {
                 return
             }
 
-            // rapikan: hanya sisakan model terpilih
-            LocalModels.ALL.forEach { m ->
-                if (m.id != chosen && m.id !in preExisting) {
+            // rapikan: hanya sisakan model terpilih dari unduhan tuner ini
+            for (m in LocalModels.ALL) {
+                if (m.id != chosen && m.id in downloadedByTuner) {
+                    checkCancelled()
                     ModelManager.delete(context, m.id, alreadyGuarded = true)
+                    downloadedByTuner.remove(m.id)
                 }
             }
+            // Pembatalan terlambat tidak boleh menandai auto-tune selesai.
+            checkCancelled()
             succeeded = true
 
             val chosenTitle = LocalModels.byId(chosen)?.title ?: chosen
@@ -272,12 +277,10 @@ object LocalAutoTuner {
             _state.value = if (cancelled) State()
             else State(error = t.message ?: if (t is OutOfMemoryError) UiText.modelTooBig else UiText.modelTestFailed)
         } finally {
-            if (!succeeded && snapshotTaken) {
+            if (!succeeded && downloadedByTuner.isNotEmpty()) {
                 withContext(NonCancellable) {
-                    LocalModels.ALL.forEach { m ->
-                        if (m.id !in preExisting) {
-                            runCatching { ModelManager.delete(context, m.id, alreadyGuarded = true) }
-                        }
+                    downloadedByTuner.toList().forEach { id ->
+                        runCatching { ModelManager.delete(context, id, alreadyGuarded = true) }
                     }
                 }
             }
@@ -308,7 +311,13 @@ object LocalAutoTuner {
                 runCatching { handle.close() }
                 throw t
             }
-            activeEngine = engine
+            synchronized(lock) {
+                if (cancelled) {
+                    runCatching { engine.close() }
+                    throw CancellationException("LocalAutoTuner dibatalkan")
+                }
+                activeEngine = engine
+            }
             try {
                 engine.transcribe(sample, 16000) // pemanasan + muat model
                 checkCancelled()
@@ -326,8 +335,10 @@ object LocalAutoTuner {
                 }
                 null
             } finally {
-                if (activeEngine === engine) activeEngine = null
-                engine.close()
+                synchronized(lock) {
+                    if (activeEngine === engine) activeEngine = null
+                }
+                withContext(NonCancellable) { runCatching { engine.closeAndJoin() } }
             }
         }
 

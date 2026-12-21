@@ -1,8 +1,12 @@
 package id.notula.app.ui
 
 import id.notula.app.core.UiText
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Build
+import android.os.PersistableBundle
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
@@ -15,6 +19,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,11 +78,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,6 +104,7 @@ import id.notula.app.update.UpdateState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -148,6 +158,10 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     var confirmReset by rememberSaveable { mutableStateOf(false) }
     var showModelPicker by rememberSaveable { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    var customUrlDraft by rememberSaveable(prefs.engine) {
+        mutableStateOf(if (prefs.engine == Engine.CUSTOM) prefs.customBaseUrl else "")
+    }
     LaunchedEffect(prefs.engine) { showModelPicker = false }
     var showSpeakers by rememberSaveable { mutableStateOf(false) }
     var showLicenses by rememberSaveable { mutableStateOf(false) }
@@ -158,10 +172,9 @@ fun SettingsScreen(
     LaunchedEffect(Unit) { appVer = withContext(Dispatchers.IO) { appVersion(ctx) } }
     var diagRev by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var diagReport by remember { mutableStateOf<Diagnostics.Report?>(null) }
-    LaunchedEffect(diagRev) {
+    LaunchedEffect(diagRev, prefs.uiLanguage) {
         diagReport = withContext(Dispatchers.IO) { Diagnostics.collect(ctx) }
     }
-    val clipboard = LocalClipboardManager.current
     val speakerProgress by SpeakerModel.progress.collectAsStateWithLifecycle()
     val denoiseProgress by DenoiseModel.progress.collectAsStateWithLifecycle()
     val voiceCount by History.voices.profiles.collectAsStateWithLifecycle()
@@ -176,6 +189,13 @@ fun SettingsScreen(
         }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    val usageOk by produceState(
+        initialValue = false, permRev, permTick
+    ) {
+        value = withContext(Dispatchers.IO) {
+            UsageTracker.hasAccess(ctx, allowNudge = false)
+        }
     }
 
     // Cek terpasang = I/O disk/SAF: di IO, hanya ulang saat model/status
@@ -323,15 +343,35 @@ fun SettingsScreen(
                     }
                 ) {
                     if (engine == Engine.CUSTOM) {
-                        val urlError = customBaseUrlError(prefs.customBaseUrl)
+                        val urlError = customBaseUrlError(customUrlDraft)
+                        fun commitUrlDraft() {
+                            val draft = customUrlDraft
+                            val old = History.prefs.prefs.customBaseUrl
+                            if (draft == old) return
+                            scope.launch {
+                                val (ok, cleared) = commitCustomBaseUrl(
+                                    Engine.CUSTOM, draft, old
+                                )
+                                if (cleared && ok) clearApiKeyDraftSync(Engine.CUSTOM)
+                                if (!ok) Toast.makeText(
+                                    ctx, UiText.saveModelFailed, Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
                         OutlinedTextField(
-                            value = prefs.customBaseUrl,
-                            onValueChange = { v -> History.prefs.update { it.copy(customBaseUrl = v) } },
+                            value = customUrlDraft,
+                            onValueChange = { customUrlDraft = it },
                             label = { Text("Base URL", fontSize = 12.sp) },
                             placeholder = { Text(UiText.customUrlPlaceholder, fontSize = 12.sp) },
                             singleLine = true,
                             isError = urlError != null,
-                            modifier = Modifier.fillMaxWidth()
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = {
+                                focusManager.clearFocus()
+                            }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { if (!it.isFocused) commitUrlDraft() }
                         )
                         if (urlError != null) {
                             Spacer(Modifier.height(4.dp))
@@ -350,11 +390,45 @@ fun SettingsScreen(
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Surface2.copy(alpha = 0.55f))
                                 .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
-                                .clickable {
-                                    // Input manual tetap harus bisa dibuka walau
-                                    // Base URL kustom belum valid; ModelPickerSheet
-                                    // menampilkan error/daftar cadangan dan kolom manual.
-                                    showModelPicker = true
+                                .clickable(role = Role.Button) {
+                                    // Flush Base URL + API key sebelum request katalog
+                                    // agar key lama tidak terkirim ke host baru.
+                                    focusManager.clearFocus()
+                                    scope.launch {
+                                        var clearedKey = false
+                                        if (engine == Engine.CUSTOM) {
+                                            val old = History.prefs.prefs.customBaseUrl
+                                            val (ok, cleared) = commitCustomBaseUrl(
+                                                engine, customUrlDraft, old
+                                            )
+                                            if (!ok) {
+                                                Toast.makeText(
+                                                    ctx, UiText.saveModelFailed,
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                                return@launch
+                                            }
+                                            clearedKey = cleared
+                                            if (cleared) clearApiKeyDraftSync(engine)
+                                        }
+                                        if (!clearedKey) {
+                                            val ok = withContext(Dispatchers.IO) {
+                                                runCatching { flushApiKey(engine) }
+                                                    .getOrDefault(false)
+                                            }
+                                            if (!ok) {
+                                                Toast.makeText(
+                                                    ctx,
+                                                    if (UiStrings.isEnglish)
+                                                        "Could not store API key securely — try again"
+                                                    else "Gagal menyimpan API key dengan aman — coba lagi",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                                return@launch
+                                            }
+                                        }
+                                        showModelPicker = true
+                                    }
                                 }
                                 .padding(horizontal = 12.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -642,6 +716,15 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(prefs.mode.tagline, color = TextLow, fontSize = 11.sp)
+                if (prefs.engine == Engine.ANDROID && prefs.mode != CaptureMode.MIC) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        if (UiStrings.isEnglish)
+                            "Android STT only supports Microphone mode; choose another engine for app audio."
+                        else "Android STT hanya mendukung mode Mikrofon; pilih mesin lain untuk audio aplikasi.",
+                        color = Amber, fontSize = 10.5.sp
+                    )
+                }
 
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -684,7 +767,7 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.ArrowOutward, null, tint = TextLow, modifier = Modifier.size(15.dp))
                     }
                     Spacer(Modifier.height(10.dp))
-                    val detectOn = remember(permRev, permTick) { UsageTracker.hasAccess(ctx) }
+                    val detectOn = usageOk
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -695,11 +778,18 @@ fun SettingsScreen(
                                 if (detectOn) Mint.copy(alpha = 0.25f) else Amber.copy(alpha = 0.25f),
                                 RoundedCornerShape(12.dp)
                             )
-                            .clickable {
+                            .clickable(role = Role.Button) {
+                                // Nudge pendaftaran daftar Usage Access hanya
+                                // saat pengguna membuka halaman tersebut.
+                                UsageTracker.hasAccess(ctx)
                                 runCatching {
                                     ctx.startActivity(
                                         Intent(AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS)
                                     )
+                                }.onFailure {
+                                    Toast.makeText(
+                                        ctx, UiStrings.s122, Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -753,7 +843,6 @@ fun SettingsScreen(
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
                     ) withContext(Dispatchers.IO) { ModelPaths.isPublicActive() } else false
                 }
-                val usageOk = remember(permRev, permTick) { UsageTracker.hasAccess(ctx) }
 
                 PermissionRow(
                     title = UiText.microphone,
@@ -803,8 +892,11 @@ fun SettingsScreen(
                     title = UiStrings.s065,
                     granted = usageOk,
                     onAction = {
+                        UsageTracker.hasAccess(ctx)
                         runCatching {
                             ctx.startActivity(Intent(AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS))
+                        }.onFailure {
+                            Toast.makeText(ctx, UiStrings.s122, Toast.LENGTH_SHORT).show()
                         }
                     }
                 )
@@ -939,7 +1031,9 @@ fun SettingsScreen(
                                 .selectable(selected = active, role = Role.RadioButton) {
                                     if (prefs.denoiseModel != spec.id) {
                                         if (id.notula.app.core.SessionGuard.isBusy()) {
-                                            Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+                                            val msg = if (id.notula.app.core.SessionGuard.isLocalTaskActive())
+                                                UiText.busyWaiting else UiStrings.s108
+                                            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
                                         } else {
                                             History.prefs.update { it.copy(denoiseModel = spec.id) }
                                         }
@@ -988,6 +1082,9 @@ fun SettingsScreen(
                                     UiText.extractingModel
                                 denoiseDownloadingThis ->
                                     UiText.downloadingModel((denoiseProgress.fraction.coerceIn(0f, 1f) * 100).roundToInt())
+                                denoiseDownloadingOther && denoiseProgress.extracting ->
+                                    UiText.extractingModel + " · " +
+                                        DenoiseModel.spec(denoiseProgress.modelId).label
                                 denoiseDownloadingOther ->
                                     UiText.downloadingModel((denoiseProgress.fraction.coerceIn(0f, 1f) * 100).roundToInt()) +
                                         " · " + DenoiseModel.spec(denoiseProgress.modelId).label
@@ -1046,7 +1143,11 @@ fun SettingsScreen(
                     }
                     Switch(
                         checked = prefs.speakerId,
-                        onCheckedChange = { v -> History.prefs.update { it.copy(speakerId = v) } },
+                        onCheckedChange = { v ->
+                            History.prefs.update {
+                                it.copy(speakerId = v, diarize = if (v) it.diarize else false)
+                            }
+                        },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color(0xFF0B0B12),
                             checkedTrackColor = Mint,
@@ -1307,9 +1408,23 @@ fun SettingsScreen(
                             .clip(RoundedCornerShape(11.dp))
                             .background(Violet.copy(alpha = 0.14f))
                             .border(1.dp, Violet.copy(alpha = 0.4f), RoundedCornerShape(11.dp))
-                            .clickable(enabled = report != null) {
+                            .clickable(enabled = report != null, role = Role.Button) {
                                 val rpt = diagReport ?: return@clickable
-                                runCatching { clipboard.setText(AnnotatedString(rpt.asText())) }
+                                runCatching {
+                                    val cm = ctx.getSystemService(ClipboardManager::class.java)
+                                        ?: error("clipboard")
+                                    val clip = ClipData.newPlainText(
+                                        "Notula diagnostics", rpt.asText()
+                                    )
+                                    if (Build.VERSION.SDK_INT >= 33) {
+                                        clip.description.extras = PersistableBundle().apply {
+                                            putBoolean(
+                                                ClipDescription.EXTRA_IS_SENSITIVE, true
+                                            )
+                                        }
+                                    }
+                                    cm.setPrimaryClip(clip)
+                                }
                                     .onSuccess {
                                         Toast.makeText(
                                             ctx,
@@ -1479,8 +1594,24 @@ fun SettingsScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(9.dp))
                             .background(Mint.copy(alpha = 0.10f))
-                            .clickable(enabled = !checking) {
-                                scope.launch { UpdateChecker.check(appVer) }
+                            .clickable(enabled = !checking, role = Role.Button) {
+                                scope.launch {
+                                    val ver = if (appVer == "—") {
+                                        withContext(Dispatchers.IO) { appVersion(ctx) }
+                                    } else appVer
+                                    if (ver.isBlank() || ver == "—") {
+                                        Toast.makeText(
+                                            ctx,
+                                            if (UiStrings.isEnglish)
+                                                "Could not read app version"
+                                            else "Tidak bisa membaca versi aplikasi",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    } else {
+                                        appVer = ver
+                                        UpdateChecker.check(ver)
+                                    }
+                                }
                             }
                             .padding(horizontal = 10.dp, vertical = 7.dp)
                     )
@@ -1526,7 +1657,10 @@ fun SettingsScreen(
     }
 
     if (showSpeakers) {
-        SpeakerSheet(onDismiss = { showSpeakers = false })
+        SpeakerSheet(
+            onDismiss = { showSpeakers = false },
+            onRequestPermission = onRequestPermission
+        )
     }
 
     if (showLicenses) {
@@ -1567,23 +1701,41 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (id.notula.app.core.SessionGuard.isBusy()) {
-                        Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            ctx, UiText.stopTranscriptionToDeleteHistory, Toast.LENGTH_SHORT
+                        ).show()
                     } else {
                         confirmReset = false
                         scope.launch {
-                            withContext(kotlinx.coroutines.NonCancellable) {
-                                if (id.notula.app.core.SessionGuard.isBusy()) {
-                                    Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+                            withContext(NonCancellable) {
+                                val entered = withContext(Dispatchers.IO) {
+                                    id.notula.app.core.SessionGuard.tryEnterLocal()
+                                }
+                                if (!entered) {
+                                    Toast.makeText(
+                                        ctx, UiText.stopTranscriptionToDeleteHistory,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                     return@withContext
                                 }
-                                // Hanya hapus riwayat transkrip; JANGAN sentuh
-                                // API key, pengaturan mesin/model, atau onboarding.
-                                val ok = withContext(Dispatchers.IO) { History.store.clearAllSync() }
-                                if (ok) {
-                                    SessionBus.clearLines()
-                                    id.notula.app.stt.FileJob.clear()
-                                } else {
-                                    Toast.makeText(ctx, UiText.historySaveFailed, Toast.LENGTH_SHORT).show()
+                                try {
+                                    val epoch = SessionBus.currentEpoch()
+                                    // Hanya hapus riwayat transkrip; JANGAN sentuh
+                                    // API key, pengaturan mesin/model, atau onboarding.
+                                    val ok = withContext(Dispatchers.IO) {
+                                        History.store.clearAllSync()
+                                    }
+                                    if (ok) {
+                                        SessionBus.clearLines(token = epoch)
+                                        id.notula.app.stt.FileJob.clear()
+                                    } else {
+                                        Toast.makeText(
+                                            ctx, UiText.historyDeleteFailed,
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                } finally {
+                                    id.notula.app.core.SessionGuard.exitLocal()
                                 }
                             }
                         }
@@ -1612,9 +1764,53 @@ private fun customBaseUrlError(raw: String): String? {
     }
 }
 
-/** Buka URL eksternal hanya bila https dan host-nya github.com. */
+/** Origin (scheme://host:port) atau null bila URL belum lengkap. */
+private fun customUrlOrigin(raw: String): String? = runCatching {
+    val uri = Uri.parse(raw.trim())
+    val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+    val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+    val port = when {
+        uri.port != -1 -> uri.port
+        scheme == "https" -> 443
+        scheme == "http" -> 80
+        else -> -1
+    }
+    "$scheme://$host:$port"
+}.getOrNull()
+
+private suspend fun commitCustomBaseUrl(
+    engine: Engine,
+    draft: String,
+    old: String
+): Pair<Boolean, Boolean> {
+    if (draft == old) return true to false
+    val clearKey = old.trim().isNotEmpty() && customUrlOrigin(old) != customUrlOrigin(draft)
+    val ok = withContext(Dispatchers.IO) {
+        History.prefs.updateChecked { cur ->
+            if (clearKey) cur.copy(
+                customBaseUrl = draft,
+                keys = cur.keys - engine.name
+            ) else cur.copy(customBaseUrl = draft)
+        }
+    }
+    return ok to clearKey
+}
+
+private fun isSafeGithubPage(url: String): Boolean = runCatching {
+    val uri = Uri.parse(url.trim())
+    val seg = uri.pathSegments
+    uri.scheme.equals("https", true) &&
+        uri.host.equals("github.com", true) &&
+        (uri.port == -1 || uri.port == 443) &&
+        seg.size == 3 &&
+        seg[0] == BuildConfig.GITHUB_OWNER &&
+        seg[1] == BuildConfig.GITHUB_REPO &&
+        seg[2] in setOf("stargazers", "issues")
+}.getOrDefault(false)
+
+/** Buka URL eksternal hanya bila rilis tervalidasi atau halaman repo resmi. */
 private fun openGithubUrl(ctx: android.content.Context, url: String) {
-    if (!id.notula.app.update.UpdateChecker.isSafeUrl(url)) return
+    if (!id.notula.app.update.UpdateChecker.isSafeUrl(url) && !isSafeGithubPage(url)) return
     val uri = runCatching { Uri.parse(url.trim()) }.getOrNull() ?: return
     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
         .onFailure { Toast.makeText(ctx, it.message ?: "GitHub", Toast.LENGTH_SHORT).show() }

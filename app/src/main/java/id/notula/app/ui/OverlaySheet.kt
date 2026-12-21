@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,7 +42,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -85,6 +86,38 @@ private val bgSwatches: List<Pair<String, Int>>
 @Composable
 fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // Sanitasi sekali di awal: nilai NaN/Inf dari prefs lama tidak boleh
+    // mencapai roundToInt() atau Slider.
+    val safeFontSize = prefs.overlayFontSize.takeIf { it.isFinite() }
+        ?.coerceIn(10f, 40f) ?: 17f
+    val safeFontWeight = prefs.overlayFontWeight.coerceIn(300, 700)
+    val safeLines = prefs.overlayLines.coerceIn(1, 4)
+    val safeBubbleAlpha = prefs.overlayBubbleAlpha.takeIf { it.isFinite() }
+        ?.coerceIn(0.15f, 1f) ?: 0.6f
+    val safeBgAlpha = prefs.overlayBgAlpha.takeIf { it.isFinite() }
+        ?.coerceIn(0.2f, 1f) ?: 0.78f
+    fun channelLum(c: Int): Double {
+        val s = c / 255.0
+        return if (s <= 0.03928) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4)
+    }
+    fun luminance(argb: Int): Double =
+        0.2126 * channelLum((argb shr 16) and 0xFF) +
+            0.7152 * channelLum((argb shr 8) and 0xFF) +
+            0.0722 * channelLum(argb and 0xFF)
+    fun blend(fg: Int, bg: Int, alpha: Float): Int {
+        val a = alpha.coerceIn(0f, 1f)
+        fun ch(shift: Int): Int {
+            val f = (fg shr shift) and 0xFF
+            val b = (bg shr shift) and 0xFF
+            return (f * a + b * (1f - a)).roundToInt().coerceIn(0, 255)
+        }
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+    val effectiveBg = blend(prefs.overlayBgColor, 0xFF08080E.toInt(), safeBgAlpha)
+    val lum1 = luminance(prefs.overlayTextColor)
+    val lum2 = luminance(effectiveBg)
+    val contrast = ((maxOf(lum1, lum2) + 0.05) / (minOf(lum1, lum2) + 0.05)).toFloat()
+    val lowContrast = contrast < 3f
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -142,11 +175,11 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                     Text(
                         (if (prefs.overlayShowTime) "00:03  " else "") + UiStrings.s116,
                         color = Color(prefs.overlayTextColor),
-                        fontSize = prefs.overlayFontSize.coerceIn(10f, 40f).sp,
+                        fontSize = safeFontSize.sp,
                         fontFamily = Fonts.family(prefs.overlayFontId),
-                        fontWeight = FontWeight(prefs.overlayFontWeight.coerceIn(100, 900)),
-                        lineHeight = (prefs.overlayFontSize.coerceIn(10f, 40f) * 1.35f).sp,
-                        maxLines = prefs.overlayLines.coerceIn(1, 4),
+                        fontWeight = FontWeight(safeFontWeight),
+                        lineHeight = (safeFontSize * 1.35f).sp,
+                        maxLines = safeLines,
                         textAlign = if (prefs.overlayCenter) androidx.compose.ui.text.style.TextAlign.Center
                         else androidx.compose.ui.text.style.TextAlign.Start,
                         modifier = Modifier.fillMaxWidth()
@@ -157,7 +190,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                     Modifier
                         .size(26.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF6EE7C8).copy(alpha = prefs.overlayBubbleAlpha.coerceIn(0.15f, 1f))),
+                        .background(Color(0xFF6EE7C8).copy(alpha = safeBubbleAlpha)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text("Aa", color = Color(0xFF0B0B12), fontSize = 9.sp, fontWeight = FontWeight.Bold)
@@ -168,6 +201,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
             Text(UiStrings.s130, color = TextMid, fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
             FlowRow(
+                modifier = Modifier.selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
@@ -202,9 +236,9 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
             Spacer(Modifier.height(14.dp))
             SliderRow(
                 label = UiStrings.s319,
-                value = prefs.overlayFontSize,
+                value = safeFontSize,
                 range = 10f..40f,
-                valueText = "${prefs.overlayFontSize.roundToInt()} sp"
+                valueText = "${safeFontSize.roundToInt()} sp"
             ) { v ->
                 if (v.isFinite()) History.prefs.update {
                     it.copy(overlayFontSize = v.roundToInt().coerceIn(10, 40).toFloat())
@@ -212,9 +246,9 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
             }
             SliderRow(
                 label = UiStrings.s143,
-                value = prefs.overlayFontWeight.toFloat(),
+                value = safeFontWeight.toFloat(),
                 range = 300f..700f,
-                valueText = "${prefs.overlayFontWeight}"
+                valueText = "$safeFontWeight"
             ) { v ->
                 if (v.isFinite()) History.prefs.update {
                     it.copy(overlayFontWeight = ((v / 100f).roundToInt() * 100).coerceIn(300, 700))
@@ -222,9 +256,9 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
             }
             SliderRow(
                 label = UiStrings.s028,
-                value = prefs.overlayLines.toFloat(),
+                value = safeLines.toFloat(),
                 range = 1f..4f,
-                valueText = UiText.overlayLines(prefs.overlayLines)
+                valueText = UiText.overlayLines(safeLines)
             ) { v ->
                 if (v.isFinite()) History.prefs.update {
                     it.copy(overlayLines = v.roundToInt().coerceIn(1, 4))
@@ -232,21 +266,22 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
             }
             SliderRow(
                 label = UiStrings.s312,
-                value = prefs.overlayBubbleAlpha,
+                value = safeBubbleAlpha,
                 range = 0.15f..1f,
-                valueText = "${(prefs.overlayBubbleAlpha * 100).roundToInt()}%"
+                valueText = "${(safeBubbleAlpha * 100).roundToInt()}%"
             ) { v -> if (v.isFinite()) History.prefs.update { it.copy(overlayBubbleAlpha = v.coerceIn(0.15f, 1f)) } }
             SliderRow(
                 label = UiStrings.s142,
-                value = prefs.overlayBgAlpha,
+                value = safeBgAlpha,
                 range = 0.2f..1f,
-                valueText = "${(prefs.overlayBgAlpha * 100).roundToInt()}%"
+                valueText = "${(safeBgAlpha * 100).roundToInt()}%"
             ) { v -> if (v.isFinite()) History.prefs.update { it.copy(overlayBgAlpha = v.coerceIn(0.2f, 1f)) } }
 
             Spacer(Modifier.height(6.dp))
             Text(UiStrings.s333, color = TextMid, fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
             FlowRow(
+                modifier = Modifier.selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -255,7 +290,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                     Box(
                         Modifier
                             .semantics { contentDescription = name }
-                            .size(44.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .selectable(selected = active, role = Role.RadioButton) {
                                 History.prefs.update { it.copy(overlayTextColor = color) }
@@ -281,6 +316,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
             Text(UiStrings.s332, color = TextMid, fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
             FlowRow(
+                modifier = Modifier.selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -289,7 +325,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                     Box(
                         Modifier
                             .semantics { contentDescription = name }
-                            .size(44.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .selectable(selected = active, role = Role.RadioButton) {
                                 History.prefs.update {
@@ -324,6 +360,16 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                 }
             }
 
+            if (lowContrast) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (UiStrings.isEnglish)
+                        "Low text/background contrast — choose a darker background or brighter text."
+                    else "Kontras teks/latar rendah — pilih latar lebih gelap atau teks lebih terang.",
+                    color = Color(0xFFFFD166),
+                    fontSize = 10.5.sp
+                )
+            }
             Spacer(Modifier.height(10.dp))
             ToggleRow(
                 title = UiStrings.s246,
@@ -339,9 +385,10 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
             Spacer(Modifier.height(4.dp))
             Row(
                 Modifier
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Surface2.copy(alpha = 0.6f))
-                    .clickable {
+                    .clickable(role = Role.Button) {
                         History.prefs.update { it.copy(overlayWidth = 0, overlayHeight = 0) }
                     }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -363,14 +410,21 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
 
 @Composable
 private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Switch) { onChange(it) }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Column(Modifier.weight(1f)) {
             Text(title, color = TextHigh, fontSize = 12.5.sp)
             Text(subtitle, color = TextLow, fontSize = 10.5.sp)
         }
         Switch(
             checked = checked,
-            onCheckedChange = onChange,
+            onCheckedChange = null,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color(0xFF0B0B12),
                 checkedTrackColor = Violet,

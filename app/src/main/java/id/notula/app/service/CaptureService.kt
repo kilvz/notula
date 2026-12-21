@@ -66,6 +66,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.ClosedSendChannelException
@@ -94,6 +95,7 @@ class CaptureService : Service() {
         const val EXTRA_DATA = "proj_data"
         private const val CHANNEL_ID = "capture"
         private const val NOTIF_ID = 41
+        private const val TAG = "CaptureService"
 
         fun start(context: Context, projectionCode: Int = 0, projectionData: Intent? = null): Result<Unit> {
             // Validasi prasyarat SEBELUM startForegroundService: service yang
@@ -185,7 +187,7 @@ class CaptureService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 val idle = synchronized(stateLock) { state == State.IDLE }
-                if (idle) stopSelf() else scope.launch { shutdown("Dihentikan") }
+                if (idle) stopSelf() else scope.launch { shutdown("Dihentikan", null) }
                 return START_NOT_STICKY
             }
             else -> startSession(intent)
@@ -215,13 +217,13 @@ class CaptureService : Service() {
         return types
     }
 
-    private fun startForegroundSafe(types: Int) {
-        runCatching {
-            ServiceCompat.startForeground(
-                this, NOTIF_ID, buildNotification(), types
-            )
-        }
-    }
+    private fun startForegroundSafe(types: Int): Boolean = runCatching {
+        ServiceCompat.startForeground(
+            this, NOTIF_ID, buildNotification(), types
+        )
+    }.onFailure {
+        android.util.Log.w(TAG, "startForeground gagal (types=$types): ${it.message}")
+    }.isSuccess
 
     // ---------------------------------------------------------------- start
 
@@ -247,7 +249,7 @@ class CaptureService : Service() {
                     val micOk = checkSelfPermission(
                         android.Manifest.permission.RECORD_AUDIO
                     ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                    val hasProj = intent?.extras?.containsKey(EXTRA_DATA) == true
+                    val hasProj = projectionExtra(intent) != null || projection != null
                     startForegroundSafe(safeForegroundTypes(fresh, micOk, hasProj))
                     pendingStart = intent
                     return
@@ -270,9 +272,8 @@ class CaptureService : Service() {
             startForegroundSafe(safeForegroundTypes(nextPrefs, micOk, hasProjection))
             // Hanya tulis ke SessionBus bila tidak ada sesi lain (FileJob/tugas
             // model); jangan menimpa status sesi yang sedang berjalan.
-            if (SessionBus.tryStart(engineTitle(nextPrefs), null)) {
-                SessionBus.fail(message)
-            }
+            val token = SessionBus.tryStartToken(engineTitle(nextPrefs), null)
+            if (token != 0L) SessionBus.fail(message, token = token)
             synchronized(stateLock) {
                 state = State.IDLE
                 running = false
@@ -321,7 +322,8 @@ class CaptureService : Service() {
             ) UiText.micPermissionRevoked
             else if (t is SecurityException && needsDevice) UiText.appAudioPermissionMissing
             else UiText.failStartBackground(t.message)
-            if (SessionBus.tryStart(engineTitle(nextPrefs), null)) SessionBus.fail(msg)
+            val token = SessionBus.tryStartToken(engineTitle(nextPrefs), null)
+            if (token != 0L) SessionBus.fail(msg, token = token)
             synchronized(stateLock) {
                 state = State.IDLE
                 running = false
@@ -336,73 +338,129 @@ class CaptureService : Service() {
         if (resolved.engine != prefs.engine) {
             prefs = prefs.copy(engine = resolved.engine)
         }
-        // Klaim bus secara atomik; jangan pernah menimpa sesi lain yang
-        // sedang berjalan (FileJob/benchmark/tuner) atau memulai sesi ganda.
-        val sessionToken = SessionBus.tryStartToken(engineTitle(prefs), fallbackNote)
-        if (sessionToken == 0L) {
-            synchronized(stateLock) {
+        // Klaim bus dan pasang token secara atomik di bawah stateLock agar
+        // ACTION_STOP yang datang saat startup tidak kehilangan token sesi.
+        val sessionToken = synchronized(stateLock) {
+            if (state != State.RUNNING) return@synchronized -1L
+            val t = SessionBus.tryStartToken(engineTitle(prefs), fallbackNote)
+            if (t == 0L) {
                 state = State.IDLE
                 running = false
+                0L
+            } else {
+                startedAt = System.currentTimeMillis()
+                startedElapsed = SystemClock.elapsedRealtime()
+                activeToken = t
+                saved.set(false)
+                t
             }
-            runCatching {
-                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        }
+        if (sessionToken <= 0L) {
+            if (sessionToken == 0L) {
+                runCatching {
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                }
+                stopSelf()
             }
-            stopSelf()
             return
         }
-        startedAt = System.currentTimeMillis()
-        startedElapsed = SystemClock.elapsedRealtime()
-        activeToken = sessionToken
-        saved.set(false)
 
         val pm = getSystemService(POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Notula:capture").apply {
+        val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Notula:capture").apply {
             setReferenceCounted(false)
             acquire(4 * 60 * 60 * 1000L)
         }
+        val wakeInstalled = synchronized(stateLock) {
+            if (state == State.RUNNING && running && activeToken == sessionToken) {
+                wakeLock = wl
+                true
+            } else false
+        }
+        if (!wakeInstalled) {
+            runCatching { if (wl.isHeld) wl.release() }
+            return
+        }
 
-        timerJob = scope.launch {
-            while (isActive && running) {
-                SessionBus.setElapsed(SystemClock.elapsedRealtime() - startedElapsed, token = sessionToken)
+        val tj = scope.launch(start = CoroutineStart.LAZY) {
+            while (isActive && running && activeToken == sessionToken) {
+                SessionBus.setElapsed(
+                    SystemClock.elapsedRealtime() - startedElapsed,
+                    token = sessionToken
+                )
                 delay(500)
             }
         }
+        val timerInstalled = synchronized(stateLock) {
+            if (state == State.RUNNING && running && activeToken == sessionToken) {
+                timerJob = tj
+                true
+            } else false
+        }
+        if (!timerInstalled) {
+            tj.cancel()
+            return
+        }
+        tj.start()
 
         // Pantau RAM; hentikan dengan rapi sebelum sistem membunuh aplikasi.
-        memoryJob = scope.launch {
-            while (isActive && running) {
+        val mj = scope.launch(start = CoroutineStart.LAZY) {
+            while (isActive && running && activeToken == sessionToken) {
                 delay(4_000)
+                if (!running || activeToken != sessionToken) break
                 val mem = MemoryGuard.info(this@CaptureService)
                 if (mem.availMb < 200) {
                     SessionBus.fail(UiText.lowRamStop(mem.availMb), token = sessionToken)
-                    shutdown("RAM menipis")
+                    shutdown("RAM menipis", sessionToken)
                     break
                 }
             }
         }
+        val memInstalled = synchronized(stateLock) {
+            if (state == State.RUNNING && running && activeToken == sessionToken) {
+                memoryJob = mj
+                true
+            } else false
+        }
+        if (!memInstalled) {
+            mj.cancel()
+            return
+        }
+        mj.start()
 
         if (needsDevice) {
             val data = projectionData ?: return
             val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            projection = runCatching { mgr.getMediaProjection(projectionCode, data) }.getOrNull()
-            if (projection == null) {
+            val proj = runCatching { mgr.getMediaProjection(projectionCode, data) }.getOrNull()
+            if (proj == null) {
                 SessionBus.fail(UiText.appAudioStartFailed, token = sessionToken)
-                scope.launch { shutdown(UiText.appAudioStartFailed) }
+                scope.launch { shutdown(UiText.appAudioStartFailed, sessionToken) }
                 return
             }
             val cb = object : MediaProjection.Callback() {
                 override fun onStop() {
-                    if (running) {
+                    if (running && activeToken == sessionToken) {
                         SessionBus.fail(UiText.appAudioStoppedBySystem, token = sessionToken)
-                        scope.launch { shutdown(UiText.appAudioStoppedBySystem) }
+                        scope.launch {
+                            shutdown(UiText.appAudioStoppedBySystem, sessionToken)
+                        }
                     }
                 }
             }
-            projectionCallback = cb
-            projection?.registerCallback(cb, Handler(Looper.getMainLooper()))
+            val projInstalled = synchronized(stateLock) {
+                if (state == State.RUNNING && running && activeToken == sessionToken) {
+                    projection = proj
+                    projectionCallback = cb
+                    true
+                } else false
+            }
+            if (!projInstalled) {
+                runCatching { proj.stop() }
+                return
+            }
+            runCatching { proj.registerCallback(cb, Handler(Looper.getMainLooper())) }
         }
 
-        pipelineJob = scope.launch {
+        val pj = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 if (prefs.engine == Engine.ANDROID) {
                     if (needsDevice) {
@@ -410,20 +468,43 @@ class CaptureService : Service() {
                             UiText.androidEngineMicOnly
                         )
                     }
-                    if (prefs.denoise) SessionBus.setNote(UiText.denoiseNotForAndroid)
-                    if (prefs.micGain != 1f) SessionBus.setNote(UiText.micGainNotForAndroid)
-                    SessionBus.running(fallbackNote ?: UiText.listeningMic)
+                    if (prefs.denoise) {
+                        SessionBus.setNote(UiText.denoiseNotForAndroid, sessionToken)
+                    }
+                    if (prefs.micGain != 1f) {
+                        SessionBus.setNote(UiText.micGainNotForAndroid, sessionToken)
+                    }
+                    SessionBus.running(fallbackNote ?: UiText.listeningMic, sessionToken)
                     runAndroidSpeech(sessionToken)
                 } else {
                     runPcmPipeline(fallbackNote, sessionToken)
                 }
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
-                if (running) {
+                if (running && activeToken == sessionToken) {
                     SessionBus.fail(t.message ?: UiText.unexpectedError, token = sessionToken)
-                    shutdown(t.message ?: UiText.unexpectedError)
+                    shutdown(t.message ?: UiText.unexpectedError, sessionToken)
                 }
             }
+        }
+        val pipelineInstalled = synchronized(stateLock) {
+            if (state == State.RUNNING && running && activeToken == sessionToken) {
+                pipelineJob = pj
+                true
+            } else false
+        }
+        if (!pipelineInstalled) {
+            pj.cancel()
+            return
+        }
+        pj.start()
+    }
+
+    private fun projectionExtra(intent: Intent?): Intent? = if (intent == null) null else {
+        if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_DATA)
         }
     }
 
@@ -463,7 +544,7 @@ class CaptureService : Service() {
                         UiText.noLocalModel(MemoryGuard.summary(this))
                     )
                 activeLocalModelId = choice.id
-                SessionBus.setEngineLabel(engineTitle(prefs.copy(localModelId = choice.id)))
+                SessionBus.setEngineLabel(engineTitle(prefs.copy(localModelId = choice.id)), token)
                 if (!LocalModels.isInstalled(this, choice.id)) {
                     throw IllegalStateException(UiText.modelIncomplete)
                 }
@@ -485,7 +566,7 @@ class CaptureService : Service() {
                     )
                 prefs = localPrefs
                 activeLocalModelId = fallback.id
-                SessionBus.setEngineLabel(engineTitle(localPrefs.copy(localModelId = fallback.id)))
+                SessionBus.setEngineLabel(engineTitle(localPrefs.copy(localModelId = fallback.id)), token)
                 modelPath = if (id.notula.app.core.ModelPaths.isSafMode()) {
                     "saf://" + fallback.id
                 } else {
@@ -509,12 +590,12 @@ class CaptureService : Service() {
             runCatching { local.close() }
             return
         }
-        memoryNote?.let { SessionBus.setNote(it) }
+        memoryNote?.let { SessionBus.setNote(it, token) }
         // Pengurang derau eksperimental (model GTCRN diunduh terpisah).
         if (prefs.denoise) {
             val handle = DenoiseModel.open(this, prefs.denoiseModel)
             if (handle == null) {
-                SessionBus.setNote(UiText.denoiseModelMissing)
+                SessionBus.setNote(UiText.denoiseModelMissing, token)
             } else {
                 val enh = runCatching { SpeechEnhancer(prefs.denoiseModel, handle.paths) }.getOrNull()
                 if (enh?.available == true) {
@@ -533,7 +614,7 @@ class CaptureService : Service() {
                 } else {
                     runCatching { enh?.close() }
                     runCatching { handle.close() }
-                    SessionBus.setNote(UiText.denoiseUnavailable)
+                    SessionBus.setNote(UiText.denoiseUnavailable, token)
                 }
             }
         }
@@ -553,7 +634,7 @@ class CaptureService : Service() {
         } else null
         if (warmup != null) {
             val warmupInstalled = synchronized(stateLock) {
-                if (!running) false else { warmupJob = warmup; true }
+                if (!running || activeToken != token) false else { warmupJob = warmup; true }
             }
             if (!warmupInstalled) {
                 warmup.cancel()
@@ -563,16 +644,17 @@ class CaptureService : Service() {
         } else {
             warmupJob = null
         }
-        SessionBus.running(if (warmup != null) loadingText else readyStatus)
+        SessionBus.running(if (warmup != null) loadingText else readyStatus, token)
         if (warmup != null) {
             scope.launch {
                 val err = runCatching { warmup.await() }.getOrNull()
                 // Token mencegah observer sesi lama mematikan/menimpa sesi baru.
-                val current = running && SessionBus.currentEpoch() == token
+                val current = running && activeToken == token &&
+                    SessionBus.currentEpoch() == token
                 if (err != null) {
                     if (current) {
                         SessionBus.fail(err, token)
-                        shutdown(err)
+                        shutdown(err, token)
                     }
                 } else if (current && SessionBus.statusText.value == loadingText) {
                     SessionBus.status(readyStatus, token)
@@ -586,38 +668,45 @@ class CaptureService : Service() {
         val queue = Channel<Segment>(
             capacity = 16,
             onBufferOverflow = BufferOverflow.DROP_OLDEST,
-            onUndeliveredElement = { if (running) SessionBus.status(UiText.busyWaiting) }
+            onUndeliveredElement = {
+                if (running && activeToken == token) {
+                    SessionBus.status(UiText.busyWaiting, token)
+                }
+            }
         )
         val failures = intArrayOf(0)
         val worker = scope.launch(start = CoroutineStart.LAZY) {
             // Tunggu model selesai dimuat sebelum memproses segmen pertama.
             val warmupError = warmup?.let { runCatching { it.await() }.getOrNull() }
             if (warmupError != null) {
-                if (running) {
+                if (running && activeToken == token) {
                     SessionBus.fail(warmupError, token = token)
-                    shutdown(warmupError)
+                    shutdown(warmupError, token)
                 }
                 return@launch
             }
-            if (!running) return@launch
+            if (!running || activeToken != token) return@launch
             // Pengenal pembicara dimuat di worker agar perekaman bisa mulai duluan.
-            val speaker = if (prefs.speakerId || prefs.diarize) {
+            val speaker = if (prefs.speakerId) {
                 val candidate = runCatching { SpeakerIdentifier(this@CaptureService) }.getOrNull()
                 if (candidate != null) {
                     val installed = synchronized(stateLock) {
-                        if (!running) false else { speakerRef = candidate; true }
+                        if (!running || activeToken != token) false else {
+                            speakerRef = candidate
+                            true
+                        }
                     }
                     if (!installed) {
                         runCatching { candidate.close() }
                         return@launch
                     }
                     if (!candidate.hasModel) {
-                        SessionBus.setNote(UiText.speakerModelHint)
+                        SessionBus.setNote(UiText.speakerModelHint, token)
                     }
                 }
                 candidate
             } else null
-            val diarizer = if (prefs.diarize) {
+            val diarizer = if (prefs.speakerId && prefs.diarize) {
                 SessionDiarizer(prefs.diarizeThreshold)
             } else null
             val batch = ArrayList<Segment>(4)
@@ -647,26 +736,27 @@ class CaptureService : Service() {
                     if (samples >= 12 * 16000) break
                 }
 
+                if (!running || activeToken != token) break
                 if (MemoryGuard.info(this@CaptureService).availMb < 120) {
                     SessionBus.fail(UiText.lowRamStopped, token = token)
-                    shutdown("RAM menipis")
+                    shutdown("RAM menipis", token)
                     break
                 }
 
-                if (!running) break
+                if (!running || activeToken != token) break
                 val merged = concat(batch.map { it.pcm }, samples)
                 val seconds = "%.1f".format(Locale.US, merged.size / 16000f)
-                if (running) SessionBus.status(UiText.transcribing(seconds))
+                if (running && activeToken == token) SessionBus.status(UiText.transcribing(seconds), token)
                 try {
                     // Bersihkan derau sebelum pengenal pembicara & transkripsi.
-                    if (enhancer != null && running) SessionBus.status(UiText.reducingNoise)
+                    if (enhancer != null && running && activeToken == token) SessionBus.status(UiText.reducingNoise, token)
                     val audio = enhancer?.let { e ->
                         runCatching { e.process(merged) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: merged
                     } ?: merged
-                    if (enhancer != null && running) SessionBus.status(UiText.transcribing(seconds))
+                    if (enhancer != null && running && activeToken == token) SessionBus.status(UiText.transcribing(seconds), token)
                     val text = local.transcribe(audio, 16000)
                     // Sesi bisa saja sudah dihentikan selagi transkripsi jalan.
-                    if (!running) break
+                    if (!running || activeToken != token) break
                     if (text.isNotBlank()) {
                         val guess = speaker?.let {
                             runCatching {
@@ -682,22 +772,21 @@ class CaptureService : Service() {
                             source = first.source,
                             engine = local.label,
                             audioOffsetMs = (first.capturedAtMs - startedElapsed).coerceAtLeast(0),
-                            speaker = if (prefs.speakerId) turn?.name ?: guess?.name else turn?.name,
-                            speakerGender = if (prefs.speakerId) turn?.gender ?: guess?.gender else turn?.gender,
-                            speakerEmb = if (prefs.speakerId || prefs.diarize)
-                                turn?.emb?.let { VoiceStore.encodeEmb(it) } ?: guess?.embB64 else null,
-                            speakerProfileId = when {
-                                prefs.speakerId -> turn?.profileId ?: guess?.profile?.id
-                                prefs.diarize -> turn?.profileId
-                                else -> null
-                            },
+                            speaker = if (prefs.speakerId) turn?.name ?: guess?.name else null,
+                            speakerGender = if (prefs.speakerId)
+                                turn?.gender ?: guess?.gender else null,
+                            speakerEmb = if (prefs.speakerId)
+                                turn?.emb?.let { VoiceStore.encodeEmb(it) } ?: guess?.embB64
+                            else null,
+                            speakerProfileId = if (prefs.speakerId)
+                                turn?.profileId ?: guess?.profile?.id else null,
                             token = token
                         )
                         failures[0] = 0
                     }
                 } catch (t: Throwable) {
                     if (t is kotlinx.coroutines.CancellationException) throw t
-                    if (!running) break
+                    if (!running || activeToken != token) break
                     failures[0]++
                     val msg = when (t) {
                         is OutOfMemoryError -> {
@@ -711,20 +800,20 @@ class CaptureService : Service() {
                         }
                         else -> t.message ?: UiText.transcriptionFailed
                     }
-                    SessionBus.status(msg)
+                    SessionBus.status(msg, token)
                     if (failures[0] >= 2) {
                         SessionBus.fail(msg, token = token)
-                        shutdown(msg)
+                        shutdown(msg, token)
                         break
                     }
                     delay(1000)
                 }
-                if (running && queue.isEmpty) SessionBus.status(UiStrings.s169)
+                if (running && activeToken == token && queue.isEmpty) SessionBus.status(UiStrings.s169, token)
             }
         }
 
         val workerInstalled = synchronized(stateLock) {
-            if (!running) false else { workerJob = worker; true }
+            if (!running || activeToken != token) false else { workerJob = worker; true }
         }
         if (!workerInstalled) {
             worker.cancel()
@@ -769,9 +858,9 @@ class CaptureService : Service() {
                         )
                     }
                 } catch (t: Throwable) {
-                    if (running) {
+                    if (running && activeToken == token) {
                         SessionBus.fail(t.message ?: UiText.micFailed, token = token)
-                        shutdown(t.message ?: UiText.micFailed)
+                        shutdown(t.message ?: UiText.micFailed, token)
                     }
                 }
             }
@@ -803,9 +892,9 @@ class CaptureService : Service() {
                         }
                     }
                 } catch (t: Throwable) {
-                    if (running) {
+                    if (running && activeToken == token) {
                         SessionBus.fail(t.message ?: UiText.appAudioCaptureFailed, token = token)
-                        shutdown(t.message ?: UiText.appAudioCaptureFailed)
+                        shutdown(t.message ?: UiText.appAudioCaptureFailed, token)
                     }
                 }
             }
@@ -816,7 +905,7 @@ class CaptureService : Service() {
             jobs.forEach { it.join() }
             queue.close()
             kotlinx.coroutines.withTimeoutOrNull(20_000) { worker.join() }
-            if (running) shutdown(UiText.sessionFinished)
+            if (running && activeToken == token) shutdown(UiText.sessionFinished, token)
         } finally {
             runCatching { sharedDetector?.close() }
         }
@@ -904,7 +993,7 @@ class CaptureService : Service() {
         val frame = 20 // ms
         val buffer = ShortArray(inputRate / 1000 * frame * channels)
         try {
-            if (!running) return@withContext
+            if (!running || activeToken != token) return@withContext
             try {
                 record.startRecording()
             } catch (t: Throwable) {
@@ -912,7 +1001,7 @@ class CaptureService : Service() {
                 throw IllegalStateException(UiText.recordStartFailed(t.message), t)
             }
             var consecutiveReadErrors = 0
-            while (isActive && running) {
+            while (isActive && running && activeToken == token) {
                 val n = record.read(buffer, 0, buffer.size)
                 if (n <= 0) {
                     if (n < 0) {
@@ -944,7 +1033,7 @@ class CaptureService : Service() {
                 val allowed = !fromDevice || deviceAllowed()
                 if (!allowed) {
                     vad.reset()
-                    SessionBus.pushWave(0f)
+                    SessionBus.pushWave(0f, token)
                     continue
                 }
                 sound?.let { det ->
@@ -955,10 +1044,10 @@ class CaptureService : Service() {
                     }
                 }
                 val segment = vad.push(pcm16)
-                SessionBus.offerAmplitude(vad.level)
-                SessionBus.pushWave(vad.instantLevel)
+                SessionBus.offerAmplitude(vad.level, token)
+                SessionBus.pushWave(vad.instantLevel, token)
                 if (segment != null && segment.size >= 1600) {
-                    SessionBus.status(UiText.processingSegment)
+                    SessionBus.status(UiText.processingSegment, token)
                     emit(segment)
                 }
             }
@@ -972,7 +1061,7 @@ class CaptureService : Service() {
     // ---------------------------------------------------------------- Android STT
 
     private suspend fun runAndroidSpeech(token: Long) = withContext(Dispatchers.Main) {
-        if (!running) return@withContext
+        if (!running || activeToken != token) return@withContext
         if (!SpeechRecognizer.isRecognitionAvailable(this@CaptureService)) {
             throw IllegalStateException(UiText.androidUnavailable)
         }
@@ -987,8 +1076,11 @@ class CaptureService : Service() {
         }
         val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this@CaptureService)
         speech = recognizer
-        val textChannel = Channel<Pair<String, Long>>(capacity = 32)
-        val translateJob = scope.launch(Dispatchers.Default) {
+        val textChannel = Channel<Pair<String, Long>>(capacity = 64)
+        // Scope terpisah agar onDestroy() yang membatalkan scope service tetap
+        // memberi kesempatan hasil akhir yang sudah antre diterjemahkan.
+        val translateScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val translateJob = translateScope.launch {
             for ((text, capturedAt) in textChannel) {
                 val out = try {
                     Translator.process(text, prefs)
@@ -1021,17 +1113,21 @@ class CaptureService : Service() {
             handler.removeCallbacks(listenRunnable)
             handler.postDelayed(listenRunnable, delayMs)
         }
+        fun isCurrentSpeech(): Boolean =
+            running && activeToken == token && speech === recognizer
         fun failLanguage(msg: String) {
+            if (!isCurrentSpeech()) return
             handler.removeCallbacks(listenRunnable)
             SessionBus.fail(msg, token = token)
-            scope.launch { shutdown(msg) }
+            scope.launch { shutdown(msg, token) }
         }
         fun retryOrFail(msg: String, baseDelayMs: Long) {
+            if (!isCurrentSpeech()) return
             consecutiveErrors++
             if (consecutiveErrors > 5) {
                 handler.removeCallbacks(listenRunnable)
                 SessionBus.fail(msg, token = token)
-                scope.launch { shutdown(msg) }
+                scope.launch { shutdown(msg, token) }
             } else {
                 val backoff = minOf(baseDelayMs shl (consecutiveErrors - 1), 5_000L)
                 scheduleListen(backoff)
@@ -1053,7 +1149,7 @@ class CaptureService : Service() {
             }
 
         listen = listen@{
-            if (!running) return@listen
+            if (!isCurrentSpeech()) return@listen
             val i = listenIntent(localeTag)
             runCatching { recognizer.startListening(i) }.onFailure {
                 retryOrFail(UiText.recognizerLost, 600)
@@ -1063,32 +1159,35 @@ class CaptureService : Service() {
 
         recognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: android.os.Bundle?) {
-                SessionBus.running(UiStrings.s169)
+                if (!isCurrentSpeech()) return
+                SessionBus.running(UiStrings.s169, token)
             }
 
             override fun onRmsChanged(rmsdB: Float) {
+                if (!isCurrentSpeech()) return
                 val v = ((rmsdB + 2f) / 14f).coerceIn(0f, 1f)
-                SessionBus.setAmplitude(v)
-                SessionBus.pushWave(v)
+                SessionBus.setAmplitude(v, token)
+                SessionBus.pushWave(v, token)
             }
 
             override fun onBeginningOfSpeech() {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {
-                SessionBus.status(UiText.processing)
+                if (!isCurrentSpeech()) return
+                SessionBus.status(UiText.processing, token)
             }
 
             override fun onError(error: Int) {
-                if (!running) return
+                if (!isCurrentSpeech()) return
                 when (error) {
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                         val msg = UiText.micDenied
                         SessionBus.fail(msg, token = token)
-                        scope.launch { shutdown(msg) }
+                        scope.launch { shutdown(msg, token) }
                     }
                     // Hening biasa bukan error persisten: dengarkan lagi.
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                        SessionBus.running(UiStrings.s169)
+                        SessionBus.running(UiStrings.s169, token)
                         scheduleListen(450)
                     }
                     SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
@@ -1103,27 +1202,27 @@ class CaptureService : Service() {
                         }
                     }
                     SpeechRecognizer.ERROR_CLIENT -> {
-                        SessionBus.status(UiText.recognizerLost)
+                        SessionBus.status(UiText.recognizerLost, token)
                         retryOrFail(UiText.recognizerLost, 450)
                     }
                     SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
-                        SessionBus.status(UiText.networkProblem)
+                        SessionBus.status(UiText.networkProblem, token)
                         retryOrFail(UiText.networkProblem, 1000)
                     }
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
-                        SessionBus.status(UiText.busyWaiting)
+                        SessionBus.status(UiText.busyWaiting, token)
                         retryOrFail(UiText.busyWaiting, 1200)
                     }
                     else -> {
                         val msg = UiText.recognizeFailed(error)
-                        SessionBus.status(msg)
+                        SessionBus.status(msg, token)
                         retryOrFail(msg, 450)
                     }
                 }
             }
 
             override fun onResults(results: android.os.Bundle?) {
-                if (!running) return
+                if (!isCurrentSpeech()) return
                 consecutiveErrors = 0
                 val text = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -1133,14 +1232,23 @@ class CaptureService : Service() {
                     // Urutan terjaga: satu consumer berurutan untuk semua hasil.
                     // Channel.trySend() TIDAK melempar saat penuh; periksa hasilnya.
                     val queued = textChannel.trySend(text to capturedAt).isSuccess
-                    if (!queued && running) SessionBus.status(UiText.busyWaiting)
+                    if (!queued) {
+                        // Jangan buang transkrip final saat antrean penuh: tulis
+                        // apa adanya tanpa terjemahan daripada hilang.
+                        SessionBus.addLine(
+                            text, SourceApp("", UiText.microphone), "Android STT",
+                            audioOffsetMs = (capturedAt - startedElapsed).coerceAtLeast(0),
+                            token = token
+                        )
+                        SessionBus.status(UiText.busyWaiting, token)
+                    }
                 }
                 SessionBus.setInterim("", token)
                 scheduleListen(250)
             }
 
             override fun onPartialResults(partialResults: android.os.Bundle?) {
-                if (!running) return
+                if (!isCurrentSpeech()) return
                 val text = partialResults
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty()
@@ -1153,7 +1261,7 @@ class CaptureService : Service() {
         // API 33+: cek dukungan bahasa on-device dan unduh model bahasa bila
         // tersedia; jangan diam-diam jatuh ke bahasa perangkat (Inggris).
         fun beginListening() {
-            if (!running) return
+            if (!isCurrentSpeech()) return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && explicitLanguage) {
                 val executor = java.util.concurrent.Executor { command -> handler.post(command) }
                 val checkIntent = listenIntent(localeTag)
@@ -1162,7 +1270,7 @@ class CaptureService : Service() {
                         checkIntent, executor,
                         object : android.speech.RecognitionSupportCallback {
                             override fun onError(error: Int) {
-                                if (!running || preflightDone) return
+                                if (!isCurrentSpeech() || preflightDone) return
                                 preflightDone = true
                                 failLanguage(
                                     if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
@@ -1175,7 +1283,7 @@ class CaptureService : Service() {
                             override fun onSupportResult(
                                 support: android.speech.RecognitionSupport
                             ) {
-                                if (!running || preflightDone) return
+                                if (!isCurrentSpeech() || preflightDone) return
                                 preflightDone = true
                                 fun langBase(tag: String): String =
                                     tag.substringBefore('-').lowercase(Locale.ROOT).let {
@@ -1205,14 +1313,15 @@ class CaptureService : Service() {
                                             Build.VERSION_CODES.UPSIDE_DOWN_CAKE
                                         ) {
                                             SessionBus.status(
-                                                UiText.languageModelDownloading(languageLabel)
+                                                UiText.languageModelDownloading(languageLabel),
+                                                token
                                             )
                                             runCatching {
                                                 recognizer.triggerModelDownload(
                                                     checkIntent, executor,
                                                     object : android.speech.ModelDownloadListener {
                                                         override fun onScheduled() {
-                                                            if (!running) return
+                                                            if (!isCurrentSpeech()) return
                                                             failLanguage(
                                                                 UiText.languageModelScheduled(
                                                                     languageLabel
@@ -1221,24 +1330,23 @@ class CaptureService : Service() {
                                                         }
 
                                                         override fun onProgress(percent: Int) {
-                                                            if (!running) return
+                                                            if (!isCurrentSpeech()) return
                                                             SessionBus.status(
                                                                 UiText.languageModelProgress(
                                                                     languageLabel, percent
-                                                                )
+                                                                ),
+                                                                token
                                                             )
                                                         }
 
                                                         override fun onSuccess() {
-                                                            if (!running ||
-                                                                speech !== recognizer
-                                                            ) return
+                                                            if (!isCurrentSpeech()) return
                                                             consecutiveErrors = 0
                                                             listen()
                                                         }
 
                                                         override fun onError(error: Int) {
-                                                            if (!running) return
+                                                            if (!isCurrentSpeech()) return
                                                             failLanguage(
                                                                 UiText.languageModelUnavailable(
                                                                     languageLabel
@@ -1269,7 +1377,7 @@ class CaptureService : Service() {
                         }
                     )
                 }.onFailure {
-                    if (running && !preflightDone) {
+                    if (isCurrentSpeech() && !preflightDone) {
                         preflightDone = true
                         listen()
                     }
@@ -1281,7 +1389,7 @@ class CaptureService : Service() {
         beginListening()
 
         // tahan coroutine tetap hidup sampai dihentikan
-        while (running) delay(100)
+        while (running && activeToken == token) delay(100)
         } finally {
             runCatching { handler.removeCallbacksAndMessages(null) }
             runCatching { recognizer.stopListening() }
@@ -1289,7 +1397,10 @@ class CaptureService : Service() {
             if (speech === recognizer) speech = null
             runCatching { if (mainHandler === handler) mainHandler = null }
             textChannel.close()
-            withTimeoutOrNull(5_000) { translateJob.join() }
+            withContext(NonCancellable) {
+                withTimeoutOrNull(5_000) { translateJob.join() }
+            }
+            translateScope.cancel()
         }
     }
 
@@ -1309,7 +1420,7 @@ class CaptureService : Service() {
                     SessionBus.currentEpoch() != token
                 ) return@launch
                 SessionBus.fail(UiText.ramNeededStop, token = token)
-                shutdown("RAM menipis")
+                shutdown("RAM menipis", token)
             }
         }
     }
@@ -1330,16 +1441,6 @@ class CaptureService : Service() {
             off += p.size
         }
         return out
-    }
-
-    /** Klaim transisi RUNNING -> STOPPING secara atomik. */
-    private fun claimStop(): Boolean = synchronized(stateLock) {
-        if (state != State.RUNNING) false
-        else {
-            state = State.STOPPING
-            running = false
-            true
-        }
     }
 
     /** Lepas resource sistem/main-thread (aman dipanggil kapan saja). */
@@ -1404,9 +1505,20 @@ class CaptureService : Service() {
         detachNative().forEach { it() }
     }
 
-    private suspend fun shutdown(reason: String) {
-        if (!claimStop()) return
-        SessionBus.stopping()
+    private suspend fun shutdown(reason: String, token: Long? = null) {
+        var sessionToken = 0L
+        val claimed = synchronized(stateLock) {
+            if (state != State.RUNNING) false
+            else if (token != null && activeToken != token) false
+            else {
+                state = State.STOPPING
+                running = false
+                sessionToken = activeToken
+                true
+            }
+        }
+        if (!claimed) return
+        if (sessionToken != 0L) SessionBus.stopping(token = sessionToken)
         // Hentikan inferensi native (Whisper) lebih awal agar join tidak
         // menunggu whisper_full selesai penuh (bisa belasan detik).
         runCatching { engine?.abort() }
@@ -1441,14 +1553,23 @@ class CaptureService : Service() {
             // baru) sampai native benar-benar selesai ditutup.
             val linesSnapshot = SessionBus.lines.value
             val startSnapshot = startedAt
-            runCatching { persistSession(linesSnapshot, startSnapshot) }
+            val persistToken = activeToken
+            runCatching { persistSession(linesSnapshot, startSnapshot, persistToken) }
             releaseMainResources()
             val closers = detachNative()
+            val pendingStartToken = sessionToken
             NotulaApp.appScope.launch {
                 if (w != null) runCatching { withTimeoutOrNull(30_000) { w.join() } }
                 if (wu != null) runCatching { withTimeoutOrNull(30_000) { wu.join() } }
+                val still = (w?.isActive == true) || (wu?.isActive == true)
+                if (still) {
+                    android.util.Log.e(TAG, "native worker belum selesai; tunda penutupan")
+                    return@launch
+                }
                 closers.forEach { it() }
-                completeStop()
+                if (pendingStartToken == activeToken || activeToken == 0L) {
+                    completeStop()
+                }
             }
             return
         }
@@ -1468,17 +1589,22 @@ class CaptureService : Service() {
             return
         }
         val pending: Intent?
+        val stopToken: Long
         synchronized(stateLock) {
             if (state != State.STOPPING) return
             pending = pendingStart
             pendingStart = null
             state = State.IDLE
             running = false
+            stopToken = activeToken
+            activeToken = 0L
         }
-        SessionBus.stop(
-            keepError = SessionBus.status.value == CaptureStatus.ERROR,
-            token = activeToken
-        )
+        if (stopToken != 0L) {
+            SessionBus.stop(
+                keepError = SessionBus.status.value == CaptureStatus.ERROR,
+                token = stopToken
+            )
+        }
         if (pending != null) {
             startSession(pending)
         } else {
@@ -1491,7 +1617,8 @@ class CaptureService : Service() {
 
     private suspend fun persistSession(
         lines: List<TranscriptLine> = SessionBus.lines.value,
-        startMs: Long = startedAt
+        startMs: Long = startedAt,
+        token: Long = activeToken
     ): Boolean {
         if (lines.isEmpty()) return true
         if (!saved.compareAndSet(false, true)) return true
@@ -1507,7 +1634,7 @@ class CaptureService : Service() {
         }.getOrDefault(false)
         if (!ok) {
             saved.set(false)
-            SessionBus.fail(UiText.historySaveFailed, token = activeToken)
+            SessionBus.fail(UiText.historySaveFailed, token = token)
         }
         return ok
     }
@@ -1530,24 +1657,36 @@ class CaptureService : Service() {
             state = State.IDLE
             running = false
             pendingStart = null
+            activeToken = 0L
             active
         }
+        // Hentikan inferensi native lebih awal agar worker cepat selesai.
+        runCatching { engine?.abort() }
         releaseMainResources()
         val w = workerJob
         val wu = warmupJob
         val closers = detachNative()
         scope.cancel()
-        if (wasActive) {
-            SessionBus.stop(
-                keepError = SessionBus.status.value == CaptureStatus.ERROR,
-                token = tokenSnapshot
-            )
+        if (wasActive && tokenSnapshot != 0L) {
+            SessionBus.stopping(token = tokenSnapshot)
         }
         NotulaApp.appScope.launch {
-            if (wasActive) runCatching { persistSession(linesSnapshot, startSnapshot) }
+            if (wasActive) {
+                runCatching {
+                    persistSession(linesSnapshot, startSnapshot, tokenSnapshot)
+                }
+                if (tokenSnapshot != 0L) {
+                    SessionBus.stop(
+                        keepError = SessionBus.status.value == CaptureStatus.ERROR,
+                        token = tokenSnapshot
+                    )
+                }
+            }
             if (w != null) runCatching { withTimeoutOrNull(30_000) { w.join() } }
             if (wu != null) runCatching { withTimeoutOrNull(30_000) { wu.join() } }
-            closers.forEach { it() }
+            val still = (w?.isActive == true) || (wu?.isActive == true)
+            if (!still) closers.forEach { it() }
+            else android.util.Log.e(TAG, "onDestroy: native masih berjalan; hindari close")
         }
         super.onDestroy()
     }

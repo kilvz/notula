@@ -385,9 +385,20 @@ object ModelPaths {
         return sizes.firstOrNull { it > 0L } ?: -1L
     }
 
-    /** Hapus SEMUA duplikat dokumen untuk [relative]; true bila semuanya hilang. */
+    /**
+     * Hapus hanya dokumen pada path kandidat SAF standar milik Notula; jangan
+     * menyentuh berkas bernama sama di subfolder asing (mis. Download/other/).
+     */
     fun deleteSaf(context: Context, relative: String): Boolean {
-        val docs = safDocuments(context, relative)
+        val root = safRoot(context)
+        val parts = safeParts(relative)
+        val docs = if (root == null || parts == null) emptyList() else {
+            val found = LinkedHashMap<String, DocumentFile>()
+            for (candidate in safCandidatePaths(relative)) {
+                walkPath(root, candidate)?.let { found[it.uri.toString()] = it }
+            }
+            found.values.toList()
+        }
         if (docs.isEmpty()) return true
         var allGone = true
         for (doc in docs) {
@@ -823,18 +834,20 @@ object ModelPaths {
      * atomik, memeriksa ruang volume tujuan, dan menolak menyalin model
      * resmi yang hash-nya tidak cocok.
      */
-    fun migrateToPublic(context: Context) {
-        if (!isPublicActive()) return
-        if (SessionGuard.isBusy()) return
+    fun migrateToPublic(context: Context): Boolean {
+        if (!isPublicActive()) return true
+        if (SessionGuard.isBusy()) return false
         synchronized(migrateLock) {
+            if (SessionGuard.isBusy()) return false
             val src = internalRoot(context)
-            if (!src.exists()) return
+            if (!src.exists()) return true
             val dst = publicRoot()
             runCatching { dst.mkdirs() }
-            if (!dst.canWrite()) return
+            if (!dst.canWrite()) return false
             val files = runCatching {
                 src.walkTopDown().filter { it.isFile }.toList()
             }.getOrDefault(emptyList())
+            var complete = true
             for (file in files) {
                 val rel = file.relativeTo(src).path.replace('\\', '/')
                 if (safeParts(rel) == null) continue
@@ -842,17 +855,20 @@ object ModelPaths {
                     file.name.contains(".new-") || file.name.contains(".bak-")
                 ) continue
                 synchronized(lockFor(rel)) {
-                    if (SessionGuard.isBusy()) return
+                    if (SessionGuard.isBusy()) return false
                     val out = File(dst, rel)
                     val sha = knownSha256(rel)
                     if (out.isFile && out.length() == file.length() &&
-                        (sha == null || fileMatchesSha(out, sha))
+                        (sha == null || fileMatchesSha(out, sha, useCache = false))
                     ) {
                         return@synchronized
                     }
                     out.parentFile?.mkdirs()
                     val free = (out.parentFile ?: dst).usableSpace
-                    if (free < file.length()) return@synchronized
+                    if (free < file.length()) {
+                        complete = false
+                        return@synchronized
+                    }
                     val tmp = File(out.absolutePath + ".tmp-" + System.nanoTime())
                     val copied = runCatching {
                         file.inputStream().use { inp ->
@@ -867,11 +883,13 @@ object ModelPaths {
                         (sha == null || copied.second.equals(sha, ignoreCase = true))
                     if (!ok || !replaceModelFile(tmp, out)) {
                         runCatching { tmp.delete() }
+                        complete = false
                         return@synchronized
                     }
                     if (sha != null) rememberVerified(out, sha)
                 }
             }
+            return complete
         }
     }
 }

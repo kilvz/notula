@@ -1,8 +1,12 @@
 # Changelog
 
-Riwayat perubahan Notula (sinkron dengan tampilan Changelog di aplikasi).
+Notula release history (synced with the in-app Changelog).
 
 ## 1.60
+- Output language translation now offers Local model (ML Kit, on-device) and Google (online); non-Latin transcript text is converted to the Latin-script output language, and Gemini cloud translation is handled inside the Gemini request without double translation
+- Android on-device speech recognition honors the selected language/locale and offline language-pack handling
+- Voice profiles are encrypted at rest with Android Keystore; session history and API keys remain encrypted with atomic local backups excluded from cloud backup
+- Play build uses SAF/internal storage without all-files access; direct-APK build keeps optional `/sdcard/Notula/models` access; model verification, download cancellation/abort, overlays, diagnostics, updates, and foreground-service types hardened
 - Bug fixes and stability improvements
 
 ## 1.58
@@ -168,7 +172,7 @@ Riwayat perubahan Notula (sinkron dengan tampilan Changelog di aplikasi).
 
 ## 1.22
 - App (output) language + on-device ML Kit translation
-- Chinese/Russian/Arabic text automatically becomes Latin script
+- Chinese/Russian/Arabic non-Latin text is automatically translated into the Latin-script output language
 
 ## 1.21
 - Delete button in the chip row

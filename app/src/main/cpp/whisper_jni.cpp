@@ -116,7 +116,7 @@ Java_id_notula_app_stt_WhisperLib_nativeInit(
         cp.flash_attn = false;
         whisper_context *ctx = whisper_init_from_file_with_params(path.c_str(), cp);
         if (!ctx) {
-            LOGI("failed to load model: %s", path.c_str());
+            LOGI("failed to load whisper model");
             return 0;
         }
         try {
@@ -221,9 +221,13 @@ Java_id_notula_app_stt_WhisperLib_nativeTranscribe(
             if (segments < 0) segments = 0;
             if (segments > 10000) segments = 10000;
             for (int i = 0; i < segments; ++i) {
+                if (out.size() >= kMaxOutputBytes) break;
                 const char *text = whisper_full_get_segment_text(ctx, i);
-                if (text) out += text;
-                if (out.size() > kMaxOutputBytes) break;
+                if (text) {
+                    size_t remain = kMaxOutputBytes - out.size();
+                    size_t len = std::char_traits<char>::length(text);
+                    out.append(text, len > remain ? remain : len);
+                }
             }
         }
         // trim leading/trailing spaces

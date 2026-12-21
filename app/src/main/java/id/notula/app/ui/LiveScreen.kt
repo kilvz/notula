@@ -53,6 +53,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -140,7 +142,8 @@ fun LiveScreen(
     val modelReady by produceState(
         initialValue = prefs.engine != Engine.LOCAL,
         prefs.engine, prefs.localModelId, prefs.storageChoice, prefs.storageTreeUri,
-        prefs.customModelPath, modelProgress.done, modelProgress.active
+        prefs.customModelPath, modelProgress.done, modelProgress.active,
+        prefs.autoModel, prefs.bestModelId, prefs.corruptModels, prefs.rejectedModels
     ) {
         value = withContext(Dispatchers.IO) {
             prefs.engine != Engine.LOCAL || History.prefs.modelPath(Engine.LOCAL) != null
@@ -155,7 +158,7 @@ fun LiveScreen(
         initialValue = true,
         prefs.engine, modelReady, prefs.customBaseUrl, prefs.keys,
         prefs.storageChoice, prefs.storageTreeUri, prefs.customModelPath,
-        qwenProgress.done, qwenProgress.active
+        prefs.corruptModels, qwenProgress.done, qwenProgress.active
     ) {
         value = withContext(Dispatchers.IO) {
             when {
@@ -541,10 +544,15 @@ fun LiveScreen(
                 QuickAction("Aa", Icons.Rounded.TextFields, UiStrings.s082, onOpenFont)
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     if (fileBusy) {
+                        val cancelLabel = if (UiStrings.isEnglish) "Cancel transcription" else "Batalkan transkripsi"
                         Box(
                             Modifier
                                 .size(96.dp)
-                                .clickable(role = Role.Button) { id.notula.app.stt.FileJob.cancel() },
+                                .semantics { contentDescription = cancelLabel }
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = cancelLabel
+                                ) { id.notula.app.stt.FileJob.cancel() },
                             contentAlignment = Alignment.Center
                         ) {
                             androidx.compose.material3.CircularProgressIndicator(
@@ -605,6 +613,7 @@ fun LiveScreen(
             initial = line.speaker.orEmpty(),
             genderHint = line.speakerGender,
             hasVoiceSample = line.speakerEmb != null,
+            hasLinkedProfile = line.speakerProfileId != null,
             onDismiss = { renameLine = null },
             onConfirm = { name ->
                 renameLine = null
@@ -638,7 +647,12 @@ fun LiveScreen(
                         confirmClear = false
                         scope.launch {
                             withContext(kotlinx.coroutines.NonCancellable) {
-                                if (id.notula.app.core.SessionGuard.isBusy()) {
+                                // Ambil token lokal secara atomik: mencegah sesi
+                                // baru mulai di sela cek busy dan penghapusan.
+                                val entered = withContext(Dispatchers.IO) {
+                                    id.notula.app.core.SessionGuard.tryEnterLocal()
+                                }
+                                if (!entered) {
                                     Toast.makeText(
                                         ctx,
                                         UiText.stopTranscriptionToDeleteHistory,
@@ -646,16 +660,22 @@ fun LiveScreen(
                                     ).show()
                                     return@withContext
                                 }
-                                val ok = withContext(Dispatchers.IO) { History.store.clearAllSync() }
-                                if (ok) {
-                                    SessionBus.clearLines()
-                                    id.notula.app.stt.FileJob.clear()
-                                } else {
-                                    Toast.makeText(
-                                        ctx,
-                                        UiText.historySaveFailed,
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                try {
+                                    val ok = withContext(Dispatchers.IO) {
+                                        History.store.clearAllSync()
+                                    }
+                                    if (ok) {
+                                        SessionBus.clearLines()
+                                        id.notula.app.stt.FileJob.clear()
+                                    } else {
+                                        Toast.makeText(
+                                            ctx,
+                                            UiText.historyDeleteFailed,
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                } finally {
+                                    id.notula.app.core.SessionGuard.exitLocal()
                                 }
                             }
                         }
@@ -675,12 +695,13 @@ private fun QuickAction(label: String, icon: androidx.compose.ui.graphics.vector
     Column(
         Modifier
             .width(64.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(14.dp))
-            .clickable { onClick() }
+            .clickable(role = Role.Button, onClickLabel = hint) { onClick() }
             .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(icon, hint, tint = TextMid, modifier = Modifier.size(19.dp))
+        Icon(icon, null, tint = TextMid, modifier = Modifier.size(19.dp))
         Spacer(Modifier.height(4.dp))
         Text(label, color = TextLow, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

@@ -38,9 +38,18 @@ class TranslatorTest {
         assertFalse(Translator.needsTranslation("こんにちは", japanese))
     }
 
-    @Test fun explicitOutputStillTranslatesEvenIfTargetNonLatin() {
+    @Test fun latinOutputStillTranslatesNonLatinEvenWhenAlwaysOff() {
         val p = Prefs(outputLanguage = "en", language = "auto", translateAlways = false)
         assertTrue(Translator.needsTranslation("你好世界", p))
+    }
+
+    @Test fun nonLatinTargetDoesNotGetLatinConversionImplicitly() {
+        val arabic = Prefs(outputLanguage = "ar", language = "auto", translateAlways = false)
+        assertFalse(Translator.needsTranslation("你好世界", arabic))
+        assertTrue(Translator.needsTranslation("你好世界", arabic.copy(translateAlways = true)))
+        val underscored = Prefs(outputLanguage = "same", language = "ar_SA", translateAlways = false)
+        assertFalse(Translator.needsTranslation("مرحبا", underscored))
+        assertFalse(Translator.needsTranslation("你好世界", underscored.copy(translateAlways = true)))
     }
 
     @Test fun targetForOutputLanguage() {

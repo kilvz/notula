@@ -35,6 +35,7 @@ class QwenLocalEngine(
     private val mutex = Mutex()
 
     @Volatile private var closed = false
+    @Volatile private var abortRequested = false
     private var freed = false
 
     // Buffer float dipakai ulang antar-transcribe; hanya disentuh sambil
@@ -45,7 +46,7 @@ class QwenLocalEngine(
     override suspend fun warmUp() = withContext(Dispatchers.IO) {
         try {
             mutex.withLock {
-                if (closed) return@withLock
+                if (closed || abortRequested) return@withLock
                 if (recognizer == null) build()
             }
         } finally {
@@ -58,11 +59,11 @@ class QwenLocalEngine(
     override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String {
         if (samples.isEmpty() || sampleRate <= 0) return ""
         // Muat model ~987 MB di Dispatchers.IO, bukan di CPU-pool Default.
-        if (recognizer == null && !closed) {
+        if (recognizer == null && !closed && !abortRequested) {
             withContext(Dispatchers.IO) {
                 try {
                     mutex.withLock {
-                        if (!closed && recognizer == null) build()
+                        if (!closed && !abortRequested && recognizer == null) build()
                     }
                 } finally {
                     freeIfClosed()
@@ -72,9 +73,9 @@ class QwenLocalEngine(
         return withContext(Dispatchers.Default) {
             try {
                 mutex.withLock {
-                    if (closed) return@withContext ""
+                    if (closed || abortRequested) return@withContext ""
                     val rec = recognizer ?: build()
-                    if (closed) return@withLock ""
+                    if (closed || abortRequested) return@withLock ""
                     if (floatBuf.size != samples.size) floatBuf = FloatArray(samples.size)
                     val floats = floatBuf
                     for (i in samples.indices) floats[i] = samples[i] / 32768f
@@ -118,6 +119,7 @@ class QwenLocalEngine(
         // Engine yang gagal bangun sudah membebaskan keepAlive; jangan bangun
         // lagi (freeLocked berikutnya akan no-op dan recognizer bocor).
         if (freed) throw IOException(UiText.qwenModelNotDownloaded)
+        if (closed || abortRequested) throw IOException(UiText.transcriptionFailed)
         try {
             val conv = convPath ?: File(dir, "conv_frontend.onnx").absolutePath
             val encoder = encoderPath ?: File(dir, "encoder.int8.onnx").absolutePath
@@ -173,6 +175,13 @@ class QwenLocalEngine(
         // Qwen3-ASR kadang mengeluarkan token template ("system") pada audio
         // yang hanya berisi derau/hening; saring lewat cleaner bersama.
         return TranscriptCleaner.clean(t)
+    }
+
+    override fun abort() {
+        // sherpa-onnx OfflineRecognizer tidak punya API cancel native; minimal
+        // batalkan decode yang belum mulai dan biarkan close()/closeAndJoin()
+        // membebaskan handle setelah pemanggilan native kembali.
+        abortRequested = true
     }
 
     override fun close() {

@@ -27,10 +27,11 @@ fun Drawable.toImageBitmap(size: Int = 128): ImageBitmap {
             if (src.width <= target && src.height <= target) {
                 if (isHardware) return src.asImageBitmap()
                 // Salin agar cache ImageBitmap tidak ikut rusak bila drawable
-                // asli me-recycle/mengubah bitmap-nya.
+                // asli me-recycle/mengubah bitmap-nya. Bila salinan gagal
+                // (OOM), pakai src apa adanya; jangan pernah upscale.
                 val cfg = src.config ?: Bitmap.Config.ARGB_8888
                 val copied = runCatching { src.copy(cfg, false) }.getOrNull()
-                if (copied != null) return copied.asImageBitmap()
+                return (copied ?: src).asImageBitmap()
             }
             val scale = target.toFloat() / maxOf(src.width, src.height)
             val w = (src.width * scale).toInt().coerceAtLeast(1)

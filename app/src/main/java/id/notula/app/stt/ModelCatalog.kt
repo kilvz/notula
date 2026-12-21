@@ -38,7 +38,9 @@ object ModelCatalog {
                 val list = when (engine) {
                     Engine.OPENAI -> fetchOpenAiCompatible("https://api.openai.com/v1", k)
                     Engine.GROQ -> fetchOpenAiCompatible("https://api.groq.com/openai/v1", k)
-                    Engine.CUSTOM -> fetchOpenAiCompatible(baseUrl.trim().trimEnd('/'), k)
+                    Engine.CUSTOM -> fetchOpenAiCompatible(
+                        baseUrl.trim().trimEnd('/'), k, filterStt = false
+                    )
                     Engine.GEMINI -> fetchGemini(k)
                     Engine.DEEPGRAM -> fetchDeepgram(k)
                     Engine.ELEVEN -> elevenModels()
@@ -52,7 +54,11 @@ object ModelCatalog {
             }
         }
 
-    private suspend fun fetchOpenAiCompatible(baseUrl: String, key: String): List<ApiModel> {
+    private suspend fun fetchOpenAiCompatible(
+        baseUrl: String,
+        key: String,
+        filterStt: Boolean = true
+    ): List<ApiModel> {
         val trimmed = baseUrl.trim().trimEnd('/')
         if (!Http.isAllowedBaseUrl(trimmed)) throw IOException(UiText.customUrlNeedsHttps)
         val url = trimmed.toHttpUrlOrNull()
@@ -73,7 +79,10 @@ object ModelCatalog {
                 val id = data.optJSONObject(i)?.optString("id").orEmpty()
                 if (id.isBlank()) continue
                 val lower = id.lowercase(Locale.ROOT)
-                if (lower.contains("transcribe") || lower.contains("whisper")) ids += id
+                if (!filterStt || lower.contains("transcribe") || lower.contains("whisper") ||
+                    lower.contains("asr") || lower.contains("speech") ||
+                    lower.contains("sensevoice") || lower.contains("parakeet")
+                ) ids += id
             }
             return ids.map { it.toApiModel() }
                 .sortedWith(compareByDescending<ApiModel> { it.recommended }.thenByDescending { it.id })
@@ -82,6 +91,8 @@ object ModelCatalog {
 
     private suspend fun fetchGemini(key: String): List<ApiModel> {
         val out = ArrayList<ApiModel>()
+        val keyHeader = Http.apiKeyHeader(key)
+        if (keyHeader.isEmpty()) throw IOException(UiText.fillApiKeyFirst("Gemini"))
         var pageToken: String? = null
         var page = 0
         do {
@@ -92,7 +103,7 @@ object ModelCatalog {
                 .build()
             val req = Request.Builder()
                 .url(url)
-                .header("x-goog-api-key", Http.apiKeyHeader(key))
+                .header("x-goog-api-key", keyHeader)
                 .get()
                 .build()
             val next: String?
@@ -136,9 +147,11 @@ object ModelCatalog {
     }
 
     private suspend fun fetchDeepgram(key: String): List<ApiModel> {
+        val keyHeader = Http.apiKeyHeader(key)
+        if (keyHeader.isEmpty()) throw IOException(UiText.fillApiKeyFirst("Deepgram"))
         val req = Request.Builder()
             .url("https://api.deepgram.com/v1/models")
-            .header("Authorization", "Token ${Http.apiKeyHeader(key)}")
+            .header("Authorization", "Token $keyHeader")
             .get()
             .build()
         client.newCall(req).await().use { res ->
@@ -179,8 +192,7 @@ object ModelCatalog {
         )
         Engine.GEMINI -> listOf(
             ApiModel("gemini-3-flash-preview", free = true, recommended = true, note = UiText.noteLimitedFreeMultimodal),
-            ApiModel("gemini-2.5-flash", free = true, note = UiText.noteLimitedFreeDeprecated),
-            ApiModel("gemini-2.5-flash-lite", free = true, note = UiText.noteCheapestFastest)
+            ApiModel("gemini-3.5-flash-lite", free = true, note = UiText.noteCheapestFastest)
         )
         Engine.ELEVEN -> elevenModels()
         Engine.DEEPGRAM -> listOf(

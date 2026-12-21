@@ -29,7 +29,7 @@ object TranscriptCleaner {
         RegexOption.IGNORE_CASE
     )
 
-    private val SPECIAL_TOKEN = Regex("<\\|[^|]*\\|>")
+    private val SPECIAL_TOKEN = Regex("<\\|.*?\\|>")
     private val WHITESPACE = Regex("\\s+")
     private val MUSIC_EDGE = Regex("^[♪♫\\s]+|[♪♫\\s]+$")
     private val NON_WORD = Regex("[^\\p{L}\\p{N}\\s]")

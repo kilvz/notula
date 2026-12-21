@@ -8,7 +8,8 @@ import java.util.Locale
 object Fmt {
     private val idLocale = Locale.forLanguageTag("id-ID")
     private val enLocale = Locale.ENGLISH
-    private val timeFmt = DateTimeFormatter.ofPattern("HH:mm")
+    private val timeFmtId = DateTimeFormatter.ofPattern("HH:mm", idLocale)
+    private val timeFmtEn = DateTimeFormatter.ofPattern("HH:mm", enLocale)
     private val dayFmtId = DateTimeFormatter.ofPattern("EEEE, d MMM yyyy", idLocale)
     private val dayFmtEn = DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy", enLocale)
     private val stampFmtId = DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm:ss", idLocale)
@@ -16,7 +17,8 @@ object Fmt {
 
     private fun zoned(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
 
-    fun clock(ms: Long): String = timeFmt.format(zoned(ms))
+    fun clock(ms: Long): String =
+        (if (id.notula.app.core.UiStrings.isEnglish) timeFmtEn else timeFmtId).format(zoned(ms))
 
     fun duration(ms: Long): String {
         val total = ms.coerceAtLeast(0L) / 1000

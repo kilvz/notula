@@ -33,7 +33,8 @@ object LangCodes {
         "it" to "Italian",
         "fil" to "Filipino",
         "jv" to "Javanese",
-        "su" to "Sundanese"
+        "su" to "Sundanese",
+        "he" to "Hebrew"
     )
 
     private val BY_NAME = NAMES.entries.associate { (code, name) -> name.lowercase(Locale.ROOT) to code }
@@ -78,7 +79,8 @@ object LangCodes {
         BY_NAME[v]?.let { return it }
         val base = v.substringBefore('-').substringBefore('_')
         ALIASES[base]?.let { return it }
-        return base.takeIf { it.length in 2..3 && it.all { c -> c.isLetter() } }
+        // Hanya kode yang benar-benar didukung UI/alias yang dikenali.
+        return base.takeIf { it in NAMES }
     }
 
     /** Kode pendek untuk Whisper/API, atau null bila otomatis. */

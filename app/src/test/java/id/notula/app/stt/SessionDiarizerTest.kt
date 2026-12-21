@@ -64,7 +64,9 @@ class SessionDiarizerTest {
         // sampai batas, lalu sisanya dipaksa menempel ke klaster anonim.
         for (i in 0 until n) {
             val emb = FloatArray(n) { j -> if (j == i) 1f else 0f }
-            d.assign(guess(emb, "M")).profileId?.let { ids += it }
+            val turn = d.assign(guess(emb, "M"))
+            assertTrue("turn $i must have profileId", turn.profileId != null)
+            ids += turn.profileId!!
         }
         assertEquals(SessionDiarizer.MAX_CLUSTERS, ids.size)
     }

@@ -52,36 +52,49 @@ object UsageTracker {
         mode == AppOpsManager.MODE_ALLOWED
     }.getOrDefault(false)
 
-    fun hasAccess(context: Context): Boolean {
+    private val nudgeLock = Any()
+
+    fun hasAccess(context: Context, allowNudge: Boolean = true): Boolean {
         val allowed = appOpsAllowed(context)
-        // Satu-satunya cara aplikasi muncul di halaman "App usage data"
-        // sistem adalah dengan pernah memanggil queryUsageStats/queryEvents.
-        // Lakukan hanya bila izin BELUM diberikan (workaround chicken-and-egg).
-        if (!allowed) {
+        // Cek izin tetap murah (AppOps). Nudge agar aplikasi muncul di halaman
+        // "App usage data" dilakukan di luar main thread (binder IPC berat).
+        if (!allowed && allowNudge) {
             val now = System.currentTimeMillis()
-            if (now - lastRegisterAt > 30_000L) {
-                lastRegisterAt = now
+            val start = synchronized(nudgeLock) {
+                if (now - lastRegisterAt > 30_000L) {
+                    lastRegisterAt = now
+                    true
+                } else false
+            }
+            if (start) {
+                val appCtx = context.applicationContext
                 runCatching {
-                    val usm = context.getSystemService(Context.USAGE_STATS_SERVICE)
-                        as? UsageStatsManager
-                    usm?.queryUsageStats(
-                        UsageStatsManager.INTERVAL_DAILY,
-                        now - 24 * 60 * 60 * 1000L,
-                        now
-                    )
-                    usm?.queryEvents(now - 60_000L, now)
+                    Thread({
+                        runCatching {
+                            val usm = appCtx.getSystemService(Context.USAGE_STATS_SERVICE)
+                                as? UsageStatsManager
+                            usm?.queryUsageStats(
+                                UsageStatsManager.INTERVAL_DAILY,
+                                now - 24 * 60 * 60 * 1000L,
+                                now
+                            )
+                            usm?.queryEvents(now - 60_000L, now)
+                        }
+                    }, "notula-usage-nudge").apply { isDaemon = true }.start()
                 }
             }
         }
         return allowed
     }
 
+    @Synchronized
     fun currentPackage(context: Context): String? {
         if (!hasAccess(context)) {
             // Izin dicabut: jangan biarkan sumber aplikasi lama tertinggal di UI.
             lastSeenPkg.set(null)
             cached.set(null)
             lastPollElapsed = 0L
+            lastQueryAt = 0L
             Tracker.clear()
             return null
         }
@@ -90,6 +103,8 @@ object UsageTracker {
             // Layar mati: jangan pertahankan paket foreground terakhir.
             lastSeenPkg.set(null)
             cached.set(null)
+            lastPollElapsed = 0L
+            lastQueryAt = 0L
             Tracker.clear()
             return null
         }
@@ -100,22 +115,33 @@ object UsageTracker {
         if (prevElapsed > 0L && elapsed - prevElapsed < 750L) return lastSeenPkg.get()
         val now = System.currentTimeMillis()
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE)
-            as? UsageStatsManager ?: return lastSeenPkg.get()
-        val from = if (lastQueryAt in 1L..now) (lastQueryAt - 2_000L).coerceAtLeast(0L)
+            as? UsageStatsManager
+        if (usm == null) {
+            // Fail-closed: tanpa layanan usage, paket foreground tidak terverifikasi.
+            lastSeenPkg.set(null)
+            return null
+        }
+        val prevQueryAt = lastQueryAt
+        val from = if (prevQueryAt in 1L..now) (prevQueryAt - 2_000L).coerceAtLeast(0L)
             else now - 2 * 60 * 60 * 1000L
+        val events = runCatching { usm.queryEvents(from, now) }.getOrNull()
+        if (events == null) {
+            // Jangan majukan penanda waktu saat query gagal: event dalam
+            // rentang ini harus ikut terbaca pada percobaan berikutnya.
+            lastSeenPkg.set(null)
+            return null
+        }
         lastPollElapsed = elapsed
         lastQueryAt = now
-        val events = runCatching { usm.queryEvents(from, now) }
-            .getOrNull() ?: return lastSeenPkg.get()
         val ev = UsageEvents.Event()
         var pkg: String? = null
         while (events.hasNextEvent()) {
             events.getNextEvent(ev)
             if (ev.eventType == UsageEvents.Event.ACTIVITY_RESUMED &&
-                ev.packageName != null &&
-                ev.packageName != context.packageName &&
-                ev.packageName != "com.android.systemui"
+                ev.packageName != null
             ) {
+                // Termasuk Notula/SystemUI: jangan pertahankan paket allowlist lama
+                // saat pengguna beralih ke aplikasi lain yang tidak diizinkan.
                 pkg = ev.packageName
             }
         }

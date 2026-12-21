@@ -706,6 +706,9 @@ object UiText {
     // ------------------------------------------------------------ files / models
     val noAudioInFile: String get() = t("No audio in this file", "File ini tidak berisi audio")
     val unknownAudioFormat: String get() = t("Unknown audio format", "Format audio tidak dikenal")
+    val audioFileUnsupported: String get() = t(
+        "Unsupported audio file source", "Sumber berkas audio tidak didukung"
+    )
     val noSpeechInFile: String get() = t("No speech detected in this file", "Tidak ada suara yang terdeteksi di file ini")
     val cancelledByUser: String get() = t("Cancelled by user", "Dibatalkan oleh pengguna")
     fun transcribingPart(index: Int, total: Int): String =
@@ -760,6 +763,10 @@ object UiText {
     val historySaveFailed: String get() = t(
         "Could not save history. Free up storage and try again.",
         "Gagal menyimpan riwayat. Kosongkan ruang penyimpanan lalu coba lagi."
+    )
+    val historyDeleteFailed: String get() = t(
+        "Could not delete history. Try again.",
+        "Gagal menghapus riwayat. Coba lagi."
     )
     val cloudResponseTooLarge: String get() = t(
         "The server response is too large.",
@@ -983,7 +990,8 @@ object UiText {
      */
     fun soundLabelLanguage(prefs: Prefs): String {
         val raw = if (prefs.outputLanguage == "same") prefs.language else prefs.outputLanguage
-        val code = raw.trim().lowercase().substringBefore('-').substringBefore('_')
+        val code = raw.trim().lowercase(java.util.Locale.ROOT)
+            .substringBefore('-').substringBefore('_')
         return when (code) {
             "id", "in" -> "id"
             "auto", "" -> if (java.util.Locale.getDefault().language in setOf("id", "in")) "id" else "en"

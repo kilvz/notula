@@ -46,8 +46,8 @@ class LangCodesTest {
         assertNull(LangCodes.cloudCode("auto"))
     }
     @Test fun isAuto() {
-        org.junit.Assert.assertTrue(LangCodes.isAuto("auto"))
-        org.junit.Assert.assertFalse(LangCodes.isAuto("id"))
+        assertTrue(LangCodes.isAuto("auto"))
+        assertFalse(LangCodes.isAuto("id"))
     }
     @Test fun android_locale_tags_are_full_bcp47() {
         assertEquals("id-ID", LangCodes.androidLocaleTag("id"))
@@ -64,7 +64,14 @@ class LangCodesTest {
         assertEquals("id-ID", LangCodes.androidLocaleTag("in"))
         assertEquals("id-ID", LangCodes.androidLocaleTag("ind"))
         assertEquals("en-US", LangCodes.androidLocaleTag("en_US"))
-        assertTrue(LangCodes.androidLocaleTag("same").isNotBlank())
+        val prev = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ja-JP"))
+            assertEquals("ja-JP", LangCodes.androidLocaleTag("same"))
+            assertEquals("ja-JP", LangCodes.androidLocaleTag("auto"))
+        } finally {
+            java.util.Locale.setDefault(prev)
+        }
     }
     @Test fun extra_edge_cases() {
         assertNull(LangCodes.qwenName(""))
@@ -83,5 +90,8 @@ class LangCodesTest {
         assertTrue(LangCodes.isAuto(" auto "))
         assertTrue(LangCodes.isAuto("same"))
         assertFalse(LangCodes.isAuto("ID"))
+        assertNull(LangCodes.whisperCode("zz"))
+        assertNull(LangCodes.qwenName("αβ"))
+        assertEquals("Hebrew", LangCodes.qwenName("he"))
     }
 }

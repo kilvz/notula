@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class HttpTest {
     @Test
@@ -24,17 +25,23 @@ class HttpTest {
         assertFalse(Http.isAllowedBaseUrl("ftp://localhost/x"))
         assertFalse(Http.isAllowedBaseUrl("http://localhost\r\n/x"))
         assertFalse(Http.isAllowedBaseUrl("http://localhost:11434/\u0000"))
+        assertFalse(Http.isAllowedBaseUrl("http://localhost:11434/\r\n"))
+        assertFalse(Http.isAllowedBaseUrl(" https://api.example.com/v1\n"))
+        assertFalse(Http.isAllowedBaseUrl("https://user:pass@api.example.com/v1"))
     }
 
     @Test
     fun apiKeyHeaderRejectsControlAndNonAscii() {
         assertEquals("sk-abc", Http.apiKeyHeader("  sk-abc  "))
-        assertFalse(runCatching { Http.apiKeyHeader("sk\nabc") }.isSuccess)
-        assertFalse(runCatching { Http.apiKeyHeader("sk-é") }.isSuccess)
+        assertTrue(runCatching { Http.apiKeyHeader("sk\nabc") }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { Http.apiKeyHeader("sk-é") }.exceptionOrNull() is IOException)
         assertEquals("", Http.apiKeyHeader("   "))
-        assertFalse(runCatching { Http.apiKeyHeader("sk\t\u0000") }.isSuccess)
-        assertTrue(runCatching { Http.requireModel(" ") }.isFailure)
+        assertTrue(runCatching { Http.apiKeyHeader("sk\t\u0000") }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { Http.apiKeyHeader("sk-abc\r\n") }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { Http.requireModel(" ") }.exceptionOrNull() is IOException)
         assertEquals("whisper-large-v3", Http.requireModel(" whisper-large-v3 "))
-        assertTrue(runCatching { Http.requireModel("bad model") }.isFailure)
+        assertTrue(runCatching { Http.requireModel("bad model") }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { Http.requireModel("model\r\n") }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { Http.requireModel("model\u007F") }.exceptionOrNull() is IOException)
     }
 }

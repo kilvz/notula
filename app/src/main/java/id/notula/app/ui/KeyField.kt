@@ -3,6 +3,8 @@ package id.notula.app.ui
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Key
@@ -13,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,6 +62,45 @@ import id.notula.app.ui.theme.VioletSoft
 private val KEY_COMMIT_LOCKS = java.util.concurrent.ConcurrentHashMap<Engine, Mutex>()
 private val KEY_COMMIT_SEQS = java.util.concurrent.ConcurrentHashMap<Engine, java.util.concurrent.atomic.AtomicLong>()
 private val KEY_COMMITTED_SEQS = java.util.concurrent.ConcurrentHashMap<Engine, java.util.concurrent.atomic.AtomicLong>()
+private val KEY_LIVE_STATES =
+    java.util.concurrent.ConcurrentHashMap<Engine, Pair<Any, MutableState<String>>>()
+
+/** Batalkan tulisan antre milik engine dan kosongkan field (dipanggil di Main). */
+fun clearApiKeyDraftSync(engine: Engine) {
+    val seq = KEY_COMMIT_SEQS.computeIfAbsent(engine) {
+        java.util.concurrent.atomic.AtomicLong(0)
+    }.incrementAndGet()
+    KEY_COMMITTED_SEQS.computeIfAbsent(engine) {
+        java.util.concurrent.atomic.AtomicLong(0)
+    }.updateAndGet { maxOf(it, seq) }
+    KEY_LIVE_STATES[engine]?.second?.value = ""
+}
+
+/**
+ * Tulis draf API key saat ini secara langsung (IO) sebelum ModelPicker
+ * membuka request, agar key baru tidak tertinggal debounce 500 ms.
+ */
+suspend fun flushApiKey(engine: Engine): Boolean {
+    val raw = KEY_LIVE_STATES[engine]?.second?.value ?: return true
+    val seq = KEY_COMMIT_SEQS.computeIfAbsent(engine) {
+        java.util.concurrent.atomic.AtomicLong(0)
+    }.incrementAndGet()
+    val committed = KEY_COMMITTED_SEQS.computeIfAbsent(engine) {
+        java.util.concurrent.atomic.AtomicLong(0)
+    }
+    val mutex = KEY_COMMIT_LOCKS.computeIfAbsent(engine) { Mutex() }
+    return mutex.withLock {
+        if (seq <= committed.get()) return@withLock true
+        if (raw.trim() == History.prefs.prefs.keyOf(engine)) {
+            committed.updateAndGet { maxOf(it, seq) }
+            true
+        } else {
+            val ok = History.prefs.setKey(engine, raw)
+            committed.updateAndGet { maxOf(it, seq) }
+            ok
+        }
+    }
+}
 
 @Composable
 fun ApiKeyField(
@@ -82,10 +124,20 @@ fun ApiKeyField(
     val committedSeq = KEY_COMMITTED_SEQS.computeIfAbsent(engine) {
         java.util.concurrent.atomic.AtomicLong(0)
     }
+    val liveToken = remember(engine) { Any() }
+    DisposableEffect(engine) {
+        KEY_LIVE_STATES[engine] = liveToken to textState
+        onDispose {
+            if (KEY_LIVE_STATES[engine]?.first === liveToken) {
+                KEY_LIVE_STATES.remove(engine)
+            }
+        }
+    }
 
     fun commit(raw: String = textState.value) {
         val target = engine
-        if (raw.trim() == History.prefs.prefs.keyOf(target)) return
+        // Jangan ada fast-path tanpa menaikkan seq: revert A → B → A harus
+        // membatalkan penulisan B yang masih antre.
         val seq = commitSeq.incrementAndGet()
         val appCtx = ctx.applicationContext
         // Enkripsi Keystore tidak boleh di main thread; urutan commit dijaga
@@ -115,7 +167,10 @@ fun ApiKeyField(
     // Simpan juga saat app ke background dan saat field di-dispose (bukan hanya blur).
     DisposableEffect(engine, lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) commit()
+            if (event == Lifecycle.Event.ON_STOP) {
+                visible = false
+                commit()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose {
@@ -133,7 +188,11 @@ fun ApiKeyField(
     // Sinkronkan bila key berubah dari luar saat field tidak fokus.
     val externalKey = prefs.keyOf(engine)
     LaunchedEffect(engine, externalKey) {
-        if (!focused && externalKey != textState.value) textState.value = externalKey
+        if (!focused && commitSeq.get() == committedSeq.get() &&
+            externalKey != textState.value
+        ) {
+            textState.value = externalKey
+        }
     }
 
     OutlinedTextField(
@@ -162,7 +221,11 @@ fun ApiKeyField(
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
-                    .clickable { visible = !visible }
+                    .heightIn(min = 48.dp)
+                    .widthIn(min = 48.dp)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                        visible = !visible
+                    }
                     .padding(horizontal = 8.dp, vertical = 12.dp)
             )
         },

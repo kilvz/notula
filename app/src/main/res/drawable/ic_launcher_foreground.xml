@@ -5,12 +5,8 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:pathData="M54,18a36,36 0,1 0,0.01 0z"
-        android:fillColor="#00000000"
-        android:strokeWidth="0" />
-    <path
         android:fillColor="#7C5CFF"
-        android:pathData="M54,20C35.2,20 20,35.2 20,54s15.2,34 34,34 34,-15.2 34,-34S72.8,20 54,20zM54,26c15.5,0 28,12.5 28,28S69.5,82 54,82 26,69.5 26,54 38.5,26 54,26z" />
+        android:pathData="M54,22C36.3,22 22,36.3 22,54s14.3,32 32,32 32,-14.3 32,-32S71.7,22 54,22zM54,28c14.4,0 26,11.6 26,26S68.4,80 54,80 28,68.4 28,54 39.6,28 54,28z" />
     <group>
         <path android:fillColor="#8C6CFF" android:pathData="M36,44h4v20h-4z" />
         <path android:fillColor="#9D7CFF" android:pathData="M44,38h4v32h-4z" />

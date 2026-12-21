@@ -9,7 +9,7 @@ data class OnlineSpeechDenoiserConfig(
 class OnlineSpeechDenoiser(
     assetManager: AssetManager? = null,
     config: OnlineSpeechDenoiserConfig,
-) {
+) : AutoCloseable {
     @Volatile private var ptr: Long
     private val lock = Any()
 
@@ -38,7 +38,10 @@ class OnlineSpeechDenoiser(
 
     fun release() = finalize()
 
+    override fun close() = release()
+
     fun run(samples: FloatArray, sampleRate: Int) = synchronized(lock) {
+        require(sampleRate > 0) { "sampleRate harus > 0" }
         run(handle(), samples, sampleRate)
     }
 

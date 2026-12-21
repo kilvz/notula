@@ -56,7 +56,9 @@ object SessionBus {
     private val startLock = SessionGuard.gate
     // Generasi sesi: naik saat sesi dimulai/dihentikan; hasil kerja asinkron
     // sesi lama ditolak bila membawa token generasi sebelumnya.
-    private var sessionEpoch = 0L
+    @Volatile private var sessionEpoch = 1L
+    private fun isStaleLocked(token: Long?): Boolean =
+        token != null && (token == 0L || token != sessionEpoch)
 
     private fun startLocked(engineLabel: String, fallbackNote: String?) {
         _fallbackNote.value = fallbackNote
@@ -103,30 +105,30 @@ object SessionBus {
         }
 
     fun setEngineLabel(engineLabel: String, token: Long? = null) = synchronized(startLock) {
-        if (token != null && token != sessionEpoch) return@synchronized
+        if (isStaleLocked(token)) return@synchronized
         _engineLabel.value = engineLabel
     }
 
     fun running(status: String = UiStrings.s169, token: Long? = null) = synchronized(startLock) {
-        if (token != null && token != sessionEpoch) return@synchronized
+        if (isStaleLocked(token)) return@synchronized
         _status.value = CaptureStatus.RUNNING
         _statusText.value = status
     }
 
     fun status(text: String, token: Long? = null) = synchronized(startLock) {
-        if (token != null && token != sessionEpoch) return@synchronized
+        if (isStaleLocked(token)) return@synchronized
         _statusText.value = text
     }
 
     fun fail(message: String, token: Long? = null) = synchronized(startLock) {
-        if (token != null && token != sessionEpoch) return@synchronized
+        if (isStaleLocked(token)) return@synchronized
         _status.value = CaptureStatus.ERROR
         _statusText.value = message
     }
 
     /** Sesi sedang dibongkar: UI langsung tahu dan tidak bisa memulai sesi baru. */
     fun stopping(text: String = UiStrings.s367, token: Long? = null) = synchronized(startLock) {
-        if (token != null && token != sessionEpoch) return@synchronized
+        if (isStaleLocked(token)) return@synchronized
         if (_status.value == CaptureStatus.ERROR) return@synchronized
         _status.value = CaptureStatus.STOPPING
         _statusText.value = text
@@ -136,7 +138,7 @@ object SessionBus {
 
     fun stop(keepError: Boolean = false, token: Long? = null) = synchronized(startLock) {
         // Panggilan usang dari sesi lama tidak boleh menginvalidasi sesi baru.
-        if (token != null && token != sessionEpoch) return@synchronized
+        if (isStaleLocked(token)) return@synchronized
         // Invalidasi semua hasil asinkron dari sesi yang berakhir.
         sessionEpoch++
         // Bersihkan metadata sesi DULU, baru publikasikan IDLE terakhir,
@@ -157,7 +159,7 @@ object SessionBus {
     }
 
     fun setNote(text: String?, token: Long? = null) = synchronized(startLock) {
-        if (token != null && token != sessionEpoch) return@synchronized
+        if (isStaleLocked(token)) return@synchronized
         if (_status.value != CaptureStatus.IDLE && !text.isNullOrBlank()) {
             val cur = _fallbackNote.value
             _fallbackNote.value = when {
@@ -177,7 +179,8 @@ object SessionBus {
      * menimpa. Emisi ke UI dibatasi ~20 fps dan hanya bila nilainya berubah
      * berarti, supaya waveform tidak memicu recomposition 50x per detik.
      */
-    fun offerAmplitude(v: Float) {
+    fun offerAmplitude(v: Float, token: Long? = null) {
+        if (isStaleLocked(token)) return
         val safe = if (v.isFinite()) v.coerceIn(0f, 1f) else 0f
         synchronized(ampLock) {
             val now = android.os.SystemClock.elapsedRealtime()
@@ -193,10 +196,14 @@ object SessionBus {
         }
     }
 
-    fun setAmplitude(v: Float) { _amplitude.value = v.coerceIn(0f, 1f) }
+    fun setAmplitude(v: Float, token: Long? = null) {
+        if (isStaleLocked(token)) return
+        _amplitude.value = if (v.isFinite()) v.coerceIn(0f, 1f) else 0f
+    }
 
     /** Simpan satu level audio mentah (0..1) untuk waveform. Dipanggil ~50x/detik. */
-    fun pushWave(v: Float) {
+    fun pushWave(v: Float, token: Long? = null) {
+        if (isStaleLocked(token)) return
         val safe = if (v.isFinite()) v.coerceIn(0f, 1f) else 0f
         synchronized(waveLock) {
             waveRing[(waveCount % waveRing.size).toInt()] = safe
@@ -247,16 +254,16 @@ object SessionBus {
         return waveRing[(clamped % waveRing.size).toInt()]
     }
     fun setElapsed(ms: Long, token: Long? = null) = synchronized(startLock) {
-        if (token != null && token != sessionEpoch) return@synchronized
+        if (isStaleLocked(token)) return@synchronized
         _elapsedMs.value = ms
     }
     fun setSource(app: SourceApp?, token: Long? = null) = synchronized(startLock) {
-        if (token != null && token != sessionEpoch) return@synchronized
+        if (isStaleLocked(token)) return@synchronized
         _sourceApp.value = app
     }
     fun setInterim(text: String, token: Long) {
         synchronized(startLock) {
-            if (token == 0L || token != sessionEpoch) return
+            if (isStaleLocked(token)) return
             _interim.value = text
         }
     }
@@ -277,7 +284,7 @@ object SessionBus {
         if (clean.isBlank()) return
         val now = System.currentTimeMillis()
         synchronized(startLock) {
-            if (token == 0L || token != sessionEpoch) return
+            if (isStaleLocked(token)) return
             val start = _startedAt.value ?: now
             val line = TranscriptLine(
                 id = ids.incrementAndGet(),
@@ -301,7 +308,7 @@ object SessionBus {
 
     fun addSound(text: String, offsetMs: Long, token: Long) {
         synchronized(startLock) {
-            if (token == 0L || token != sessionEpoch) return
+            if (isStaleLocked(token)) return
             val line = TranscriptLine(
                 id = ids.incrementAndGet(),
                 text = text.trim().lowercase(Locale.ROOT),
@@ -322,7 +329,7 @@ object SessionBus {
     fun currentEpoch(): Long = synchronized(startLock) { sessionEpoch }
 
     fun setLines(lines: List<TranscriptLine>, token: Long? = null) = synchronized(startLock) {
-        if (token != null && token != sessionEpoch) return@synchronized
+        if (isStaleLocked(token)) return@synchronized
         _lines.update { lines.sortedBy { l -> l.offsetMs } }
     }
 
@@ -331,7 +338,7 @@ object SessionBus {
         transform: (List<TranscriptLine>) -> Pair<List<TranscriptLine>, Int>,
         token: Long? = null
     ): Int = synchronized(startLock) {
-        if (token != null && token != sessionEpoch) return@synchronized 0
+        if (isStaleLocked(token)) return@synchronized 0
         var changed = 0
         _lines.update { current ->
             val (next, count) = transform(current)
@@ -342,13 +349,13 @@ object SessionBus {
     }
 
     fun clearLines(token: Long? = null) = synchronized(startLock) {
-        if (token != null && token != sessionEpoch) return@synchronized
+        if (isStaleLocked(token)) return@synchronized
         _lines.update { emptyList() }
         _interim.value = ""
     }
 
     fun replaceLast(id: Long, text: String, token: Long? = null) = synchronized(startLock) {
-        if (token != null && token != sessionEpoch) return@synchronized
+        if (isStaleLocked(token)) return@synchronized
         _lines.update { list -> list.map { if (it.id == id) it.copy(text = text) else it } }
     }
 }
