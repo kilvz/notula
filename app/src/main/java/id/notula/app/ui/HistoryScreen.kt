@@ -285,7 +285,9 @@ private fun SessionDetail(
                                 color = TextMid,
                                 fontSize = (prefs.fontSize.coerceIn(10f, 40f) * 0.8f).sp,
                                 fontFamily = Fonts.family(prefs.fontId),
+                                fontWeight = FontWeight(prefs.fontWeight.coerceIn(100, 900)),
                                 fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                letterSpacing = prefs.letterSpacing.coerceIn(-0.5f, 2.5f).sp,
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(Modifier.width(8.dp))
@@ -297,20 +299,24 @@ private fun SessionDetail(
                                     .background(TextLow.copy(alpha = 0.10f))
                                     .padding(horizontal = 7.dp, vertical = 2.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text(Fmt.duration(line.offsetMs), color = TextLow, fontSize = 9.5.sp)
+                            if (prefs.showTimestamps) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(Fmt.duration(line.offsetMs), color = TextLow, fontSize = 9.5.sp)
+                            }
                         }
                     } else {
                         Column(Modifier.fillMaxWidth()) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(Fmt.duration(line.offsetMs), color = TextLow, fontSize = 10.5.sp)
+                                if (prefs.showTimestamps) {
+                                    Text(Fmt.duration(line.offsetMs), color = TextLow, fontSize = 10.5.sp)
+                                }
                                 line.source?.let {
-                                    Spacer(Modifier.width(8.dp))
+                                    if (prefs.showTimestamps) Spacer(Modifier.width(8.dp))
                                     Text(it.label.ifBlank { UiText.microphone }, color = Mint, fontSize = 10.sp)
                                 }
                                 line.speaker?.let { spk ->
                                     Spacer(Modifier.width(8.dp))
-                                    SpeakerBadge(spk, line.speakerGender) { renameLine = line }
+                                    SpeakerBadge(spk, line.speakerGender, onClick = { renameLine = line })
                                 }
                             }
                             Spacer(Modifier.height(2.dp))
@@ -319,6 +325,8 @@ private fun SessionDetail(
                                 color = TextHigh,
                                 fontSize = prefs.fontSize.coerceIn(10f, 40f).sp,
                                 fontFamily = Fonts.family(prefs.fontId),
+                                fontWeight = FontWeight(prefs.fontWeight.coerceIn(100, 900)),
+                                letterSpacing = prefs.letterSpacing.coerceIn(-0.5f, 2.5f).sp,
                                 lineHeight = (prefs.fontSize.coerceIn(10f, 40f) * prefs.lineHeight.coerceIn(1f, 2f)).sp,
                                 modifier = Modifier.padding(bottom = 2.dp)
                             )

@@ -62,8 +62,10 @@ object SpeakerActions {
         if (oldId != null && owner != null && owner.id != oldId &&
             History.voices.byId(oldId) != null
         ) {
-            History.voices.rename(oldId, clean)
-            return History.voices.byName(clean) ?: owner
+            // Nama sudah milik profil lain: JANGAN gabung/hapus profil lama
+            // hanya karena satu baris dikoreksi. Baris ini saja dipindahkan
+            // ke pemilik nama; profil lama tetap utuh untuk baris lainnya.
+            return owner
         }
         return History.voices.save(oldId, clean, gender, emb)
     }
@@ -85,15 +87,23 @@ object SpeakerActions {
             if (decodeCache.containsKey(s)) decodeCache[s]
             else VoiceStore.decodeEmb(s).also { decodeCache[s] = it }
 
+        val reassignToOtherProfile = line.speakerProfileId != null &&
+            profile != null && profile.id != line.speakerProfileId
         var changed = 0
         val updated = lines.map { l ->
             val canPropagateByEmb =
                 l.speakerProfileId == null || l.speakerProfileId.startsWith("c")
-            val same = l.id == line.id ||
-                (line.speakerProfileId != null && l.speakerProfileId == line.speakerProfileId) ||
-                (profile != null &&
-                    (l.speakerProfileId == profile.id ||
-                        (canPropagateByEmb && VoiceStore.sameSpeaker(emb, decoded(l.speakerEmb)))))
+            val same = if (reassignToOtherProfile) {
+                // Koreksi satu baris ke profil terdaftar lain: jangan seret
+                // seluruh baris pembicara lama ke profil tujuan.
+                l.id == line.id
+            } else {
+                l.id == line.id ||
+                    (line.speakerProfileId != null && l.speakerProfileId == line.speakerProfileId) ||
+                    (profile != null &&
+                        (l.speakerProfileId == profile.id ||
+                            (canPropagateByEmb && VoiceStore.sameSpeaker(emb, decoded(l.speakerEmb)))))
+            }
             if (!same) l else {
                 val next = l.copy(
                     speaker = display,

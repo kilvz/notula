@@ -14,19 +14,24 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -36,6 +41,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -45,6 +51,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -52,8 +59,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -85,6 +94,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 import id.notula.app.core.UiStrings
 
 private inline fun <T> runCancellable(block: () -> T): T? = try {
@@ -96,6 +106,7 @@ private inline fun <T> runCancellable(block: () -> T): T? = try {
 }
 
 /** Dialog untuk mengganti/memberi nama pembicara pada satu baris transkrip. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SpeakerRenameDialog(
     initial: String,
@@ -104,8 +115,14 @@ fun SpeakerRenameDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
-    var name by remember(initial) { mutableStateOf(initial) }
+    val ctx = LocalContext.current
+    var name by remember { mutableStateOf(initial) }
     val profiles by History.voices.profiles.collectAsStateWithLifecycle()
+    val speakerModelInstalled by produceState<Boolean?>(initialValue = null) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { SpeakerModel.installed(ctx) }.getOrDefault(false)
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(UiStrings.s204) },
@@ -134,26 +151,41 @@ fun SpeakerRenameDialog(
                     Spacer(Modifier.height(10.dp))
                     Text(UiStrings.s239, color = TextMid, fontSize = 11.sp)
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         profiles.take(4).forEach { p ->
-                            Text(
-                                p.name,
-                                color = VioletSoft, fontSize = 11.sp,
-                                modifier = Modifier
+                            Box(
+                                Modifier
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(9.dp))
                                     .background(Violet.copy(alpha = 0.14f))
                                     .border(1.dp, Violet.copy(alpha = 0.4f), RoundedCornerShape(9.dp))
-                                    .clickable { name = p.name }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp)
-                            )
+                                    .clickable(role = Role.Button) { name = p.name }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    p.name,
+                                    color = VioletSoft, fontSize = 11.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
                 if (!hasVoiceSample) {
                     Spacer(Modifier.height(10.dp))
+                    val text = if (speakerModelInstalled == false) {
+                        UiStrings.s259 + UiStrings.s340
+                    } else if (UiStrings.isEnglish) {
+                        "This line's voice sample is too short to identify; only its text name changes."
+                    } else {
+                        "Sampel suara baris ini terlalu pendek untuk dikenali; hanya nama teksnya yang berubah."
+                    }
                     Text(
-                        UiStrings.s259 +
-                            UiStrings.s340,
+                        text,
                         color = Coral, fontSize = 10.5.sp, lineHeight = 15.sp
                     )
                 } else {
@@ -171,9 +203,9 @@ fun SpeakerRenameDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { if (name.isNotBlank()) onConfirm(name) },
+                onClick = { if (name.isNotBlank()) onConfirm(name.trim()) },
                 enabled = name.isNotBlank()
-            ) { Text(UiStrings.s279, color = VioletSoft) }
+            ) { Text(UiStrings.s279) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(UiStrings.s029) } },
         containerColor = Surface1
@@ -201,6 +233,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
     var pendingGender by remember { mutableStateOf<String?>(null) }
     var pendingName by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var deleteProfile by remember { mutableStateOf<VoiceProfile?>(null) }
 
     androidx.compose.runtime.LaunchedEffect(Unit) {
         installed = withContext(Dispatchers.IO) { SpeakerModel.installed(ctx) }
@@ -313,7 +346,13 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
         containerColor = Surface1,
         contentColor = TextHigh
     ) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
+        Column(
+            Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .imePadding()
+                .navigationBarsPadding()
+        ) {
             Text(UiStrings.s237, color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
             Text(
                 UiStrings.s064 +
@@ -329,7 +368,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         .clip(RoundedCornerShape(13.dp))
                         .background(Surface2)
                         .border(1.dp, Line, RoundedCornerShape(13.dp))
-                        .clickable(enabled = !progress.active) {
+                        .clickable(enabled = !progress.active, role = Role.Button) {
                             if (id.notula.app.core.SessionGuard.isBusy()) {
                                 Toast.makeText(ctx, UiStrings.s109, Toast.LENGTH_SHORT).show()
                             } else {
@@ -343,7 +382,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                     Spacer(Modifier.width(9.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            if (progress.active) UiText.downloadingModel((progress.fraction * 100).toInt())
+                            if (progress.active) UiText.downloadingModel((progress.fraction.coerceIn(0f, 1f) * 100).roundToInt())
                             else UiStrings.s325,
                             color = TextHigh, fontSize = 12.5.sp, fontWeight = FontWeight.Medium
                         )
@@ -359,6 +398,18 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                             modifier = Modifier.size(20.dp),
                             color = VioletSoft, trackColor = Surface3, strokeWidth = 2.dp
                         )
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Coral.copy(alpha = 0.12f))
+                                .clickable(role = Role.Button) { SpeakerModel.cancel() }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(UiStrings.s029, color = Coral, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -369,7 +420,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         .clip(RoundedCornerShape(13.dp))
                         .background(Mint.copy(alpha = 0.10f))
                         .border(1.dp, Mint.copy(alpha = 0.35f), RoundedCornerShape(13.dp))
-                        .clickable(enabled = !recording && !captureBusy) { startRecording() }
+                        .clickable(enabled = !recording && !captureBusy && !analyzing, role = Role.Button) { startRecording() }
                         .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -435,14 +486,14 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         Text(UiStrings.s362.format(it), color = TextLow, fontSize = 10.5.sp)
                     }
                     Spacer(Modifier.height(9.dp))
+                    val canSave = pendingName.isNotBlank() && !busy && !recording && !analyzing && !captureBusy
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            UiStrings.s279,
-                            color = Color(0xFF0B0B12), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
+                        Box(
+                            Modifier
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(11.dp))
-                                .background(Violet)
-                                .clickable(enabled = pendingName.isNotBlank() && !busy && !recording && !analyzing) {
+                                .background(if (canSave) Violet else Surface1)
+                                .clickable(enabled = canSave, role = Role.Button) {
                                     val emb = pendingEmb ?: return@clickable
                                     val name = pendingName
                                     busy = true
@@ -467,19 +518,33 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                                         ).show()
                                     }
                                 }
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
-                        Text(
-                            UiStrings.s320,
-                            color = if (busy || recording || analyzing || captureBusy) TextLow else TextMid, fontSize = 12.sp,
-                            modifier = Modifier
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                UiStrings.s279,
+                                color = if (canSave) Color(0xFF0B0B12) else TextLow,
+                                fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(Surface1)
-                                .clickable(enabled = !busy && !recording && !analyzing && !captureBusy) {
-                                    startRecording()
-                                }
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
+                                .clickable(
+                                    enabled = !busy && !recording && !analyzing && !captureBusy,
+                                    role = Role.Button
+                                ) { startRecording() }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                UiStrings.s320,
+                                color = if (busy || recording || analyzing || captureBusy) TextLow else TextMid,
+                                fontSize = 12.sp
+                            )
+                        }
                     }
                 }
             }
@@ -497,29 +562,45 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                     color = TextLow, fontSize = 11.sp, lineHeight = 16.sp
                 )
             } else {
-                LazyColumn(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 300.dp)
-                        .navigationBarsPadding()
-                ) {
-                    items(profiles, key = { it.id }) { p ->
-                        ProfileRow(p) {
-                            scope.launch {
-                                try {
-                                    History.voices.delete(p.id)
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (t: Throwable) {
-                                    Toast.makeText(ctx, UiStrings.s088, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
+                Column(Modifier.fillMaxWidth()) {
+                    profiles.forEach { p ->
+                        ProfileRow(p) { deleteProfile = p }
                     }
                 }
             }
             Spacer(Modifier.height(18.dp))
         }
+    }
+
+    deleteProfile?.let { p ->
+        AlertDialog(
+            onDismissRequest = { deleteProfile = null },
+            title = { Text(UiStrings.s099) },
+            text = {
+                Text(
+                    if (UiStrings.isEnglish) "Delete saved voice profile \"${p.name}\"?"
+                    else "Hapus profil suara \"${p.name}\"?"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteProfile = null
+                    scope.launch {
+                        try {
+                            History.voices.delete(p.id)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            Toast.makeText(ctx, UiStrings.s088, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }) { Text(UiStrings.s099, color = Coral) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteProfile = null }) { Text(UiStrings.s029) }
+            },
+            containerColor = Surface1
+        )
     }
 }
 
@@ -568,14 +649,13 @@ private fun ProfileRow(p: VoiceProfile, onDelete: () -> Unit) {
                 color = TextLow, fontSize = 10.5.sp
             )
         }
-        Icon(
-            Icons.Rounded.Close, UiStrings.s101,
-            tint = TextLow,
-            modifier = Modifier
-                .size(20.dp)
-                .clip(CircleShape)
-                .clickable { onDelete() }
-        )
+        IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+            Icon(
+                Icons.Rounded.Close, UiStrings.s101,
+                tint = TextLow,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 

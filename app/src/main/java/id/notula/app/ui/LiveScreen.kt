@@ -59,6 +59,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -528,7 +529,7 @@ fun LiveScreen(
                         Box(
                             Modifier
                                 .size(96.dp)
-                                .clickable { id.notula.app.stt.FileJob.cancel() },
+                                .clickable(role = Role.Button) { id.notula.app.stt.FileJob.cancel() },
                             contentAlignment = Alignment.Center
                         ) {
                             androidx.compose.material3.CircularProgressIndicator(

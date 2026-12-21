@@ -450,85 +450,88 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         }
         importingModel = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                withContext(NonCancellable) {
-                    runCatching {
-                        val dir = File(ctx.filesDir, "models").apply { mkdirs() }
-                        val stamp = System.currentTimeMillis()
-                        val tmp = File(dir, "custom-$stamp.bin.tmp")
-                        val target = File(dir, "custom-$stamp.bin")
-                        var committed = false
-                        try {
-                            val sourceSize = runCatching {
-                                ctx.contentResolver.query(
-                                    uri,
-                                    arrayOf(android.provider.OpenableColumns.SIZE),
-                                    null, null, null
-                                )?.use { c ->
-                                    val idx = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
-                                    if (idx >= 0 && c.moveToFirst() && !c.isNull(idx)) c.getLong(idx) else -1L
-                                } ?: -1L
-                            }.getOrDefault(-1L)
-                            val free = StatFs(dir.absolutePath).availableBytes
-                            if (sourceSize > 0 && free < sourceSize) {
-                                error(
-                                    if (UiStrings.isEnglish) "Not enough free storage for this model"
-                                    else "Ruang penyimpanan tidak cukup untuk model ini"
-                                )
-                            }
-                            val input = ctx.contentResolver.openInputStream(uri)
-                                ?: error(UiStrings.s087)
-                            input.use { stream ->
-                                // Baca 4 byte pertama dulu: tolak file non-model
-                                // sebelum menyalin seluruh isinya.
-                                val header = ByteArray(4)
-                                var got = 0
-                                while (got < 4) {
-                                    val n = stream.read(header, got, 4 - got)
-                                    if (n < 0) break
-                                    got += n
-                                }
-                                val magic = if (got == 4) String(header, Charsets.US_ASCII) else ""
-                                if (magic !in setOf("GGUF", "ggml", "lmgg", "ggjt", "tjgg",
-                                        "ggmf", "fmgg")) {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    withContext(NonCancellable) {
+                        runCatching {
+                            val dir = File(ctx.filesDir, "models").apply { mkdirs() }
+                            val stamp = System.currentTimeMillis()
+                            val tmp = File(dir, "custom-$stamp.bin.tmp")
+                            val target = File(dir, "custom-$stamp.bin")
+                            var committed = false
+                            try {
+                                val sourceSize = runCatching {
+                                    ctx.contentResolver.query(
+                                        uri,
+                                        arrayOf(android.provider.OpenableColumns.SIZE),
+                                        null, null, null
+                                    )?.use { c ->
+                                        val idx = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                                        if (idx >= 0 && c.moveToFirst() && !c.isNull(idx)) c.getLong(idx) else -1L
+                                    } ?: -1L
+                                }.getOrDefault(-1L)
+                                val free = StatFs(dir.absolutePath).availableBytes
+                                if (sourceSize > 0 && free < sourceSize) {
                                     error(
-                                        if (UiStrings.isEnglish) "Not a GGML/GGUF model file"
-                                        else "Bukan berkas model GGML/GGUF"
+                                        if (UiStrings.isEnglish) "Not enough free storage for this model"
+                                        else "Ruang penyimpanan tidak cukup untuk model ini"
                                     )
                                 }
-                                tmp.outputStream().use { out ->
-                                    out.write(header)
-                                    stream.copyTo(out, 256 * 1024)
+                                val input = ctx.contentResolver.openInputStream(uri)
+                                    ?: error(UiStrings.s087)
+                                input.use { stream ->
+                                    // Baca 4 byte pertama dulu: tolak file non-model
+                                    // sebelum menyalin seluruh isinya.
+                                    val header = ByteArray(4)
+                                    var got = 0
+                                    while (got < 4) {
+                                        val n = stream.read(header, got, 4 - got)
+                                        if (n < 0) break
+                                        got += n
+                                    }
+                                    val magic = if (got == 4) String(header, Charsets.US_ASCII) else ""
+                                    if (magic !in setOf("GGUF", "ggml", "lmgg", "ggjt", "tjgg",
+                                            "ggmf", "fmgg")) {
+                                        error(
+                                            if (UiStrings.isEnglish) "Not a GGML/GGUF model file"
+                                            else "Bukan berkas model GGML/GGUF"
+                                        )
+                                    }
+                                    tmp.outputStream().use { out ->
+                                        out.write(header)
+                                        stream.copyTo(out, 256 * 1024)
+                                    }
                                 }
-                            }
-                            if (tmp.length() < 1_000_000) error(UiStrings.s045)
-                            if (!tmp.renameTo(target)) error(UiStrings.s087)
-                            committed = true
-                            dir.listFiles()?.forEach { old ->
-                                if (old != target &&
-                                    (old.name.startsWith("custom-") &&
-                                        (old.name.endsWith(".bin") || old.name.endsWith(".bin.tmp")))
-                                ) {
-                                    old.delete()
+                                if (tmp.length() < 1_000_000) error(UiStrings.s045)
+                                if (!tmp.renameTo(target)) error(UiStrings.s087)
+                                committed = true
+                                dir.listFiles()?.forEach { old ->
+                                    if (old != target &&
+                                        (old.name.startsWith("custom-") &&
+                                            (old.name.endsWith(".bin") || old.name.endsWith(".bin.tmp")))
+                                    ) {
+                                        old.delete()
+                                    }
                                 }
+                                History.prefs.update {
+                                    it.copy(
+                                        customModelPath = target.absolutePath,
+                                        localModelId = "custom",
+                                        autoModel = false,
+                                        engine = Engine.LOCAL
+                                    )
+                                }
+                            } catch (e: Exception) {
+                                tmp.delete()
+                                if (!committed) target.delete()
+                                throw e
                             }
-                            History.prefs.update {
-                                it.copy(
-                                    customModelPath = target.absolutePath,
-                                    localModelId = "custom",
-                                    autoModel = false,
-                                    engine = Engine.LOCAL
-                                )
-                            }
-                        } catch (e: Exception) {
-                            tmp.delete()
-                            if (!committed) target.delete()
-                            throw e
                         }
                     }
                 }
+            } finally {
+                importingModel = false
             }
-            importingModel = false
             result.onSuccess { toast(UiStrings.s195) }
                 .onFailure { e ->
                     val detail = e.message?.takeIf { it.isNotBlank() }

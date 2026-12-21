@@ -4,6 +4,7 @@ import id.notula.app.core.UiText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -139,7 +140,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        UiStrings.s116,
+                        (if (prefs.overlayShowTime) "00:03  " else "") + UiStrings.s116,
                         color = Color(prefs.overlayTextColor),
                         fontSize = prefs.overlayFontSize.coerceIn(10f, 40f).sp,
                         fontFamily = Fonts.family(prefs.overlayFontId),
@@ -149,6 +150,16 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                         textAlign = if (prefs.overlayCenter) androidx.compose.ui.text.style.TextAlign.Center
                         else androidx.compose.ui.text.style.TextAlign.Start
                     )
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF6EE7C8).copy(alpha = prefs.overlayBubbleAlpha.coerceIn(0.15f, 1f))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Aa", color = Color(0xFF0B0B12), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -215,49 +226,52 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
             Spacer(Modifier.height(6.dp))
             Text(UiStrings.s333, color = TextMid, fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 swatches.forEach { (name, color) ->
                     val active = prefs.overlayTextColor == color
                     Box(
                         Modifier
-                            .semantics {
-                                contentDescription = name
-                                role = Role.RadioButton
-                            }
-                            .size(34.dp)
+                            .semantics { contentDescription = name }
+                            .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color(color))
-                            .border(
-                                if (active) 2.5.dp else 1.dp,
-                                if (active) VioletSoft else Line,
-                                CircleShape
-                            )
-                            .clickable { History.prefs.update { it.copy(overlayTextColor = color) } }
-                    )
+                            .selectable(selected = active, role = Role.RadioButton) {
+                                History.prefs.update { it.copy(overlayTextColor = color) }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(color))
+                                .border(
+                                    if (active) 2.5.dp else 1.dp,
+                                    if (active) VioletSoft else Line,
+                                    CircleShape
+                                )
+                        )
+                    }
                 }
             }
 
             Spacer(Modifier.height(12.dp))
             Text(UiStrings.s332, color = TextMid, fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 bgSwatches.forEach { (name, color) ->
                     val active = prefs.overlayBgColor == color
                     Box(
                         Modifier
-                            .semantics {
-                                contentDescription = name
-                                role = Role.RadioButton
-                            }
-                            .size(30.dp)
+                            .semantics { contentDescription = name }
+                            .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color(color))
-                            .border(
-                                if (active) 2.5.dp else 1.dp,
-                                if (active) VioletSoft else Line,
-                                CircleShape
-                            )
-                            .clickable {
+                            .selectable(selected = active, role = Role.RadioButton) {
                                 History.prefs.update {
                                     it.copy(
                                         overlayBgColor = color,
@@ -272,8 +286,21 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                                         }
                                     )
                                 }
-                            }
-                    )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color(color))
+                                .border(
+                                    if (active) 2.5.dp else 1.dp,
+                                    if (active) VioletSoft else Line,
+                                    CircleShape
+                                )
+                        )
+                    }
                 }
             }
 

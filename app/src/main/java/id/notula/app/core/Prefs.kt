@@ -12,8 +12,18 @@ class PrefsStore(context: Context) {
 
     init {
         // migrasi: paksa "selalu terjemahkan" aktif sekali untuk pengguna lama
-        if (sp.getInt("prefs_version", 0) < 2) {
+        val ver = sp.getInt("prefs_version", 0)
+        if (ver < 2) {
             sp.edit().putBoolean("translate_always", true).putInt("prefs_version", 2).apply()
+        }
+        if (ver < 3) {
+            // Overlay posisi default lama 0 tidak bisa dibedakan dari tepi
+            // layar 0; gunakan sentinel -1 untuk "belum diatur".
+            sp.edit().apply {
+                if (sp.getInt("overlay_x", -1) == 0) putInt("overlay_x", -1)
+                if (sp.getInt("overlay_y", -1) == 0) putInt("overlay_y", -1)
+                putInt("prefs_version", 3)
+            }.apply()
         }
     }
 
@@ -89,8 +99,8 @@ class PrefsStore(context: Context) {
             overlayLines = sp.getInt("overlay_lines", 3),
             overlayCenter = sp.getBoolean("overlay_center", false),
             overlayShowTime = sp.getBoolean("overlay_show_time", false),
-            overlayX = sp.getInt("overlay_x", 0),
-            overlayY = sp.getInt("overlay_y", 0),
+            overlayX = sp.getInt("overlay_x", -1),
+            overlayY = sp.getInt("overlay_y", -1),
             overlayPanelY = sp.getInt("overlay_panel_y", 0),
             overlayWidth = sp.getInt("overlay_width", 0),
             overlayHeight = sp.getInt("overlay_height", 0),

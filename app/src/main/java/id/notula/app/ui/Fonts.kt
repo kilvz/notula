@@ -95,6 +95,5 @@ object Fonts {
         else -> null
     }
 
-    @Composable
     fun titleOf(id: String): String = choices.firstOrNull { it.id == id }?.title ?: UiStrings.s280
 }

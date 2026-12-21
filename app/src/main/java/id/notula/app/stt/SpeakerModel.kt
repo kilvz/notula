@@ -88,7 +88,7 @@ object SpeakerModel {
         synchronized(lock) {
             val prev = job
             if (prev?.isActive == true && _progress.value.active) return
-            if (SessionGuard.isBusy()) {
+            if (SessionGuard.isBusy() && (prev?.isActive != true)) {
                 _progress.value = Progress(active = false, error = UiStrings.s366)
                 return
             }
@@ -98,7 +98,16 @@ object SpeakerModel {
                 // Unduhan lama yang sedang dibatalkan harus benar-benar berhenti
                 // dulu (blocking I/O) sebelum run baru menyentuh .part yang sama.
                 runCatching { prev?.join() }
-                if (gen == generation.get()) run(appCtx, gen)
+                if (gen != generation.get()) return@launch
+                if (!SessionGuard.tryEnterLocal()) {
+                    emit(gen, Progress(active = false, error = UiStrings.s366))
+                    return@launch
+                }
+                try {
+                    run(appCtx, gen)
+                } finally {
+                    SessionGuard.exitLocal()
+                }
             }
         }
     }

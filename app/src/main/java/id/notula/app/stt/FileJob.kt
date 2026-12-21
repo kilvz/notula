@@ -134,7 +134,7 @@ object FileJob {
                             enh = runCatching { SpeechEnhancer(prefs.denoiseModel, handle.paths) }.getOrNull()
                             checkCancelled()
                             if (enh?.available == true) {
-                                runCatching { enh.process(pcm) }.getOrNull()
+                                enhanceChunked(enh, pcm)
                                     ?.takeIf { it.isNotEmpty() }
                                     ?.let { workPcm = it }
                             }
@@ -255,6 +255,36 @@ object FileJob {
                 job = null
             }
         }
+    }
+
+    /** Proses denoise per 20 detik agar pembatalan terasa tanpa menunggu 1 jam. */
+    private suspend fun enhanceChunked(enh: SpeechEnhancer, pcm: ShortArray): ShortArray? {
+        val chunkSize = 16000 * 20
+        if (pcm.size <= chunkSize) {
+            checkCancelled()
+            return runCatching { enh.process(pcm) }.getOrNull()
+        }
+        val parts = ArrayList<ShortArray>()
+        var total = 0
+        var i = 0
+        while (i < pcm.size) {
+            checkCancelled()
+            val end = minOf(i + chunkSize, pcm.size)
+            val part = runCatching { enh.process(pcm.copyOfRange(i, end)) }.getOrNull()
+                ?: return null
+            if (part.isNotEmpty()) {
+                parts += part
+                total += part.size
+            }
+            i = end
+        }
+        val out = ShortArray(total)
+        var off = 0
+        for (p in parts) {
+            System.arraycopy(p, 0, out, off, p.size)
+            off += p.size
+        }
+        return out
     }
 
     /**

@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,16 +42,20 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.content.Intent
+import android.os.Build
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +86,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.roundToInt
 import id.notula.app.core.UiStrings
 
 /**
@@ -225,8 +231,15 @@ fun LocalModelsCard(
     }
     val safFolderName = uiState.safFolderName
 
-    val recommended = remember(ctx) { LocalModels.recommended(ctx) }
-    val profile = remember(ctx) { id.notula.app.core.DeviceDetect.profile(ctx) }
+    val recommended by produceState(
+        initialValue = LocalModels.byId("base") ?: LocalModels.ALL.first(),
+        ctx
+    ) {
+        value = withContext(Dispatchers.IO) { LocalModels.recommended(ctx) }
+    }
+    val profile by produceState<id.notula.app.core.DeviceProfile?>(initialValue = null, ctx) {
+        value = withContext(Dispatchers.IO) { id.notula.app.core.DeviceDetect.profile(ctx) }
+    }
 
     SectionCard(
         title = UiStrings.s160,
@@ -255,8 +268,8 @@ fun LocalModelsCard(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(UiStrings.s223, color = TextHigh, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                Text(profile.summary(), color = TextLow, fontSize = 10.sp, lineHeight = 14.sp)
-                Text(profile.reason(), color = Mint, fontSize = 10.sp)
+                Text(profile?.summary().orEmpty(), color = TextLow, fontSize = 10.sp, lineHeight = 14.sp)
+                Text(profile?.reason().orEmpty(), color = Mint, fontSize = 10.sp)
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -285,7 +298,7 @@ fun LocalModelsCard(
                     fontSize = 10.sp
                 )
             }
-            if (!publicStorage && !BuildConfig.PLAY) {
+            if (!publicStorage && !BuildConfig.PLAY && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 Text(
                     UiStrings.s124,
                     color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
@@ -394,7 +407,7 @@ fun LocalModelsCard(
             Column(Modifier.weight(1f)) {
                 Text(UiText.autoDownloadTitle, color = TextHigh, fontSize = 13.sp)
                 Text(
-                    UiText.recommendedModel(recommended.title, recommended.sizeMb, profile.tierLabel),
+                    UiText.recommendedModel(recommended.title, recommended.sizeMb, profile?.tierLabel ?: "—"),
                     color = TextLow, fontSize = 10.5.sp
                 )
             }
@@ -464,8 +477,11 @@ fun LocalModelsCard(
             val modelState = uiState.models[m.id] ?: LocalModelUiState()
             val installed = modelState.installed
             val downloading = progress.active && progress.modelId == m.id
+            val effectiveLocalId = if (prefs.autoModel) {
+                prefs.bestModelId?.takeIf { it.isNotBlank() } ?: prefs.localModelId
+            } else prefs.localModelId
             val selected = installed && prefs.engine == Engine.LOCAL &&
-                prefs.localModelId == m.id && !prefs.autoModel
+                effectiveLocalId == m.id
             val corrupt = prefs.corruptModels.contains(m.id)
             val verified = prefs.verifiedModels.contains(m.id)
             val partial = modelState.partial && !downloading
@@ -559,7 +575,7 @@ fun LocalModelsCard(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "${(progress.fraction * 100).toInt()}% · ${mbText(progress.downloaded)} MB",
+                            "${(progress.fraction * 100).roundToInt()}% · ${mbText(progress.downloaded)} MB",
                             color = VioletSoft, fontSize = 10.5.sp
                         )
                     }
@@ -646,7 +662,14 @@ fun LocalModelsCard(
                 modifier = Modifier.size(36.dp)
             )
             Spacer(Modifier.width(2.dp))
-            Column(Modifier.weight(1f).padding(vertical = 3.dp)) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clickable(enabled = qwenInstalled) {
+                        guarded { History.prefs.update { it.copy(engine = Engine.QWEN) } }
+                    }
+                    .padding(vertical = 3.dp)
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Qwen3-ASR", color = if (qwenInstalled) TextHigh else TextMid, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.width(6.dp))
@@ -690,7 +713,7 @@ fun LocalModelsCard(
             Spacer(Modifier.width(12.dp))
             when {
                 qwen.active -> Text(
-                    "${(qwen.fraction * 100).toInt()}%",
+                    "${(qwen.fraction * 100).roundToInt()}%",
                     color = Amber, fontSize = 11.5.sp
                 )
                 qwenCorrupt -> Text(
@@ -912,13 +935,13 @@ private fun StorageChoiceRow(
                 if (selected) Violet.copy(alpha = 0.5f) else Line.copy(alpha = 0.5f),
                 RoundedCornerShape(12.dp)
             )
-            .clickable { onClick() }
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         RadioButton(
             selected = selected,
-            onClick = onClick,
+            onClick = null,
             colors = RadioButtonDefaults.colors(
                 selectedColor = if (selected) VioletSoft else TextLow
             )

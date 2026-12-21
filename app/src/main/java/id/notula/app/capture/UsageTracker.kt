@@ -116,6 +116,7 @@ object UsageTracker {
         }.getOrDefault(pkg)
         val app = SourceApp(pkg, label)
         cached.set(app)
+        Tracker.setForeground(app)
         return app
     }
 }

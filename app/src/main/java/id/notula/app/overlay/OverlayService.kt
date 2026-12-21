@@ -438,8 +438,8 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = if (prefs.overlayX > 0) prefs.overlayX else dp(12)
-            y = if (prefs.overlayY > 0) prefs.overlayY else dp(180)
+            x = if (prefs.overlayX >= 0) prefs.overlayX else dp(12)
+            y = if (prefs.overlayY >= 0) prefs.overlayY else dp(180)
         }
         params = p
         clampPosition(p)

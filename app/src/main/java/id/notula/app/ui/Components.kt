@@ -255,8 +255,8 @@ fun Waveform(active: Boolean, modifier: Modifier = Modifier, color: Color = Mint
                 // Saat ada suara: tinggi bar mengikuti level potongan audio itu.
                 val lvl = ((shown[i] - 0.025f) / 0.975f).coerceIn(0f, 1f)
                 val sound = (0.22f + 1.05f * kotlin.math.sqrt(lvl)) * (0.45f + 0.55f * seed)
-                val target = maxOf(idle, sound).coerceAtMost(1.18f)
-                val h = (target * maxH).coerceAtLeast(5f)
+                val target = maxOf(idle, sound).coerceAtMost(1f)
+                val h = (target * maxH).coerceAtLeast(5f).coerceAtMost(size.height)
                 drawRoundRect(
                     color = color.copy(alpha = (0.34f + 0.55f * lvl + 0.20f * seed).coerceIn(0f, 1f)),
                     topLeft = Offset(i * (barWidth + gap), midY - h / 2),
@@ -306,7 +306,7 @@ fun RecordButton(recording: Boolean, busy: Boolean = false, onClick: () -> Unit)
             .background(
                 Brush.linearGradient(
                     listOf(
-                        ring.copy(alpha = if (recording) glow else 0.55f),
+                        ring.copy(alpha = if (recording || busy) glow else 0.55f),
                         Mint.copy(alpha = 0.35f)
                     )
                 )
@@ -383,9 +383,14 @@ fun ModeChips(selected: CaptureMode, enabled: Boolean = true, onSelect: (Capture
 }
 
 @Composable
-fun SourceBadge(text: String, icon: ImageBitmap? = null, color: Color = Mint) {
+fun SourceBadge(
+    text: String,
+    icon: ImageBitmap? = null,
+    color: Color = Mint,
+    modifier: Modifier = Modifier
+) {
     Row(
-        Modifier
+        modifier
             .clip(RoundedCornerShape(50))
             .background(color.copy(alpha = 0.10f))
             .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -406,24 +411,34 @@ fun SourceBadge(text: String, icon: ImageBitmap? = null, color: Color = Mint) {
 fun SpeakerBadge(
     name: String,
     gender: String? = null,
-    onClick: (() -> Unit)? = null
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
 ) {
     val color = when (gender?.uppercase()) {
         "W" -> VioletSoft
         "M" -> Mint
         else -> TextMid
     }
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(50))
-            .background(color.copy(alpha = 0.10f))
-            .then(if (onClick != null) Modifier.heightIn(min = 40.dp).clickable(role = Role.Button) { onClick() } else Modifier)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Box(
+        modifier
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(role = Role.Button) { onClick() }
+                } else Modifier
+            ),
+        contentAlignment = Alignment.CenterStart
     ) {
-        Icon(Icons.Rounded.Person, null, tint = color, modifier = Modifier.size(11.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(name, color = color, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(color.copy(alpha = 0.10f))
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.Person, null, tint = color, modifier = Modifier.size(11.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(name, color = color, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -432,7 +447,6 @@ fun TranscriptRow(
     line: TranscriptLine,
     prefs: Prefs,
     appIcon: ImageBitmap? = null,
-    isLast: Boolean = false,
     onSpeakerClick: (() -> Unit)? = null
 ) {
     if (line.isSound) {
@@ -452,25 +466,21 @@ fun TranscriptRow(
                 fontStyle = FontStyle.Italic,
                 letterSpacing = prefs.letterSpacing.coerceIn(-0.5f, 2.5f).sp
             )
-            Spacer(Modifier.width(8.dp))
-            Text(Fmt.duration(line.offsetMs), color = TextLow, fontSize = 9.sp)
+            if (prefs.showTimestamps) {
+                Spacer(Modifier.width(8.dp))
+                Text(Fmt.duration(line.offsetMs), color = TextLow, fontSize = 9.sp)
+            }
         }
         return
     }
-    AnimatedVisibility(
-        visibleState = remember(line.id) {
-            MutableTransitionState(false).apply { targetState = true }
-        },
-        enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 3 }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Surface1.copy(alpha = 0.55f))
+            .border(1.dp, Line.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(Surface1.copy(alpha = 0.55f))
-                .border(1.dp, Line.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                .padding(horizontal = 14.dp, vertical = 12.dp)
-        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (prefs.showTimestamps) {
                     Text(
@@ -485,12 +495,16 @@ fun TranscriptRow(
                     SourceBadge(
                         text = src.label.ifBlank { UiText.microphone },
                         icon = appIcon,
-                        color = if (src.pkg.isBlank()) VioletSoft else Mint
+                        color = if (src.pkg.isBlank()) VioletSoft else Mint,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Spacer(Modifier.width(6.dp))
                 }
                 line.speaker?.let { spk ->
-                    SpeakerBadge(spk, line.speakerGender, onSpeakerClick)
+                    SpeakerBadge(
+                        spk, line.speakerGender, onSpeakerClick,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
                     Spacer(Modifier.width(6.dp))
                 }
                 Spacer(Modifier.weight(1f))
@@ -512,7 +526,6 @@ fun TranscriptRow(
                 lineHeight = (prefs.fontSize.coerceIn(10f, 40f) * prefs.lineHeight.coerceIn(1f, 2f)).sp
             )
         }
-    }
 }
 
 @Composable

@@ -33,7 +33,8 @@ object Translator {
             .build()
     )
 
-    private val cache = ConcurrentHashMap<String, com.google.mlkit.nl.translate.Translator>()
+    private val cache = LinkedHashMap<String, com.google.mlkit.nl.translate.Translator>()
+    private const val CACHE_LIMIT = 6
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -57,10 +58,33 @@ object Translator {
     }
 
     /** Tutup semua client ML Kit yang di-cache (mis. saat aplikasi keluar). */
-    @Synchronized
     fun close() {
-        cache.values.forEach { runCatching { it.close() } }
-        cache.clear()
+        synchronized(cache) {
+            cache.values.forEach { runCatching { it.close() } }
+            cache.clear()
+        }
+    }
+
+    private fun cachedTranslator(
+        key: String,
+        source: String,
+        target: String
+    ): com.google.mlkit.nl.translate.Translator = synchronized(cache) {
+        cache[key]?.let { return it }
+        if (cache.size >= CACHE_LIMIT) {
+            val oldest = cache.entries.iterator()
+            if (oldest.hasNext()) {
+                val e = oldest.next()
+                oldest.remove()
+                runCatching { e.value.close() }
+            }
+        }
+        Translation.getClient(
+            TranslatorOptions.Builder()
+                .setSourceLanguage(source)
+                .setTargetLanguage(target)
+                .build()
+        ).also { cache[key] = it }
     }
 
     fun needsTranslation(text: String, prefs: Prefs): Boolean {
@@ -92,8 +116,42 @@ object Translator {
         }
     }
 
+    /** Pecah teks panjang untuk GET agar tidak kena HTTP 414 URI Too Long. */
+    private fun splitForGet(text: String): List<String> {
+        if (text.length <= 200) return listOf(text)
+        val out = ArrayList<String>()
+        val sb = StringBuilder()
+        fun flush() {
+            if (sb.isNotEmpty()) {
+                out += sb.toString()
+                sb.clear()
+            }
+        }
+        for (ch in text) {
+            if (sb.length >= 200) flush()
+            sb.append(ch)
+            if (ch == '.' || ch == '!' || ch == '?' || ch == '\n' || ch == '。' || ch == '！' || ch == '？') {
+                flush()
+            }
+        }
+        flush()
+        return out
+    }
+
     /** Google Translate gratis (tanpa API key); butuh internet. */
     private suspend fun googleTranslate(text: String, targetCode: String): String? =
+        withContext(Dispatchers.IO) {
+            val chunks = splitForGet(text)
+            if (chunks.size == 1) return@withContext googleTranslateChunk(text, targetCode)
+            val out = ArrayList<String>(chunks.size)
+            for (c in chunks) {
+                val part = googleTranslateChunk(c, targetCode) ?: return@withContext null
+                out += part
+            }
+            out.joinToString(" ").trim().takeIf { it.isNotBlank() }
+        }
+
+    private suspend fun googleTranslateChunk(text: String, targetCode: String): String? =
         withContext(Dispatchers.IO) {
             try {
                 val tl = URLEncoder.encode(targetCode.trim(), "UTF-8")
@@ -129,21 +187,16 @@ object Translator {
     private suspend fun translateOnDevice(text: String, targetCode: String): String? {
         val target = TranslateLanguage.fromLanguageTag(targetCode) ?: return null
         // Prioritaskan aksara yang khas (kana/hangul/thai/ibrani); untuk
-        // aksara bersama (Cyrillic/Arabic/Devanagari/Han) pakai ML Kit ID.
+        // aksara bersama (Cyrillic/Arabic/Devanagari/Han) pakai ML Kit ID,
+        // dengan heuristik aksara hanya sebagai cadangan bila ML Kit gagal.
         val scriptTag = guessScriptLanguage(text)
-        val sourceTag = scriptTag ?: detectLanguage(text) ?: return null
+        val detected = detectLanguage(text)
+        val sourceTag = scriptTag ?: detected ?: fallbackScriptLanguage(text) ?: return null
         val source = TranslateLanguage.fromLanguageTag(sourceTag) ?: return null
         if (source == target) return text
 
         val key = "$source>$target"
-        val translator = cache.computeIfAbsent(key) {
-            Translation.getClient(
-                TranslatorOptions.Builder()
-                    .setSourceLanguage(source)
-                    .setTargetLanguage(target)
-                    .build()
-            )
-        }
+        val translator = cachedTranslator(key, source, target)
         // Unduh model sekali saja; setelah itu berjalan offline.
         val conditions = com.google.mlkit.common.model.DownloadConditions.Builder().build()
         translator.downloadModelIfNeeded(conditions).await()
@@ -172,6 +225,28 @@ object Translator {
         if (hasHebrew) return "he"
         // Aksara Han saja, atau aksara bersama lain: biarkan ML Kit mendeteksi.
         return null
+    }
+
+    private fun fallbackScriptLanguage(text: String): String? {
+        var cyrillic = false
+        var arabic = false
+        var devanagari = false
+        var han = false
+        for (ch in text) {
+            when (ch.code) {
+                in 0x0400..0x04FF -> cyrillic = true
+                in 0x0600..0x06FF -> arabic = true
+                in 0x0900..0x097F -> devanagari = true
+                in 0x4E00..0x9FFF, in 0x3400..0x4DBF -> han = true
+            }
+        }
+        return when {
+            cyrillic -> "ru"
+            arabic -> "ar"
+            devanagari -> "hi"
+            han -> "zh"
+            else -> null
+        }
     }
 
     private suspend fun detectLanguage(text: String): String? {

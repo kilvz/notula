@@ -9,9 +9,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -36,6 +38,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -53,7 +56,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.notula.app.core.History
@@ -108,7 +113,13 @@ suspend fun loadInstalledApps(context: android.content.Context): List<InstalledA
             emptyList()
         } else {
             runCatching {
-                pm.getInstalledApplications(PackageManager.GET_META_DATA).map { it.packageName }
+                val infos = if (Build.VERSION.SDK_INT >= 33) {
+                    pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getInstalledApplications(0)
+                }
+                infos.map { it.packageName }
             }.getOrDefault(emptyList())
         }
 
@@ -120,11 +131,16 @@ suspend fun loadInstalledApps(context: android.content.Context): List<InstalledA
 
         val apps = packages.mapNotNull { pkg ->
             runCatching {
-                val info = pm.getApplicationInfo(pkg, 0)
+                val info = if (Build.VERSION.SDK_INT >= 33) {
+                    pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getApplicationInfo(pkg, 0)
+                }
                 val label = pm.getApplicationLabel(info).toString()
                 InstalledApp(pkg, label.ifBlank { pkg })
             }.getOrNull()
-        }.sortedBy { it.label.lowercase() }
+        }.sortedBy { it.label.lowercase(Locale.getDefault()) }
 
         apps
     }
@@ -133,15 +149,17 @@ suspend fun loadInstalledApps(context: android.content.Context): List<InstalledA
 @Composable
 fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
+    val appCtx = remember(ctx) { ctx.applicationContext }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val apps by produceState<List<InstalledApp>?>(initialValue = null) {
-        value = loadInstalledApps(ctx)
+        value = loadInstalledApps(appCtx)
     }
     var query by remember { mutableStateOf("") }
     val filtered = remember(apps, query) {
         val list = apps ?: emptyList()
-        if (query.isBlank()) list
-        else list.filter { it.label.contains(query, true) || it.pkg.contains(query, true) }
+        val q = query.trim()
+        if (q.isEmpty()) list
+        else list.filter { it.label.contains(q, true) || it.pkg.contains(q, true) }
     }
 
     ModalBottomSheet(
@@ -150,7 +168,11 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
         containerColor = Surface1,
         contentColor = TextHigh
     ) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
+        Column(
+            Modifier
+                .padding(horizontal = 16.dp)
+                .navigationBarsPadding()
+        ) {
             Text(UiStrings.s286, color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
             Text(
                 UiStrings.s228,
@@ -179,20 +201,24 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
                     color = VioletSoft, fontSize = 12.sp, modifier = Modifier.weight(1f)
                 )
                 if (prefs.selectedApps.isNotEmpty()) {
-                    Text(
-                        UiStrings.s047,
-                        color = TextMid, fontSize = 12.sp,
-                        modifier = Modifier.clickable {
-                            History.prefs.update { it.copy(selectedApps = emptySet()) }
-                        }
-                    )
+                    Box(
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(role = Role.Button) {
+                                History.prefs.update { it.copy(selectedApps = emptySet()) }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(UiStrings.s047, color = TextMid, fontSize = 12.sp)
+                    }
                 }
             }
             LazyColumn(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(max = 420.dp)
-                    .navigationBarsPadding()
             ) {
                 if (apps == null) {
                     item {
@@ -228,7 +254,7 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
                         if (value == null) {
                             value = withContext(Dispatchers.IO) {
                                 runCatching {
-                                    ctx.packageManager.getApplicationIcon(app.pkg)
+                                    appCtx.packageManager.getApplicationIcon(app.pkg)
                                         .toImageBitmap(96)
                                 }.getOrNull()?.also { appIconCache.put(app.pkg, it) }
                             }
@@ -239,12 +265,12 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
                             .fillMaxWidth()
                             .padding(vertical = 3.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable {
+                            .toggleable(value = selected, role = Role.Checkbox) { checked ->
                                 History.prefs.update {
                                     it.copy(
-                                        selectedApps = if (app.pkg in it.selectedApps)
-                                            it.selectedApps - app.pkg
-                                        else it.selectedApps + app.pkg
+                                        selectedApps = if (checked)
+                                            it.selectedApps + app.pkg
+                                        else it.selectedApps - app.pkg
                                     )
                                 }
                             }
@@ -262,8 +288,14 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
                         }
                         Spacer(Modifier.width(11.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(app.label, color = TextHigh, fontSize = 13.sp, maxLines = 1)
-                            Text(app.pkg, color = TextLow, fontSize = 10.sp, maxLines = 1)
+                            Text(
+                                app.label, color = TextHigh, fontSize = 13.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                app.pkg, color = TextLow, fontSize = 10.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Box(
                             Modifier
@@ -273,7 +305,7 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
                                 .border(1.5.dp, if (selected) Mint else Line, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (selected) Icon(Icons.Rounded.Check, null, tint = Color(0xFF06251E), modifier = Modifier.size(14.dp))
+                            if (selected) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.onSecondary, modifier = Modifier.size(14.dp))
                         }
                     }
                 }
@@ -318,57 +350,61 @@ fun FontSheet(prefs: Prefs, onDismiss: () -> Unit) {
                     .border(1.dp, Line.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
                     .padding(16.dp)
             ) {
+                val previewSize = prefs.fontSize.coerceIn(10f, 40f)
                 Text(
                     UiStrings.s097,
                     color = TextHigh,
-                    fontSize = prefs.fontSize.sp,
+                    fontSize = previewSize.sp,
                     fontFamily = Fonts.family(prefs.fontId),
                     fontWeight = FontWeight(prefs.fontWeight.coerceIn(100, 900)),
-                    letterSpacing = prefs.letterSpacing.sp,
-                    lineHeight = (prefs.fontSize * prefs.lineHeight).sp
+                    letterSpacing = prefs.letterSpacing.coerceIn(-0.5f, 2.5f).sp,
+                    lineHeight = (previewSize * prefs.lineHeight.coerceIn(1f, 2f)).sp
                 )
             }
 
             Spacer(Modifier.height(14.dp))
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val itemWidth = ((maxWidth - 10.dp) / 2).coerceAtLeast(0.dp)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    maxItemsInEachRow = 2
-                ) {
-                Fonts.choices.forEach { font ->
-                    val active = prefs.fontId == font.id
-                    Column(
-                        Modifier
-                            .width(itemWidth)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (active) Violet.copy(alpha = 0.16f) else Surface2.copy(alpha = 0.6f))
-                            .border(
-                                1.5.dp,
-                                if (active) Violet.copy(alpha = 0.7f) else Line.copy(alpha = 0.6f),
-                                RoundedCornerShape(14.dp)
-                            )
-                            .clickable { History.prefs.update { it.copy(fontId = font.id) } }
-                            .padding(12.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Fonts.choices.chunked(2).forEach { row ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            "Aa Bb",
-                            color = TextHigh,
-                            fontSize = 18.sp,
-                            fontFamily = Fonts.family(font.id)
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            font.title,
-                            color = if (active) VioletSoft else TextMid,
-                            fontSize = 11.sp,
-                            fontFamily = Fonts.family(font.id),
-                            maxLines = 1
-                        )
+                        row.forEach { font ->
+                            val active = prefs.fontId == font.id
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (active) Violet.copy(alpha = 0.16f) else Surface2.copy(alpha = 0.6f))
+                                    .border(
+                                        1.5.dp,
+                                        if (active) Violet.copy(alpha = 0.7f) else Line.copy(alpha = 0.6f),
+                                        RoundedCornerShape(14.dp)
+                                    )
+                                    .selectable(selected = active, role = Role.RadioButton) {
+                                        History.prefs.update { it.copy(fontId = font.id) }
+                                    }
+                                    .padding(12.dp)
+                            ) {
+                                Text(
+                                    "Aa Bb",
+                                    color = TextHigh,
+                                    fontSize = 18.sp,
+                                    fontFamily = Fonts.family(font.id)
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    font.title,
+                                    color = if (active) VioletSoft else TextMid,
+                                    fontSize = 11.sp,
+                                    fontFamily = Fonts.family(font.id),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
-                }
                 }
             }
 
@@ -384,19 +420,19 @@ fun FontSheet(prefs: Prefs, onDismiss: () -> Unit) {
                 value = prefs.fontWeight.toFloat(),
                 range = 300f..700f,
                 valueText = "${prefs.fontWeight}"
-            ) { v -> History.prefs.update { it.copy(fontWeight = ((v / 50f).roundToInt() * 50).coerceIn(300, 700)) } }
+            ) { v -> History.prefs.update { it.copy(fontWeight = ((v / 100f).roundToInt() * 100).coerceIn(300, 700)) } }
             SliderRow(
                 label = UiStrings.s128,
                 value = prefs.letterSpacing,
                 range = -0.5f..2.5f,
                 valueText = String.format(Locale.US, "%.1f", prefs.letterSpacing)
-            ) { v -> History.prefs.update { it.copy(letterSpacing = v) } }
+            ) { v -> History.prefs.update { it.copy(letterSpacing = (v * 10f).roundToInt() / 10f) } }
             SliderRow(
                 label = UiStrings.s305,
                 value = prefs.lineHeight,
                 range = 1.0f..2.0f,
                 valueText = String.format(Locale.US, "%.2f", prefs.lineHeight)
-            ) { v -> History.prefs.update { it.copy(lineHeight = v) } }
+            ) { v -> History.prefs.update { it.copy(lineHeight = (v * 100f).roundToInt() / 100f) } }
             Spacer(Modifier.height(20.dp))
             Spacer(Modifier.navigationBarsPadding())
         }

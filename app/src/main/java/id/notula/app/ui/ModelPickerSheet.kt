@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -106,7 +107,11 @@ fun ModelPickerSheet(
         containerColor = Surface1,
         contentColor = TextHigh
     ) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
+        Column(
+            Modifier
+                .padding(horizontal = 16.dp)
+                .imePadding()
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(UiStrings.s231, color = TextHigh, fontSize = 19.sp, fontWeight = FontWeight.Bold)
@@ -176,54 +181,56 @@ fun ModelPickerSheet(
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
-                    DividerLine()
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = manual,
-                        onValueChange = { manual = it },
-                        label = { Text(UiStrings.s013, fontSize = 11.5.sp) },
-                        placeholder = { Text(current.ifBlank { engine.defaultModel.ifBlank { UiStrings.s013 } }, fontSize = 12.sp) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.None,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(onDone = {
-                            if (manual.isNotBlank()) {
-                                onSelect(manual.trim())
-                                onDismiss()
-                            }
-                        }),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(13.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Violet,
-                            unfocusedBorderColor = Line,
-                            focusedContainerColor = Surface2,
-                            unfocusedContainerColor = Surface2
-                        ),
-                        trailingIcon = {
-                            if (manual.isNotBlank()) {
-                                Text(
-                                    UiStrings.s214,
-                                    color = Mint,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .clickable {
-                                            onSelect(manual.trim())
-                                            onDismiss()
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 14.dp)
-                                )
-                            }
-                        }
-                    )
-                    Spacer(Modifier.height(24.dp))
-                    Spacer(Modifier.navigationBarsPadding())
+
                 }
             }
+
+            Spacer(Modifier.height(12.dp))
+            DividerLine()
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = manual,
+                onValueChange = { manual = it },
+                label = { Text(UiStrings.s013, fontSize = 11.5.sp) },
+                placeholder = { Text(current.ifBlank { engine.defaultModel.ifBlank { UiStrings.s013 } }, fontSize = 12.sp) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = {
+                    if (manual.isNotBlank()) {
+                        onSelect(manual.trim())
+                        onDismiss()
+                    }
+                }),
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(13.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Violet,
+                    unfocusedBorderColor = Line,
+                    focusedContainerColor = Surface2,
+                    unfocusedContainerColor = Surface2
+                ),
+                trailingIcon = {
+                    if (manual.isNotBlank()) {
+                        Text(
+                            UiStrings.s214,
+                            color = Mint,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clickable {
+                                    onSelect(manual.trim())
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 14.dp)
+                        )
+                    }
+                }
+            )
+            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.navigationBarsPadding())
         }
     }
 }

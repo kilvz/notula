@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,8 +41,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -70,6 +77,8 @@ import id.notula.app.ui.theme.TextLow
 import id.notula.app.ui.theme.TextMid
 import id.notula.app.ui.theme.VioletSoft
 import java.util.Locale
+import kotlin.math.roundToInt
+import android.widget.Toast
 import id.notula.app.core.UiStrings
 
 private val AUDIO_LANGS = listOf(
@@ -121,10 +130,15 @@ fun OnboardingWizard(
     val ctx = LocalContext.current
     var step by rememberSaveable { mutableIntStateOf(0) }
     val total = STEP_TITLES.size
+    val scope = rememberCoroutineScope()
 
-    // Praseleksi bahasa audio dari bahasa perangkat bila didukung.
+    // Praseleksi bahasa audio dari bahasa perangkat HANYA sekali (instalasi
+    // baru). Membuka ulang wizard dari Settings tidak boleh menimpa pilihan
+    // "auto" yang sengaja disimpan pengguna.
     LaunchedEffect(Unit) {
-        if (prefs.language == "auto") {
+        val sp = ctx.getSharedPreferences("notula_prefs", android.content.Context.MODE_PRIVATE)
+        if (prefs.language == "auto" && !sp.getBoolean("lang_auto_picked_v1", false)) {
+            sp.edit().putBoolean("lang_auto_picked_v1", true).apply()
             val dev = Locale.getDefault().language.lowercase().let { lang ->
                 when (lang) {
                     "in" -> "id"
@@ -139,22 +153,22 @@ fun OnboardingWizard(
     }
 
     fun finish() {
-        val cur = History.prefs.prefs
-        // Unduh otomatis hanya bila opsi aktif dan modelnya model katalog
-        // (bukan berkas kustom yang dipilih pengguna).
-        if (cur.autoDownloadLocal &&
-            cur.engine == Engine.LOCAL &&
-            cur.localModelId != "custom" &&
-            cur.customModelPath == null &&
-            !LocalModels.isInstalled(ctx, cur.localModelId)
-        ) {
-            onDownloadModel(cur.localModelId)
-        }
-        History.prefs.update {
-            it.copy(
-                onboardingDone = true,
-                translateTo = translateToFor(it.outputLanguage)
-            )
+        scope.launch {
+            val cur = History.prefs.prefs
+            val shouldDownload = cur.autoDownloadLocal &&
+                cur.engine == Engine.LOCAL &&
+                cur.localModelId != "custom" &&
+                cur.customModelPath == null &&
+                !withContext(Dispatchers.IO) {
+                    LocalModels.isInstalled(ctx, cur.localModelId)
+                }
+            if (shouldDownload) onDownloadModel(cur.localModelId)
+            History.prefs.update {
+                it.copy(
+                    onboardingDone = true,
+                    translateTo = translateToFor(it.outputLanguage)
+                )
+            }
         }
     }
 
@@ -175,8 +189,9 @@ fun OnboardingWizard(
                     color = TextLow,
                     fontSize = 12.sp,
                     modifier = Modifier
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(9.dp))
-                        .clickable {
+                        .clickable(role = Role.Button) {
                             History.prefs.update {
                                 it.copy(
                                     onboardingDone = true,
@@ -184,7 +199,7 @@ fun OnboardingWizard(
                                 )
                             }
                         }
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .padding(horizontal = 10.dp, vertical = 12.dp)
                 )
             }
         }
@@ -479,16 +494,7 @@ private fun ModelStep(
                 Spacer(Modifier.height(10.dp))
             }
             if (engine.needsKey) {
-                OutlinedTextField(
-                    value = prefs.keyOf(engine),
-                    onValueChange = { v -> History.prefs.setKey(engine, v) },
-                    label = { Text("API key", fontSize = 12.sp) },
-                    placeholder = { Text(engine.keyHint, fontSize = 12.sp) },
-                    leadingIcon = { Icon(Icons.Rounded.Key, null, tint = TextLow, modifier = Modifier.size(18.dp)) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                ApiKeyField(engine = engine, prefs = prefs, modifier = Modifier.fillMaxWidth())
             }
             if (engine.docsUrl.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
@@ -618,6 +624,7 @@ private fun PermissionStep(permTick: Int, onRequestPermissions: () -> Unit) {
 
 @Composable
 private fun FeaturesStep(prefs: Prefs) {
+    val ctx = LocalContext.current
     SectionCard(title = UiStrings.s068, accent = Amber) {
         WizardSwitchRow(
             title = UiStrings.s009,
@@ -632,7 +639,7 @@ private fun FeaturesStep(prefs: Prefs) {
                 label = UiStrings.s273,
                 value = prefs.soundThreshold,
                 range = 0.2f..0.7f,
-                valueText = "${(prefs.soundThreshold * 100).toInt()}%"
+                valueText = "${(prefs.soundThreshold * 100).roundToInt()}%"
             ) { v -> History.prefs.update { it.copy(soundThreshold = v) } }
         }
     }
@@ -658,16 +665,31 @@ private fun FeaturesStep(prefs: Prefs) {
                 label = UiStrings.s141,
                 value = prefs.diarizeThreshold,
                 range = 0.25f..0.65f,
-                valueText = "${(prefs.diarizeThreshold * 100).toInt()}%"
+                valueText = "${(prefs.diarizeThreshold * 100).roundToInt()}%"
             ) { v -> History.prefs.update { it.copy(diarizeThreshold = v) } }
         }
     }
     SectionCard(title = UiStrings.s213, accent = Mint) {
+        val overlayOk = Settings.canDrawOverlays(ctx)
         WizardSwitchRow(
             title = UiStrings.s058,
             subtitle = UiStrings.s293,
-            checked = prefs.overlayEnabled,
-            onChange = { v -> History.prefs.update { it.copy(overlayEnabled = v) } }
+            checked = prefs.overlayEnabled && overlayOk,
+            onChange = { v ->
+                if (v && !Settings.canDrawOverlays(ctx)) {
+                    Toast.makeText(ctx, UiStrings.s056, Toast.LENGTH_SHORT).show()
+                    runCatching {
+                        ctx.startActivity(
+                            Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:" + ctx.packageName)
+                            )
+                        )
+                    }
+                } else {
+                    History.prefs.update { it.copy(overlayEnabled = v) }
+                }
+            }
         )
         Spacer(Modifier.height(10.dp))
         WizardSwitchRow(
@@ -696,6 +718,27 @@ private fun FeaturesStep(prefs: Prefs) {
 @Composable
 private fun SummaryStep(prefs: Prefs) {
     val ctx = LocalContext.current
+    val localReady by produceState<Boolean?>(
+        initialValue = null,
+        prefs.localModelId, prefs.autoModel, prefs.bestModelId, prefs.customModelPath
+    ) {
+        value = withContext(Dispatchers.IO) {
+            if (prefs.localModelId == "custom") {
+                prefs.customModelPath?.let { File(it).exists() } == true
+            } else {
+                val effective = if (prefs.autoModel) {
+                    prefs.bestModelId?.takeIf { it.isNotBlank() } ?: prefs.localModelId
+                } else prefs.localModelId
+                LocalModels.isInstalled(ctx, effective)
+            }
+        }
+    }
+    val qwenInstalled by produceState<Boolean?>(
+        initialValue = null,
+        prefs.engine
+    ) {
+        value = withContext(Dispatchers.IO) { QwenManager.isInstalled(ctx) }
+    }
     SectionCard(title = UiStrings.s233, accent = Mint) {
         val rows = listOf(
             UiStrings.s021 to languageLabel(prefs.language),
@@ -715,7 +758,11 @@ private fun SummaryStep(prefs: Prefs) {
             } else UiText.off,
             UiStrings.s068 to if (prefs.soundDetection) UiText.on else UiText.off,
             UiStrings.s139 to if (prefs.speakerId) UiText.on else UiText.off,
-            "Overlay" to if (prefs.overlayEnabled) UiText.on else UiText.off
+            UiStrings.s058 to if (prefs.overlayEnabled) UiText.on else UiText.off,
+            UiText.denoiseTitle to if (prefs.denoise) UiText.on else UiText.off,
+            UiStrings.s265 to if (prefs.outputLanguage != "same" && prefs.translateAlways) {
+                UiText.on
+            } else UiText.off
         )
         rows.forEach { (label, value) ->
             Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
@@ -725,25 +772,17 @@ private fun SummaryStep(prefs: Prefs) {
         }
         Spacer(Modifier.height(8.dp))
         val en = UiStrings.isEnglish
-        val localReady = if (prefs.localModelId == "custom") {
-            prefs.customModelPath?.let { File(it).exists() } == true
-        } else {
-            val effective = if (prefs.autoModel) {
-                prefs.bestModelId?.takeIf { it.isNotBlank() } ?: prefs.localModelId
-            } else prefs.localModelId
-            LocalModels.isInstalled(ctx, effective)
-        }
         val customUrlError = if (prefs.engine == Engine.CUSTOM) {
             wizardCustomBaseUrlError(prefs.customBaseUrl)
         } else null
         Text(
             when {
-                prefs.engine == Engine.LOCAL && !localReady && prefs.customModelPath != null ->
+                prefs.engine == Engine.LOCAL && localReady == false && prefs.customModelPath != null ->
                     if (en) "The custom model file was not found — pick it again in the model step."
                     else "Berkas model kustom tidak ditemukan — pilih lagi di langkah model."
-                prefs.engine == Engine.LOCAL && !localReady && prefs.autoDownloadLocal ->
+                prefs.engine == Engine.LOCAL && localReady == false && prefs.autoDownloadLocal ->
                     UiStrings.s197
-                prefs.engine == Engine.LOCAL && !localReady ->
+                prefs.engine == Engine.LOCAL && localReady == false ->
                     if (en) {
                         "Local model not downloaded yet, and auto-download is off — " +
                             "download it from Settings when ready."
@@ -751,7 +790,7 @@ private fun SummaryStep(prefs: Prefs) {
                         "Model lokal belum terunduh dan unduh otomatis mati — " +
                             "unduh dari Pengaturan bila sudah siap."
                     }
-                prefs.engine == Engine.QWEN && !QwenManager.isInstalled(ctx) ->
+                prefs.engine == Engine.QWEN && qwenInstalled == false ->
                     if (en) "Qwen3-ASR is not downloaded yet — download it in the model step."
                     else "Qwen3-ASR belum terunduh — unduh di langkah model."
                 prefs.engine == Engine.CUSTOM && prefs.customBaseUrl.isBlank() ->
@@ -771,7 +810,8 @@ private fun SummaryStep(prefs: Prefs) {
 private fun WizardChip(label: String, active: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
-            .padding(vertical = 4.dp)
+            .heightIn(min = 48.dp)
+            .padding(vertical = 2.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (active) Mint.copy(alpha = 0.16f) else Surface2)
             .border(
@@ -779,8 +819,9 @@ private fun WizardChip(label: String, active: Boolean, onClick: () -> Unit) {
                 if (active) Mint.copy(alpha = 0.5f) else Line.copy(alpha = 0.6f),
                 RoundedCornerShape(10.dp)
             )
-            .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .clickable(role = Role.RadioButton) { onClick() }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             label,
@@ -861,13 +902,7 @@ private fun WizardPermRow(title: String, granted: Boolean, actionLabel: String, 
 private fun wizardCustomBaseUrlError(raw: String): String? {
     val url = raw.trim()
     if (url.isEmpty()) return null
-    val uri = runCatching { Uri.parse(url) }.getOrNull()
-    val host = uri?.host?.lowercase(Locale.US)
-    val ok = uri != null && !host.isNullOrBlank() && when (uri.scheme?.lowercase(Locale.US)) {
-        "https" -> true
-        "http" -> host == "localhost" || host == "127.0.0.1" || host == "::1"
-        else -> false
-    }
+    val ok = id.notula.app.stt.Http.isAllowedBaseUrl(url)
     if (ok) return null
     return if (UiStrings.isEnglish) {
         "Use an https:// URL (http:// only for localhost / 127.0.0.1)."

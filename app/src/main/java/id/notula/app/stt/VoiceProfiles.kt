@@ -140,10 +140,12 @@ class VoiceStore(context: Context) {
         for (profile in _profiles.value) {
             if (profile.emb.isEmpty()) continue
             val pg = normalizeGender(profile.gender)
-            // jangan cocokkan profil pria dengan suara yang jelas wanita (dan sebaliknya)
-            if (g != null && pg != null && pg != g) continue
             val score = cosine(emb, profile.emb)
-            if (score >= bestScore && (best == null || score > bestScore)) {
+            // Gender berlawanan diberi penalti lunak (bukan dilarang keras):
+            // pitch bisa salah di luar rentang sehingga profil sah tetap bisa cocok.
+            val opposite = g != null && pg != null && pg != g
+            val needed = if (opposite) bestScore + 0.08f else bestScore
+            if (score >= needed && (best == null || score > bestScore)) {
                 bestScore = score
                 best = profile
             }
@@ -235,12 +237,16 @@ class VoiceStore(context: Context) {
                 emb = FloatArray(0)
             )
         }
+        val before = _profiles.value
         _profiles.value = if (existing != null) {
-            _profiles.value.map { if (it.id == updated.id) updated else it }
+            before.map { if (it.id == updated.id) updated else it }
         } else {
-            _profiles.value + updated
+            before + updated
         }
-        persistLocked()
+        if (!persistLocked()) {
+            _profiles.value = before
+            return null
+        }
         return updated
     }
 
@@ -296,10 +302,12 @@ class VoiceStore(context: Context) {
                             },
                             emb = merged
                         )
-                        _profiles.value =
-                            _profiles.value.map { if (it.id == updated.id) updated else it }
-                        persistLocked()
-                        updated
+                        val before = _profiles.value
+                        _profiles.value = before.map { if (it.id == updated.id) updated else it }
+                        if (!persistLocked()) {
+                            _profiles.value = before
+                            null
+                        } else updated
                     }
                     else -> enrollLocked(clean, g, validEmb)
                 }
@@ -313,6 +321,7 @@ class VoiceStore(context: Context) {
         mutex.withLock {
             ensureLoadedLocked()
             val source = byId(id) ?: return@withLock
+            val beforeRename = _profiles.value
             val target = byName(clean)
             if (target != null && target.id != id) {
                 // Gabungkan centroid sumber ke profil pemilik nama, lalu
@@ -345,16 +354,22 @@ class VoiceStore(context: Context) {
                 _profiles.value =
                     _profiles.value.map { if (it.id == id) it.copy(name = clean) else it }
             }
-            persistLocked()
+            if (!persistLocked()) _profiles.value = beforeRename
         }
     }
 
     suspend fun delete(id: String) = withContext(Dispatchers.IO) {
         mutex.withLock {
             ensureLoadedLocked()
-            _profiles.value = _profiles.value.filterNot { it.id == id }
+            val beforeDelete = _profiles.value
+            _profiles.value = beforeDelete.filterNot { it.id == id }
             ClusterNames.remove(id)
-            persistLocked()
+            if (!persistLocked()) {
+                _profiles.value = beforeDelete
+                ClusterNames.put(id, (beforeDelete.firstOrNull { it.id == id }?.let {
+                    (it.name to it.id)
+                }) ?: ("" to id))
+            }
         }
     }
 
@@ -373,7 +388,7 @@ class VoiceStore(context: Context) {
     }
 
     /** Harus dipanggil sambil memegang [mutex]. Tulis atomik + .bak. */
-    private fun persistLocked() {
+    private fun persistLocked(): Boolean {
         try {
             preserveCorruptLocked()
             val arr = JSONArray()
@@ -410,8 +425,10 @@ class VoiceStore(context: Context) {
             if (!replaceModelFile(tmpFile, file)) {
                 error("replace voice_profiles gagal")
             }
+            return true
         } catch (e: Exception) {
             debugLog("VoiceStore") { "persist gagal: ${e.message}" }
+            return false
         }
     }
 

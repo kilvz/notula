@@ -65,6 +65,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +96,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.roundToInt
 import id.notula.app.core.DeviceDetect
 import id.notula.app.core.Diagnostics
 import id.notula.app.util.Fmt
@@ -138,13 +141,16 @@ fun SettingsScreen(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var confirmReset by remember { mutableStateOf(false) }
-    var showModelPicker by remember { mutableStateOf(false) }
-    var showSpeakers by remember { mutableStateOf(false) }
-    var showLicenses by remember { mutableStateOf(false) }
-    var enginesExpanded by remember { mutableStateOf(false) }
+    var confirmReset by rememberSaveable { mutableStateOf(false) }
+    var showModelPicker by rememberSaveable { mutableStateOf(false) }
+    var showSpeakers by rememberSaveable { mutableStateOf(false) }
+    var showLicenses by rememberSaveable { mutableStateOf(false) }
+    var enginesExpanded by rememberSaveable { mutableStateOf(false) }
     var diagRev by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    val diagReport = remember(diagRev) { Diagnostics.collect(ctx) }
+    var diagReport by remember { mutableStateOf<Diagnostics.Report?>(null) }
+    LaunchedEffect(diagRev) {
+        diagReport = withContext(Dispatchers.IO) { Diagnostics.collect(ctx) }
+    }
     val clipboard = LocalClipboardManager.current
     val speakerProgress by SpeakerModel.progress.collectAsStateWithLifecycle()
     val denoiseProgress by DenoiseModel.progress.collectAsStateWithLifecycle()
@@ -258,6 +264,8 @@ fun SettingsScreen(
                                         History.prefs.update {
                                             it.copy(engine = engine, localModelId = fallback)
                                         }
+                                    } else {
+                                        Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             } else {
@@ -308,16 +316,7 @@ fun SettingsScreen(
                         Spacer(Modifier.height(10.dp))
                     }
                     if (engine.needsKey) {
-                        OutlinedTextField(
-                            value = prefs.keyOf(engine),
-                            onValueChange = { v -> History.prefs.setKey(engine, v) },
-                            label = { Text("API key", fontSize = 12.sp) },
-                            placeholder = { Text(engine.keyHint, fontSize = 12.sp) },
-                            leadingIcon = { Icon(Icons.Rounded.Key, null, tint = TextLow, modifier = Modifier.size(18.dp)) },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        ApiKeyField(engine = engine, prefs = prefs, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(10.dp))
                     }
                     if (engine.needsKey) {
@@ -327,7 +326,15 @@ fun SettingsScreen(
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Surface2.copy(alpha = 0.55f))
                                 .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
-                                .clickable { showModelPicker = true }
+                                .clickable {
+                                    if (engine == Engine.CUSTOM &&
+                                        !id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl)
+                                    ) {
+                                        Toast.makeText(ctx, UiStrings.s086, Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        showModelPicker = true
+                                    }
+                                }
                                 .padding(horizontal = 12.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -537,38 +544,40 @@ fun SettingsScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                Text(UiStrings.s183, color = TextMid, fontSize = 11.5.sp)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    listOf(
-                        "auto" to UiStrings.s212,
-                        "google" to UiStrings.s094,
-                        "mlkit" to UiStrings.s162
-                    ).forEach { (id, label) ->
-                        val active = prefs.translationEngine == id
-                        Text(
-                            label,
-                            color = if (active) VioletSoft else TextMid,
-                            fontSize = 10.5.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(if (active) Violet.copy(alpha = 0.16f) else Surface2)
-                                .border(
-                                    1.dp,
-                                    if (active) Violet.copy(alpha = 0.55f) else Line.copy(alpha = 0.6f),
-                                    RoundedCornerShape(9.dp)
-                                )
-                                .clickable { History.prefs.update { it.copy(translationEngine = id) } }
-                                .padding(horizontal = 9.dp, vertical = 6.dp)
-                        )
+                if (prefs.outputLanguage != "same") {
+                    Spacer(Modifier.height(10.dp))
+                    Text(UiStrings.s183, color = TextMid, fontSize = 11.5.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        listOf(
+                            "auto" to UiStrings.s212,
+                            "google" to UiStrings.s094,
+                            "mlkit" to UiStrings.s162
+                        ).forEach { (id, label) ->
+                            val active = prefs.translationEngine == id
+                            Text(
+                                label,
+                                color = if (active) VioletSoft else TextMid,
+                                fontSize = 10.5.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (active) Violet.copy(alpha = 0.16f) else Surface2)
+                                    .border(
+                                        1.dp,
+                                        if (active) Violet.copy(alpha = 0.55f) else Line.copy(alpha = 0.6f),
+                                        RoundedCornerShape(9.dp)
+                                    )
+                                    .clickable { History.prefs.update { it.copy(translationEngine = id) } }
+                                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                            )
+                        }
                     }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        UiText.translationEngineNoteLong,
+                        color = TextLow, fontSize = 10.sp, lineHeight = 14.sp
+                    )
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    UiText.translationEngineNoteLong,
-                    color = TextLow, fontSize = 10.sp, lineHeight = 14.sp
-                )
             }
         }
 
@@ -739,7 +748,7 @@ fun SettingsScreen(
                         }
                     }
                 )
-                if (BuildConfig.PLAY) PermissionRow(
+                PermissionRow(
                     title = UiStrings.s065,
                     granted = usageOk,
                     onAction = {
@@ -762,7 +771,7 @@ fun SettingsScreen(
                     label = UiText.micSensitivityTitle,
                     value = prefs.micGain,
                     range = 0.5f..3f,
-                    valueText = "${(prefs.micGain * 100).toInt()}%"
+                    valueText = "${(prefs.micGain * 100).roundToInt()}%"
                 ) { v ->
                     History.prefs.update { it.copy(micGain = v.coerceIn(0.5f, 3f)) }
                 }
@@ -801,7 +810,7 @@ fun SettingsScreen(
                         label = UiStrings.s273,
                         value = prefs.soundThreshold,
                         range = 0.2f..0.7f,
-                        valueText = "${(prefs.soundThreshold * 100).toInt()}%"
+                        valueText = "${(prefs.soundThreshold * 100).roundToInt()}%"
                     ) { v -> History.prefs.update { it.copy(soundThreshold = v) } }
                     Text(
                         UiStrings.s269,
@@ -906,11 +915,10 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(Surface2.copy(alpha = 0.6f))
-                        .clickable {
+                        .clickable(enabled = denoiseProgress.active || !denoiseInstalled) {
                             // Batal selalu bisa diklik, walau model terpilih sudah
                             // terpasang dan yang diunduh model lain.
                             if (denoiseProgress.active) DenoiseModel.cancel()
-                            else if (denoiseInstalled) return@clickable
                             else if (id.notula.app.core.SessionGuard.isBusy()) {
                                 Toast.makeText(ctx, UiStrings.s366, Toast.LENGTH_SHORT).show()
                             } else DenoiseModel.download(ctx, denoiseModel)
@@ -926,9 +934,9 @@ fun SettingsScreen(
                                 denoiseDownloadingThis && denoiseProgress.extracting ->
                                     UiText.extractingModel
                                 denoiseDownloadingThis ->
-                                    UiText.downloadingModel((denoiseProgress.fraction * 100).toInt())
+                                    UiText.downloadingModel((denoiseProgress.fraction.coerceIn(0f, 1f) * 100).roundToInt())
                                 denoiseDownloadingOther ->
-                                    UiText.downloadingModel((denoiseProgress.fraction * 100).toInt()) +
+                                    UiText.downloadingModel((denoiseProgress.fraction.coerceIn(0f, 1f) * 100).roundToInt()) +
                                         " · " + DenoiseModel.spec(denoiseProgress.modelId).label
                                 denoiseError != null -> denoiseError
                                 denoiseInstalled -> UiText.denoiseModelReady(denoiseSpec.label)
@@ -1022,7 +1030,7 @@ fun SettingsScreen(
                         label = UiStrings.s141,
                         value = prefs.diarizeThreshold,
                         range = 0.25f..0.65f,
-                        valueText = "${(prefs.diarizeThreshold * 100).toInt()}%"
+                        valueText = "${(prefs.diarizeThreshold * 100).roundToInt()}%"
                     ) { v -> History.prefs.update { it.copy(diarizeThreshold = v) } }
                     Text(
                         UiText.diarizeThresholdHint,
@@ -1046,7 +1054,7 @@ fun SettingsScreen(
                         Text(
                             when {
                                 speakerProgress.active ->
-                                    UiText.downloadingModel((speakerProgress.fraction * 100).toInt())
+                                    UiText.downloadingModel((speakerProgress.fraction.coerceIn(0f, 1f) * 100).roundToInt())
                                 installed && voiceCount.isNotEmpty() ->
                                     UiText.profilesReady(voiceCount.size)
                                 installed -> UiStrings.s200
@@ -1112,7 +1120,7 @@ fun SettingsScreen(
                         Text(UiStrings.s015, color = TextHigh, fontSize = 12.5.sp)
                         Text(
                             "${Fonts.choices.firstOrNull { it.id == prefs.overlayFontId }?.title ?: "Inter"} · " +
-                                "${prefs.overlayFontSize.toInt()} sp · ${prefs.overlayLines} " +
+                                "${prefs.overlayFontSize.roundToInt()} sp · ${prefs.overlayLines} " +
                                 if (UiStrings.isEnglish) "lines" else "baris",
                             color = TextLow, fontSize = 10.5.sp
                         )
@@ -1156,8 +1164,8 @@ fun SettingsScreen(
                     label = UiStrings.s319,
                     value = prefs.fontSize,
                     range = 13f..40f,
-                    valueText = "${prefs.fontSize.toInt()} sp"
-                ) { v -> History.prefs.update { it.copy(fontSize = v) } }
+                    valueText = "${prefs.fontSize.roundToInt()} sp"
+                ) { v -> History.prefs.update { it.copy(fontSize = v.roundToInt().toFloat()) } }
                 SliderRow(
                     label = UiStrings.s143,
                     value = prefs.fontWeight.toFloat(),
@@ -1169,19 +1177,19 @@ fun SettingsScreen(
                         prefs.fontWeight <= 650 -> UiStrings.s270
                         else -> UiStrings.s050
                     }
-                ) { v -> History.prefs.update { it.copy(fontWeight = (v / 50).toInt() * 50) } }
+                ) { v -> History.prefs.update { it.copy(fontWeight = ((v / 100f).roundToInt() * 100).coerceIn(300, 700)) } }
                 SliderRow(
                     label = UiStrings.s127,
                     value = prefs.letterSpacing,
                     range = -0.5f..2.5f,
                     valueText = String.format(Locale.US, "%.1f", prefs.letterSpacing)
-                ) { v -> History.prefs.update { it.copy(letterSpacing = v) } }
+                ) { v -> History.prefs.update { it.copy(letterSpacing = (v * 10f).roundToInt() / 10f) } }
                 SliderRow(
                     label = UiStrings.s305,
                     value = prefs.lineHeight,
                     range = 1.0f..2.0f,
                     valueText = String.format(Locale.US, "%.2f", prefs.lineHeight)
-                ) { v -> History.prefs.update { it.copy(lineHeight = v) } }
+                ) { v -> History.prefs.update { it.copy(lineHeight = (v * 100f).roundToInt() / 100f) } }
                 Spacer(Modifier.height(4.dp))
                 ToggleRow(
                     title = UiStrings.s294,
@@ -1208,8 +1216,14 @@ fun SettingsScreen(
                 subtitle = UiStrings.s061,
                 accent = Coral
             ) {
-                val exit = diagReport.lastExit
-                if (!diagReport.hasContent) {
+                val report = diagReport
+                val exit = report?.lastExit
+                if (report == null) {
+                    Text(
+                        UiStrings.s167,
+                        color = TextLow, fontSize = 11.sp, lineHeight = 16.sp
+                    )
+                } else if (!report.hasContent) {
                     Text(
                         UiText.diagEmptyNote,
                         color = TextLow, fontSize = 11.sp, lineHeight = 16.sp
@@ -1223,7 +1237,7 @@ fun SettingsScreen(
                         Spacer(Modifier.height(3.dp))
                         Text(exit.description, color = TextMid, fontSize = 10.5.sp, lineHeight = 15.sp)
                     }
-                    if (!diagReport.crashLog.isNullOrBlank()) {
+                    if (!report.crashLog.isNullOrBlank()) {
                         Spacer(Modifier.height(6.dp))
                         Text(
                             UiStrings.s006,
@@ -1240,8 +1254,23 @@ fun SettingsScreen(
                             .clip(RoundedCornerShape(11.dp))
                             .background(Violet.copy(alpha = 0.14f))
                             .border(1.dp, Violet.copy(alpha = 0.4f), RoundedCornerShape(11.dp))
-                            .clickable {
-                                clipboard.setText(AnnotatedString(diagReport.asText()))
+                            .clickable(enabled = report != null) {
+                                val rpt = diagReport ?: return@clickable
+                                runCatching { clipboard.setText(AnnotatedString(rpt.asText())) }
+                                    .onSuccess {
+                                        Toast.makeText(
+                                            ctx,
+                                            if (UiStrings.isEnglish) "Report copied" else "Laporan disalin",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    .onFailure {
+                                        Toast.makeText(
+                                            ctx,
+                                            if (UiStrings.isEnglish) "Copy failed" else "Gagal menyalin",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                             }
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     )
@@ -1448,17 +1477,22 @@ fun SettingsScreen(
     }
 
     if (showLicenses) {
-        val licensesText = remember {
-            runCatching {
-                ctx.assets.open("licenses.txt").bufferedReader().use { it.readText() }
-            }.getOrDefault(UiStrings.s157)
+        val licensesText by produceState<String?>(
+            initialValue = null,
+            showLicenses
+        ) {
+            value = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.assets.open("licenses.txt").bufferedReader().use { it.readText() }
+                }.getOrDefault(UiStrings.s157)
+            }
         }
         AlertDialog(
             onDismissRequest = { showLicenses = false },
             title = { Text(UiStrings.s156) },
             text = {
                 Text(
-                    licensesText,
+                    licensesText ?: "…",
                     color = TextMid, fontSize = 10.5.sp, lineHeight = 15.sp,
                     modifier = Modifier
                         .heightIn(max = 420.dp)
@@ -1540,12 +1574,28 @@ private fun openGithubUrl(ctx: android.content.Context, url: String) {
 }
 
 private fun appVersion(context: android.content.Context): String = runCatching {
-    context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    val pi = if (Build.VERSION.SDK_INT >= 33) {
+        context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.PackageInfoFlags.of(0L)
+        )
+    } else {
+        @Suppress("DEPRECATION")
+        context.packageManager.getPackageInfo(context.packageName, 0)
+    }
+    pi.versionName
 }.getOrNull() ?: "—"
 
 @Composable
 private fun EngineRow(engine: Engine, prefs: Prefs, selected: Boolean, onSelect: () -> Unit) {
-    val configured = History.prefs.isConfigured(engine)
+    val configured by produceState(
+        initialValue = false,
+        engine, prefs.engine, prefs.localModelId, prefs.models, prefs.keys,
+        prefs.customBaseUrl, prefs.storageChoice, prefs.storageTreeUri,
+        prefs.corruptModels, prefs.verifiedModels
+    ) {
+        value = withContext(Dispatchers.IO) { History.prefs.isConfigured(engine) }
+    }
     Row(
         Modifier
             .fillMaxWidth()

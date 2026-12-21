@@ -56,7 +56,7 @@ class SpeakerIdentifier(context: Context) : Closeable {
                     expectedSize = SpeakerModel.SIZE
                 )
                 modelHandle = opened
-                val modelPath = opened?.path ?: SpeakerModel.file(appCtx)?.absolutePath
+                val modelPath = opened?.path
                 if (modelPath != null) {
                     extractor = SpeakerEmbeddingExtractor(
                         config = SpeakerEmbeddingExtractorConfig(

@@ -49,6 +49,7 @@ object LocalAutoTuner {
 
     @Volatile private var cancelled = false
     @Volatile private var job: Job? = null
+    @Volatile private var restartCtx: android.content.Context? = null
     private val lock = Any()
 
     /** Guard atomik check-then-act: hanya satu tuning yang boleh jalan. */
@@ -69,7 +70,11 @@ object LocalAutoTuner {
             if (active.get()) ModelManager.cancel()
             job?.cancel()
             if (_state.value.running) {
-                _state.value = _state.value.copy(message = UiText.cancelled, error = null)
+                _state.value = _state.value.copy(
+                    running = false,
+                    message = UiText.cancelled,
+                    error = null
+                )
             }
         }
     }
@@ -88,21 +93,30 @@ object LocalAutoTuner {
     fun start(context: Context) {
         val appCtx = context.applicationContext
         synchronized(lock) {
-            if (!active.compareAndSet(false, true)) return
+            if (active.get()) {
+                // Tuning lama sudah dibatalkan/reset tapi native transcribe
+                // masih selesai: antre satu restart setelah selesai.
+                if (_state.value.running) return
+                cancelled = true
+                restartCtx = appCtx
+                return
+            }
+            active.set(true)
+            if (!SessionGuard.tryEnterLocal()) {
+                active.set(false)
+                _state.value = State(error = UiText.busyWaiting)
+                return
+            }
             // Cek SAF SEBELUM running=true: benchmark memakai path berkas
             // langsung, dan state running tidak boleh terkunci selamanya.
             if (id.notula.app.core.ModelPaths.isSafMode()) {
+                SessionGuard.exitLocal()
                 active.set(false)
                 _state.value = State(
                     error = if (UiStrings.isEnglish)
                         "Model testing is not available for a picked folder (SAF)."
                     else "Uji model tidak tersedia untuk folder pilihan (SAF)."
                 )
-                return
-            }
-            if (SessionGuard.isBusy() || LocalBench.isRunning()) {
-                active.set(false)
-                _state.value = State(error = UiText.busyWaiting)
                 return
             }
             cancelled = false
@@ -264,8 +278,15 @@ object LocalAutoTuner {
                     }
                 }
             }
-            active.set(false)
-            synchronized(lock) { job = null }
+            val restart = synchronized(lock) {
+                active.set(false)
+                job = null
+                val ctx = restartCtx
+                restartCtx = null
+                ctx
+            }
+            SessionGuard.exitLocal()
+            if (restart != null) start(restart)
         }
     }
 

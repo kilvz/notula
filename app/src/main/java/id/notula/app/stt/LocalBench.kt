@@ -5,6 +5,7 @@ import id.notula.app.core.History
 import id.notula.app.core.LocalModels
 import id.notula.app.core.MemoryGuard
 import id.notula.app.core.SessionGuard
+import id.notula.app.core.UiStrings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -76,28 +77,43 @@ object LocalBench {
     fun run(context: Context) {
         val appCtx = context.applicationContext
         if (!active.compareAndSet(false, true)) return
-        if (id.notula.app.core.ModelPaths.isSafMode()) {
-            active.set(false)
-            _state.value = BenchState(error = "Benchmark tidak tersedia untuk folder pilihan (SAF).")
-            return
-        }
-        if (SessionGuard.isBusy() || LocalAutoTuner.state.value.running) {
+        if (!SessionGuard.tryEnterLocal()) {
             active.set(false)
             _state.value = BenchState(error = id.notula.app.core.UiText.busyWaiting)
             return
         }
+        if (id.notula.app.core.ModelPaths.isSafMode()) {
+            SessionGuard.exitLocal()
+            active.set(false)
+            _state.value = BenchState(
+                error = if (UiStrings.isEnglish)
+                    "Benchmark is not available for a picked folder (SAF)."
+                else "Benchmark tidak tersedia untuk folder pilihan (SAF)."
+            )
+            return
+        }
         cancelled = false
-        _state.value = BenchState(running = true, current = "Menyiapkan…")
+        _state.value = BenchState(
+            running = true,
+            current = if (UiStrings.isEnglish) "Preparing…" else "Menyiapkan…"
+        )
         job = scope.launch {
             try {
                 val installed = withContext(Dispatchers.IO) {
                     LocalModels.ALL.filter { ModelManager.isInstalled(appCtx, it.id) }
                 }
                 if (installed.isEmpty()) {
-                    _state.value = BenchState(error = "Belum ada model lokal yang terunduh.")
+                    _state.value = BenchState(
+                        error = if (UiStrings.isEnglish)
+                            "No local model is downloaded yet."
+                        else "Belum ada model lokal yang terunduh."
+                    )
                     return@launch
                 }
-                _state.value = BenchState(running = true, total = installed.size, current = "Menyiapkan…")
+                _state.value = BenchState(
+                    running = true, total = installed.size,
+                    current = if (UiStrings.isEnglish) "Preparing…" else "Menyiapkan…"
+                )
                 val pcm = withContext(Dispatchers.IO) { sample(appCtx) }
                 val sampleSeconds = pcm.size / 16000f
                 val results = ArrayList<BenchResult>()
@@ -160,7 +176,11 @@ object LocalBench {
                 }
 
                 if (results.isEmpty()) {
-                    _state.value = BenchState(error = "Tidak ada hasil. Coba unduh ulang modelnya.")
+                    _state.value = BenchState(
+                        error = if (UiStrings.isEnglish)
+                            "No results. Try downloading the model again."
+                        else "Tidak ada hasil. Coba unduh ulang modelnya."
+                    )
                     return@launch
                 }
 
@@ -183,10 +203,13 @@ object LocalBench {
                 _state.value = BenchState()
                 throw e
             } catch (e: Exception) {
-                _state.value = BenchState(error = e.message ?: "Deteksi gagal")
+                _state.value = BenchState(
+                    error = e.message ?: if (UiStrings.isEnglish) "Detection failed" else "Deteksi gagal"
+                )
             } finally {
                 active.set(false)
                 job = null
+                SessionGuard.exitLocal()
             }
         }
     }
