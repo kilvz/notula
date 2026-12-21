@@ -1,8 +1,13 @@
 package id.notula.app.stt
 
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.nl.languageid.LanguageIdentificationOptions
 import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
 import id.notula.app.core.Prefs
@@ -11,7 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -157,19 +162,62 @@ object Translator {
         if (source == target) return text
 
         val key = "$source>$target"
+        // Cek ketersediaan model dulu: jangan menunggu 20 dtk per ucapan
+        // pada jaringan seluler saat model belum terunduh.
+        val remote = RemoteModelManager.getInstance()
+        val targetDownloaded = runCatching {
+            remote.isModelDownloaded(TranslateRemoteModel.Builder(target).build()).await()
+        }.getOrNull() == true
+        val sourceDownloaded = runCatching {
+            remote.isModelDownloaded(TranslateRemoteModel.Builder(source).build()).await()
+        }.getOrNull() == true
+        // Unduhan model sumber maupun tujuan tidak boleh terjadi di jaringan
+        // berbayar (metered) walau model tujuan sudah ada.
+        if ((!targetDownloaded || !sourceDownloaded) && !hasUnmeteredNetwork()) return null
+
         val holder = acquireTranslator(key, source, target)
+        val released = AtomicBoolean(false)
+        fun releaseOnce() {
+            if (released.compareAndSet(false, true)) releaseTranslator(holder)
+        }
+        var pendingTask: com.google.android.gms.tasks.Task<*>? = null
         try {
-            // Unduh model sekali saja; setelah itu berjalan offline.
-            val conditions = com.google.mlkit.common.model.DownloadConditions.Builder()
-                .requireWifi()
-                .build()
-            holder.client.downloadModelIfNeeded(conditions).await()
-            val result = holder.client.translate(text).await()
+            // Unduh model sekali saja (hanya bila jaringan unmetered atau
+            // sudah terunduh); setelah itu berjalan offline.
+            val conditions = DownloadConditions.Builder().build()
+            val downloadTask = holder.client.downloadModelIfNeeded(conditions)
+            pendingTask = downloadTask
+            downloadTask.await()
+            val translateTask = holder.client.translate(text)
+            pendingTask = translateTask
+            val result = translateTask.await()
+            pendingTask = null
+            releaseOnce()
             return result.trim()
-        } finally {
-            releaseTranslator(holder)
+        } catch (e: CancellationException) {
+            // Timeout/batal tidak membatalkan Task Play Services; lepas
+            // referensi client setelah Task benar-benar selesai agar tidak
+            // menutup native client yang masih dipakai.
+            val pending = pendingTask
+            if (pending != null && !pending.isComplete) {
+                pending.addOnCompleteListener { releaseOnce() }
+            } else {
+                releaseOnce()
+            }
+            throw e
+        } catch (t: Throwable) {
+            releaseOnce()
+            throw t
         }
     }
+
+    private fun hasUnmeteredNetwork(): Boolean = runCatching {
+        val ctx = id.notula.app.core.AppCtx.get()
+        val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }.getOrDefault(false)
 
     private fun guessScriptLanguage(text: String): String? {
         var hasHiraganaKatakana = false

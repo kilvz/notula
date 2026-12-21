@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -98,12 +99,15 @@ object QwenManager {
         info.totalMem / (1024.0 * 1024.0 * 1024.0)
     }.getOrDefault(0.0)
 
-    /** Paling tidak 6 GB agar decoder 0,6B tidak membuat sistem membunuh aplikasi. */
+    /** Paling tidak 5,5 GB (perangkat 6 GB biasanya terbaca ~5,6–5,8 GB). */
     fun isSupported(context: Context): Boolean = isArm64() && ramGb(context) >= 5.5
 
-    fun dir(context: Context): File =
-        ModelPaths.find(context, "qwen3-asr/decoder.int8.onnx")?.parentFile
-            ?: ModelPaths.target(context, "qwen3-asr")
+    fun dir(context: Context): File {
+        val dec = FILES.firstOrNull { it.path == "decoder.int8.onnx" }
+        return ModelPaths.findExact(
+            context, "qwen3-asr/decoder.int8.onnx", dec?.bytes ?: -1L
+        )?.parentFile ?: ModelPaths.target(context, "qwen3-asr")
+    }
 
     fun legacyDirs(context: Context): List<File> = listOf(
         ModelPaths.internalRoot(context).resolve("qwen3-asr"),
@@ -122,7 +126,10 @@ object QwenManager {
                 if (part.isFile) part.length() else 0L
             )
             val have = if (ModelPaths.isSafMode()) {
-                maxOf(ModelPaths.safLength(context, "qwen3-asr/${f.path}"), local)
+                maxOf(
+                    ModelPaths.safLength(context, "qwen3-asr/${f.path}", f.bytes),
+                    local
+                )
             } else {
                 local
             }
@@ -147,10 +154,20 @@ object QwenManager {
     /** Periksa satu berkas Qwen di lokasi aktif: ukuran persis + SHA-256. */
     private fun checkFile(context: Context, root: File, f: Remote): Check {
         if (ModelPaths.isSafMode()) {
-            val doc = ModelPaths.safDocument(context, "qwen3-asr/${f.path}") ?: return Check.BAD
-            if (ModelPaths.documentSize(context, doc) != f.bytes) return Check.BAD
-            val hash = ModelPaths.safSha256(context, doc) ?: return Check.IO_ERROR
-            return if (hash.equals(f.sha256, ignoreCase = true)) Check.OK else Check.BAD
+            val docs = ModelPaths.safDocuments(context, "qwen3-asr/${f.path}")
+            if (docs.isEmpty()) return Check.BAD
+            val sized = docs.filter { ModelPaths.documentSize(context, it) == f.bytes }
+            if (sized.isEmpty()) return Check.BAD
+            var ioError = false
+            for (doc in sized) {
+                val hash = ModelPaths.safSha256(context, doc)
+                if (hash == null) {
+                    ioError = true
+                    continue
+                }
+                if (hash.equals(f.sha256, ignoreCase = true)) return Check.OK
+            }
+            return if (ioError) Check.IO_ERROR else Check.BAD
         }
         val file = File(root, f.path)
         if (!file.isFile || file.length() != f.bytes) return Check.BAD
@@ -243,7 +260,7 @@ object QwenManager {
         if (History.prefs.prefs.corruptModels.contains("qwen")) return false
         if (ModelPaths.isSafMode()) {
             return FILES.all { f ->
-                ModelPaths.safLength(context, "qwen3-asr/${f.path}") == f.bytes
+                ModelPaths.safLength(context, "qwen3-asr/${f.path}", f.bytes) == f.bytes
             }
         }
         val root = dir(context)
@@ -256,7 +273,7 @@ object QwenManager {
     fun installedBytes(context: Context): Long {
         if (ModelPaths.isSafMode()) {
             return FILES.sumOf { f ->
-                ModelPaths.safLength(context, "qwen3-asr/${f.path}").coerceAtLeast(0L)
+                ModelPaths.safLength(context, "qwen3-asr/${f.path}", f.bytes).coerceAtLeast(0L)
             }
         }
         val root = dir(context)
@@ -289,9 +306,9 @@ object QwenManager {
         ) {
             return true
         }
-        val doc = ModelPaths.safDocument(context, "qwen3-asr/${spec.path}") ?: return false
-        val docSize = ModelPaths.documentSize(context, doc)
-        if (docSize > 0 && docSize != spec.bytes) return false
+        val doc = ModelPaths.safValidDocument(
+            context, "qwen3-asr/${spec.path}", spec.bytes, spec.sha256
+        ) ?: return false
         staged.mkdirs()
         val tmp = File(out.absolutePath + ".tmp-" + System.nanoTime())
         val copied = runCatching {
@@ -401,9 +418,10 @@ object QwenManager {
         }
     }
 
-    /** Tandai permintaan unduhan yang ditolak karena unduhan lain aktif. */
-    fun rejectBusy() {
-        _progress.value = Progress(active = false, error = UiText.downloadBusy)
+    /** Event sesaat saat permintaan ditolak karena unduhan lain aktif. */
+    val busyEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    fun notifyBusy() {
+        busyEvents.tryEmit(UiText.downloadBusy)
     }
 
     fun download(context: Context) {
@@ -445,9 +463,21 @@ object QwenManager {
             val root = dir(context)
             if (corrupt) {
                 // Hapus hanya salinan yang tidak cocok ukuran+SHA-256; staging
-                // lokal yang sudah terverifikasi dipertahankan untuk retry copyToSaf.
+                // lokal/SAF yang sudah terverifikasi dipertahankan untuk retry copyToSaf.
                 if (ModelPaths.isSafMode()) {
-                    FILES.forEach { ModelPaths.deleteSaf(context, "qwen3-asr/${it.path}") }
+                    for (f in FILES) {
+                        when (checkFile(context, root, f)) {
+                            Check.OK -> {}
+                            Check.BAD -> ModelPaths.deleteSaf(context, "qwen3-asr/${f.path}")
+                            Check.IO_ERROR -> {
+                                // Gangguan baca sementara: jangan hapus berkas SAF.
+                                _progress.value = Progress(
+                                    active = false, error = UiText.qwenDownloadFailedShort
+                                )
+                                return false
+                            }
+                        }
+                    }
                     ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
                 }
                 legacyDirs(context).filter { it.absolutePath != root.absolutePath }.forEach {
@@ -469,17 +499,15 @@ object QwenManager {
             // Berkas yang sudah utuh+terverifikasi di SAF atau lokal tidak diunduh ulang.
             val safValid = mutableSetOf<String>()
             val localValid = mutableSetOf<String>()
-            if (!corrupt) {
-                for (f in FILES) {
-                    if (cancelled()) throw CancellationException("cancelled")
-                    val target = File(root, f.path)
-                    if (safMode && checkFile(context, root, f) == Check.OK) {
-                        safValid += f.path
-                    } else if (target.isFile && target.length() == f.bytes &&
-                        ModelPaths.fileMatchesSha(target, f.sha256)
-                    ) {
-                        localValid += f.path
-                    }
+            for (f in FILES) {
+                if (cancelled()) throw CancellationException("cancelled")
+                val target = File(root, f.path)
+                if (safMode && checkFile(context, root, f) == Check.OK) {
+                    safValid += f.path
+                } else if (target.isFile && target.length() == f.bytes &&
+                    ModelPaths.fileMatchesSha(target, f.sha256)
+                ) {
+                    localValid += f.path
                 }
             }
             // Cek ruang di volume tujuan nyata (root staging: internal,
@@ -528,6 +556,7 @@ object QwenManager {
                     ) { downloadedInFile ->
                         if (!cancelled()) {
                             _progress.value = _progress.value.copy(
+                                active = true, error = null,
                                 downloaded = already + downloadedInFile,
                                 currentFile = f.path
                             )

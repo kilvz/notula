@@ -784,9 +784,10 @@ fun LocalModelsCard(
                     Text(UiStrings.s343, color = Mint, fontSize = 9.5.sp)
                 }
                 if (!qwenInstalled) {
-                    val mb = mbCeil(uiState.qwenBytes)
+                    val mb = uiState.qwenBytes / (1024L * 1024L)
+                    val totalMb = QwenManager.totalBytes / (1024L * 1024L)
                     Text(
-                        UiText.qwenProgress(mb, mbCeil(QwenManager.totalBytes), uiState.qwenBytes > 0),
+                        UiText.qwenProgress(mb, totalMb, uiState.qwenBytes > 0),
                         color = if (uiState.qwenBytes > 0) Amber else TextLow, fontSize = 10.sp
                     )
                 }

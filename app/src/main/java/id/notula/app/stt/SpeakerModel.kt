@@ -67,20 +67,20 @@ object SpeakerModel {
         .build()
 
     fun file(ctx: Context): File? =
-        ModelPaths.find(ctx, REL)?.takeIf { it.length() == EXPECTED_SIZE }
+        ModelPaths.findExact(ctx, REL, EXPECTED_SIZE)
 
     fun installed(ctx: Context): Boolean =
         if (ModelPaths.isSafMode()) {
-            ModelPaths.safLength(ctx, REL) == EXPECTED_SIZE
+            ModelPaths.safLength(ctx, REL, EXPECTED_SIZE) == EXPECTED_SIZE
         } else {
             file(ctx) != null
         }
 
     fun sizeMb(ctx: Context): Long =
         if (ModelPaths.isSafMode()) {
-            ModelPaths.safLength(ctx, REL).coerceAtLeast(0L) / (1024 * 1024)
+            ModelPaths.safLength(ctx, REL, EXPECTED_SIZE).coerceAtLeast(0L) / (1024 * 1024)
         } else {
-            (ModelPaths.find(ctx, REL)?.length() ?: 0L) / (1024 * 1024)
+            (file(ctx)?.length() ?: 0L) / (1024 * 1024)
         }
 
     fun download(ctx: Context) {
@@ -141,8 +141,10 @@ object SpeakerModel {
                 ModelPaths.fileMatchesSha(target, EXPECTED_SHA256)
             if (localValid) {
                 if (ModelPaths.isSafMode()) {
-                    val safHash = ModelPaths.safDocument(ctx, REL)?.let { ModelPaths.safSha256(ctx, it) }
-                    if (safHash == null || !safHash.equals(EXPECTED_SHA256, ignoreCase = true)) {
+                    val safOk = ModelPaths.safValidDocument(
+                        ctx, REL, EXPECTED_SIZE, EXPECTED_SHA256
+                    ) != null
+                    if (!safOk) {
                         if (!ModelPaths.copyToSaf(ctx, REL, target)) {
                             error(UiText.copyToFolderFailed)
                         }
@@ -160,21 +162,18 @@ object SpeakerModel {
                 )
                 return
             }
-            if (ModelPaths.isSafMode() && ModelPaths.safLength(ctx, REL) == EXPECTED_SIZE) {
-                val doc = ModelPaths.safDocument(ctx, REL)
-                val hash = doc?.let { ModelPaths.safSha256(ctx, it) }
-                if (hash != null && hash.equals(EXPECTED_SHA256, ignoreCase = true)) {
-                    emit(
-                        gen,
-                        Progress(
-                            active = false,
-                            downloaded = EXPECTED_SIZE, total = EXPECTED_SIZE,
-                            done = true
-                        )
+            if (ModelPaths.isSafMode() &&
+                ModelPaths.safValidDocument(ctx, REL, EXPECTED_SIZE, EXPECTED_SHA256) != null
+            ) {
+                emit(
+                    gen,
+                    Progress(
+                        active = false,
+                        downloaded = EXPECTED_SIZE, total = EXPECTED_SIZE,
+                        done = true
                     )
-                    return
-                }
-                // Hash tidak cocok / tidak terbaca: unduh ulang dan timpa SAF.
+                )
+                return
             }
             // Cek ruang di volume tujuan nyata (staging target).
             val have = if (part.isFile) part.length().coerceAtMost(EXPECTED_SIZE) else 0L

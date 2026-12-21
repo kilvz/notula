@@ -274,6 +274,17 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
         nameOverrides.entries.removeIf { it.value.second == clusterId }
     }
 
+    /** Gabungkan nama profil lama ke profil baru secara atomik (VoiceStore.rename). */
+    internal fun redirectNameOverride(oldProfileId: String, newName: String, newProfileId: String) =
+        synchronized(lock) {
+            for ((k, v) in nameOverrides.entries.toList()) {
+                if (k == oldProfileId || v.second == oldProfileId) {
+                    nameOverrides[k] = newName to newProfileId
+                }
+            }
+            nameOverrides[newProfileId] = newName to newProfileId
+        }
+
     internal fun clearNameOverrides() = synchronized(lock) {
         nameOverrides.clear()
     }
@@ -338,6 +349,10 @@ internal object ClusterNames {
 
     fun remove(clusterId: String) {
         instances().forEach { it.removeNameOverride(clusterId) }
+    }
+
+    fun redirect(oldProfileId: String, newName: String, newProfileId: String) {
+        instances().forEach { it.redirectNameOverride(oldProfileId, newName, newProfileId) }
     }
 
     fun clear() {

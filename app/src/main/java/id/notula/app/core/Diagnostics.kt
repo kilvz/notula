@@ -67,17 +67,21 @@ object Diagnostics {
                 .filter { it.timestamp > 0 && it.pid != ownPid }
                 .maxByOrNull { it.timestamp }
                 ?: return@runCatching null
-            val detail = runCatching {
-                mine.traceInputStream?.bufferedReader()?.use { r ->
-                    val buf = CharArray(8192)
-                    val n = r.read(buf)
-                    if (n > 0) String(buf, 0, n) else ""
-                } ?: ""
-            }.getOrNull().orEmpty()
+            val detail = redactSecrets(
+                runCatching {
+                    mine.traceInputStream?.bufferedReader()?.use { r ->
+                        val buf = CharArray(8192)
+                        val n = r.read(buf)
+                        if (n > 0) String(buf, 0, n) else ""
+                    } ?: ""
+                }.getOrNull().orEmpty()
+            )
             ExitInfo(
                 at = mine.timestamp,
                 reason = reasonText(mine.reason),
-                description = mine.description ?: fallbackText(mine.reason, mine.status),
+                description = redactSecrets(
+                    mine.description ?: fallbackText(mine.reason, mine.status)
+                ),
                 detail = detail
             )
         }.getOrNull()
@@ -90,9 +94,9 @@ object Diagnostics {
     fun crashFile(context: Context): File = File(context.filesDir, "last_crash.txt")
 
     private val secretRegexes = listOf(
-        Regex("""(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}"""),
-        Regex("""(?i)((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|authorization)\s*[=:]\s*)[^\s&,"']{6,}"""),
-        Regex("""\b(sk-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{10,}|gsk_[A-Za-z0-9_-]{8,}|xai-[A-Za-z0-9_-]{8,})""")
+        Regex("""(?i)((?:Bearer|Token)\s+)[A-Za-z0-9._~+/=-]{8,}"""),
+        Regex("""(?i)((?:x-goog-api-key|xi-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|authorization)\s*[=:]\s*)[^\s&,"']{6,}"""),
+        Regex("""\b(sk[-_][A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{10,}|gsk_[A-Za-z0-9_-]{8,}|xai-[A-Za-z0-9_-]{8,})""")
     )
 
     private fun redactSecrets(text: String): String {

@@ -102,26 +102,31 @@ object SessionBus {
             }
         }
 
-    fun setEngineLabel(engineLabel: String) = synchronized(startLock) {
+    fun setEngineLabel(engineLabel: String, token: Long? = null) = synchronized(startLock) {
+        if (token != null && token != sessionEpoch) return@synchronized
         _engineLabel.value = engineLabel
     }
 
-    fun running(status: String = UiStrings.s169) = synchronized(startLock) {
+    fun running(status: String = UiStrings.s169, token: Long? = null) = synchronized(startLock) {
+        if (token != null && token != sessionEpoch) return@synchronized
         _status.value = CaptureStatus.RUNNING
         _statusText.value = status
     }
 
-    fun status(text: String) = synchronized(startLock) {
+    fun status(text: String, token: Long? = null) = synchronized(startLock) {
+        if (token != null && token != sessionEpoch) return@synchronized
         _statusText.value = text
     }
 
-    fun fail(message: String) = synchronized(startLock) {
+    fun fail(message: String, token: Long? = null) = synchronized(startLock) {
+        if (token != null && token != sessionEpoch) return@synchronized
         _status.value = CaptureStatus.ERROR
         _statusText.value = message
     }
 
     /** Sesi sedang dibongkar: UI langsung tahu dan tidak bisa memulai sesi baru. */
-    fun stopping(text: String = UiStrings.s367) = synchronized(startLock) {
+    fun stopping(text: String = UiStrings.s367, token: Long? = null) = synchronized(startLock) {
+        if (token != null && token != sessionEpoch) return@synchronized
         if (_status.value == CaptureStatus.ERROR) return@synchronized
         _status.value = CaptureStatus.STOPPING
         _statusText.value = text
@@ -129,7 +134,9 @@ object SessionBus {
         _interim.value = ""
     }
 
-    fun stop(keepError: Boolean = false) = synchronized(startLock) {
+    fun stop(keepError: Boolean = false, token: Long? = null) = synchronized(startLock) {
+        // Panggilan usang dari sesi lama tidak boleh menginvalidasi sesi baru.
+        if (token != null && token != sessionEpoch) return@synchronized
         // Invalidasi semua hasil asinkron dari sesi yang berakhir.
         sessionEpoch++
         // Bersihkan metadata sesi DULU, baru publikasikan IDLE terakhir,
@@ -141,13 +148,16 @@ object SessionBus {
         _engineLabel.value = ""
         _fallbackNote.value = null
         clearWave()
-        if (!keepError) {
+        // keepError hanya boleh menahan status ERROR; status lain wajib
+        // kembali IDLE agar tryStartToken() tidak macet selamanya.
+        if (!keepError || _status.value != CaptureStatus.ERROR) {
             _statusText.value = UiText.readyToRecord
             _status.value = CaptureStatus.IDLE
         }
     }
 
-    fun setNote(text: String?) = synchronized(startLock) {
+    fun setNote(text: String?, token: Long? = null) = synchronized(startLock) {
+        if (token != null && token != sessionEpoch) return@synchronized
         if (_status.value != CaptureStatus.IDLE && !text.isNullOrBlank()) {
             val cur = _fallbackNote.value
             _fallbackNote.value = when {
@@ -302,27 +312,37 @@ object SessionBus {
         }
     }
 
-    fun setLines(lines: List<TranscriptLine>) {
+    /** Token generasi sesi aktif untuk operasi UI/async yang harus dibatasi. */
+    fun currentEpoch(): Long = synchronized(startLock) { sessionEpoch }
+
+    fun setLines(lines: List<TranscriptLine>, token: Long? = null) = synchronized(startLock) {
+        if (token != null && token != sessionEpoch) return@synchronized
         _lines.update { lines.sortedBy { l -> l.offsetMs } }
     }
 
     /** Transformasi atomik daftar baris; mengembalikan jumlah perubahan. */
-    fun updateLines(transform: (List<TranscriptLine>) -> Pair<List<TranscriptLine>, Int>): Int {
+    fun updateLines(
+        transform: (List<TranscriptLine>) -> Pair<List<TranscriptLine>, Int>,
+        token: Long? = null
+    ): Int = synchronized(startLock) {
+        if (token != null && token != sessionEpoch) return@synchronized 0
         var changed = 0
         _lines.update { current ->
             val (next, count) = transform(current)
             changed = count
             next
         }
-        return changed
+        changed
     }
 
-    fun clearLines() {
+    fun clearLines(token: Long? = null) = synchronized(startLock) {
+        if (token != null && token != sessionEpoch) return@synchronized
         _lines.update { emptyList() }
         _interim.value = ""
     }
 
-    fun replaceLast(id: Long, text: String) {
+    fun replaceLast(id: Long, text: String, token: Long? = null) = synchronized(startLock) {
+        if (token != null && token != sessionEpoch) return@synchronized
         _lines.update { list -> list.map { if (it.id == id) it.copy(text = text) else it } }
     }
 }

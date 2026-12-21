@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,7 +70,7 @@ object ModelManager {
         if (model.sha256.isBlank()) return false
         if (History.prefs.prefs.corruptModels.contains(id)) return false
         if (ModelPaths.isSafMode()) {
-            val len = ModelPaths.safLength(ctx, model.file)
+            val len = ModelPaths.safLength(ctx, model.file, model.bytes)
             return if (model.bytes > 0) len == model.bytes else len > 5_000_000
         }
         val file = LocalModels.fileFor(ctx, id) ?: return false
@@ -81,14 +82,16 @@ object ModelManager {
     fun sizeOnDisk(ctx: Context, id: String): Long {
         val model = LocalModels.byId(id) ?: return 0L
         if (ModelPaths.isSafMode()) {
-            return ModelPaths.safLength(ctx, model.file).coerceAtLeast(0L)
+            return ModelPaths.safLength(ctx, model.file, model.bytes).coerceAtLeast(0L)
         }
         return LocalModels.fileFor(ctx, id)?.takeIf { it.isFile }?.length() ?: 0L
     }
 
-    /** Tandai permintaan unduhan yang ditolak karena unduhan lain aktif. */
-    fun rejectBusy(id: String) {
-        _progress.value = Progress(active = false, modelId = id, error = UiText.downloadBusy)
+    /** Event sesaat saat permintaan unduhan ditolak karena unduhan lain aktif
+     *  (jangan menimpa progres unduhan yang sedang berjalan). */
+    val busyEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    fun notifyBusy() {
+        busyEvents.tryEmit(UiText.downloadBusy)
     }
 
     fun download(ctx: Context, id: String, manual: Boolean = false) {
@@ -108,12 +111,22 @@ object ModelManager {
     private fun checkInstalled(ctx: Context, model: LocalModels.Model): Check {
         if (model.sha256.isBlank()) return Check.BAD
         if (ModelPaths.isSafMode()) {
-            val doc = ModelPaths.safDocument(ctx, model.file) ?: return Check.MISSING
-            if (model.bytes > 0 && ModelPaths.documentSize(ctx, doc) != model.bytes) {
-                return Check.BAD
+            val docs = ModelPaths.safDocuments(ctx, model.file)
+            if (docs.isEmpty()) return Check.MISSING
+            val sized = if (model.bytes > 0) docs.filter {
+                ModelPaths.documentSize(ctx, it) == model.bytes
+            } else docs
+            if (sized.isEmpty()) return Check.BAD
+            var ioError = false
+            for (doc in sized) {
+                val hash = ModelPaths.safSha256(ctx, doc)
+                if (hash == null) {
+                    ioError = true
+                    continue
+                }
+                if (hash.equals(model.sha256, ignoreCase = true)) return Check.OK
             }
-            val hash = ModelPaths.safSha256(ctx, doc) ?: return Check.IO_ERROR
-            return if (hash.equals(model.sha256, ignoreCase = true)) Check.OK else Check.BAD
+            return if (ioError) Check.IO_ERROR else Check.BAD
         }
         val file = LocalModels.fileFor(ctx, model.id) ?: return Check.MISSING
         if (!file.isFile) return Check.MISSING
@@ -249,6 +262,7 @@ object ModelManager {
                 ) { downloadedInFile ->
                     if (!cancelled()) {
                         _progress.value = _progress.value.copy(
+                            active = true, modelId = id, error = null,
                             downloaded = downloadedInFile,
                             total = total
                         )

@@ -259,8 +259,12 @@ object FileJob {
                             text
                         }
                         val guess = speaker?.let {
-                            runCatching { it.identify(FloatArray(seg.size) { i -> seg[i] / 32768f }) }
-                                .getOrNull()
+                            runCatching {
+                                it.identify(
+                                    FloatArray(seg.size) { i -> seg[i] / 32768f },
+                                    useRegisteredProfiles = prefs.speakerId
+                                )
+                            }.getOrNull()
                         }
                         val turn = guess?.let { g ->
                             diarizer?.let { d -> runCatching { d.assign(g) }.getOrNull() }
@@ -291,7 +295,7 @@ object FileJob {
                 if (producedLines == 0 && failedSegments > 0) {
                     error(lastError ?: UiText.transcriptionFailed)
                 }
-                SessionBus.setLines(SessionBus.lines.value)
+                SessionBus.setLines(SessionBus.lines.value, token = sessionToken)
                 val lines = SessionBus.lines.value
                 if (lines.isNotEmpty()) {
                     val savedOk = History.store.save(

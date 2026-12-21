@@ -27,6 +27,10 @@ class PrefsStore(context: Context) {
         }
     }
 
+    private val writeLock = Any()
+    /** Ciphertext lama ada tetapi gagal didekripsi saat startup. */
+    private var keysLoadFailed = false
+
     private val _state = MutableStateFlow(load()).also {
         UiStrings.syncLanguage(it.value.uiLanguage)
     }
@@ -37,13 +41,24 @@ class PrefsStore(context: Context) {
     private fun loadKeys(): Map<String, String> {
         val enc = sp.getString("keys_enc_v2", null)
         if (enc != null) {
-            // gagal dekripsi (keystore reset / IPC sementara): mulai kosong,
-            // jangan crash. keysLoadFailed mencegah setKey() menimpa ciphertext
-            // lama dengan hanya satu kunci baru.
-            val decrypted = KeystoreCrypto.decryptKeys(enc)?.filterValues { it.isNotBlank() }
-            if (decrypted == null) keysLoadFailed = true
-            else keysLoadFailed = false
-            return decrypted ?: emptyMap()
+            // Gagal dekripsi permanen (alias hilang/korup/rusak): izinkan
+            // setKey berikutnya membuat kunci baru & menimpa ciphertext mati.
+            // Gagal sementara (IPC provider): tahan overwrite agar kunci lain
+            // tidak hilang sebelum Keystore pulih.
+            return when (val r = KeystoreCrypto.decryptKeysResult(enc)) {
+                is KeystoreCrypto.DecryptResult.Ok -> {
+                    keysLoadFailed = false
+                    r.value.filterValues { it.isNotBlank() }
+                }
+                KeystoreCrypto.DecryptResult.PermanentFailure -> {
+                    keysLoadFailed = false
+                    emptyMap()
+                }
+                KeystoreCrypto.DecryptResult.TransientFailure -> {
+                    keysLoadFailed = true
+                    emptyMap()
+                }
+            }
         }
         val legacy = Engine.entries.associate { it.name to (sp.getString("key_${it.name}", "") ?: "") }
             .filterValues { it.isNotBlank() }
@@ -134,15 +149,19 @@ class PrefsStore(context: Context) {
         )
     }
 
-    private val writeLock = Any()
-    /** Ciphertext lama ada tetapi gagal didekripsi saat startup. */
-    private var keysLoadFailed = false
-
     private fun retryKeysLoadLocked(): Map<String, String>? {
         val enc = sp.getString("keys_enc_v2", null) ?: return emptyMap()
-        val decrypted = KeystoreCrypto.decryptKeys(enc)?.filterValues { it.isNotBlank() }
-        if (decrypted != null) keysLoadFailed = false
-        return decrypted
+        return when (val r = KeystoreCrypto.decryptKeysResult(enc)) {
+            is KeystoreCrypto.DecryptResult.Ok -> {
+                keysLoadFailed = false
+                r.value.filterValues { it.isNotBlank() }
+            }
+            KeystoreCrypto.DecryptResult.PermanentFailure -> {
+                keysLoadFailed = false
+                emptyMap()
+            }
+            KeystoreCrypto.DecryptResult.TransientFailure -> null
+        }
     }
 
     fun update(block: (Prefs) -> Prefs) {
@@ -287,7 +306,7 @@ class PrefsStore(context: Context) {
     fun isConfigured(engine: Engine): Boolean = when {
         engine == Engine.LOCAL -> modelPath(engine) != null
         engine == Engine.QWEN -> QwenManager.isInstalled(AppCtx.get())
-        engine == Engine.ANDROID -> true
+        engine == Engine.ANDROID -> EngineResolver.isAndroidOnDeviceAvailable(AppCtx.get())
         engine == Engine.CUSTOM ->
             id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl) &&
                 prefs.keyOf(engine).isNotBlank()
@@ -373,7 +392,7 @@ object LocalModels {
     fun isInstalled(ctx: Context, id: String): Boolean {
         val model = byId(id) ?: return false
         if (ModelPaths.isSafMode()) {
-            val len = ModelPaths.safLength(ctx, model.file)
+            val len = ModelPaths.safLength(ctx, model.file, model.bytes)
             if (len <= 0) return false
             return if (model.bytes > 0) len == model.bytes else len > 5_000_000
         }
@@ -382,7 +401,9 @@ object LocalModels {
 
     fun fileFor(ctx: Context, id: String): java.io.File? {
         val model = byId(id) ?: return null
-        // baca dari lokasi lama bila ada, jika tidak arahkan ke lokasi tulis aktif
-        return ModelPaths.find(ctx, model.file) ?: ModelPaths.target(ctx, model.file)
+        // Baca dari lokasi lama bila ada DAN berukuran tepat; salinan rusak di
+        // lokasi lebih awal tidak boleh menutupi salinan utuh di lokasi lain.
+        return ModelPaths.findExact(ctx, model.file, model.bytes)
+            ?: ModelPaths.target(ctx, model.file)
     }
 }

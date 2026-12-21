@@ -8,7 +8,7 @@ that, the agent runs:
 ```
 python3 scripts/play_upload.py \
   --keyfile ~/.notula-play/play-api.json \
-  --aab /home/pplg/Notula-1.40-play.aab \
+  --aab /home/pplg/Notula-1.60-play.aab \
   --track internal
 ```
 
@@ -50,22 +50,23 @@ developer agreement if prompted — the API cannot skip this step.
 6. If prompted to link a Google Cloud project in Play Console
    (Settings → API access), pick the same project as in step 1.
 
-### 3. Send the key file to the agent
+### 3. Store the key file locally
 
-- Save the JSON file as `play-api.json`, then **send it as a file** in
-  this chat (do not paste its contents as text).
-- The agent stores it outside the repo:
-  `~/.notula-play/play-api.json` with `600` permissions, and never
-  commits it to Git.
+- Save the JSON file locally outside the repo, e.g.
+  `~/.notula-play/play-api.json`, with `600` permissions, and never commit
+  it to Git. **Do not send the JSON key through chat or paste its contents
+  into messages**; keep it on your machine and run uploads locally (or via
+  a secure local secret channel). If a key was ever sent through chat,
+  revoke/delete it in Google Cloud IAM and create a new key.
+- Pass the path via `--keyfile ~/.notula-play/play-api.json`.
 
 ## What stays manual in Play Console
 
-The API above only uploads the bundle + listing text. The following forms
-are still filled in the browser (answer content is prepared in
-`PLAY_STORE.md`):
+The upload script handles the bundle + listing text; Data Safety
+(`scripts/play_datasafety.py`) and listing graphics (`scripts/play_upload_images.py`)
+are also scriptable via the API. The following forms are still filled in
+the browser (answer content is prepared in `PLAY_STORE.md`):
 
-- Data Safety
 - Content rating (IARC questionnaire) and target audience
 - Foreground service declaration + demo videos
-- Screenshots, feature graphic, 512 icon (graphic assets may follow later)
 - Pricing/countries (defaults follow the first listing)

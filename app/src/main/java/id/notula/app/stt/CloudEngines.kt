@@ -70,7 +70,8 @@ internal object Http {
         if (trimmed.isEmpty()) return false
         val url = trimmed.toHttpUrlOrNull() ?: return false
         if (url.scheme == "https") return true
-        return url.scheme == "http" && (url.host == "localhost" || url.host == "127.0.0.1")
+        return url.scheme == "http" &&
+            (url.host == "localhost" || url.host == "127.0.0.1" || url.host == "::1")
     }
 
     /** Header API key aman: tanpa newline/kontrol; karakter non-ASCII ditolak jelas. */
@@ -169,8 +170,7 @@ class OpenAiCompatibleEngine(
 class GeminiEngine(
     private val apiKey: String,
     private val model: String,
-    private val language: String,
-    private val translateTo: String
+    private val language: String
 ) : SttEngine {
 
     override val label = "Gemini"
@@ -181,19 +181,13 @@ class GeminiEngine(
             val wav = AudioUtil.encodeWav(samples, sampleRate)
             val b64 = Base64.encodeToString(wav, Base64.NO_WRAP)
 
-            val wantsTranslation = translateTo.isNotBlank() && translateTo != "none"
+            // Transkripsi selalu dalam bahasa asli; terjemahan ditangani
+            // on-device oleh ML Kit (Translator), bukan di cloud.
             val instruction = buildString {
                 append("Transcribe the speech in this audio word for word. ")
                 append("Return ONLY the transcript text, without explanation, without quotes, without speaker labels. ")
-                if (!wantsTranslation) {
-                    append("Keep the original language. If there is no clear speech, return an empty string.")
-                } else {
-                    append("If there is no clear speech, return an empty string.")
-                }
+                append("Keep the original language. If there is no clear speech, return an empty string.")
                 if (language != "auto") append(" Audio kemungkinan dalam bahasa: ${id.notula.app.core.LangCodes.qwenName(language) ?: language}.")
-                if (wantsTranslation) {
-                    append(" Setelah ditranskrip, terjemahkan hasilnya ke bahasa: ${translateTo.trim()}.")
-                }
             }
 
             val payload = JSONObject().apply {

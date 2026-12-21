@@ -2,6 +2,7 @@ package id.notula.app.core
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -38,5 +39,35 @@ class SessionBusStatusTest {
         SessionBus.stop()
         assertEquals(CaptureStatus.IDLE, SessionBus.status.value)
         assertEquals(UiText.readyToRecord, SessionBus.statusText.value)
+    }
+
+    @Test
+    fun stopWithKeepErrorDoesNotKeepStopping() {
+        SessionBus.stopping("Menghentikan…")
+        SessionBus.stop(keepError = true)
+        assertEquals(CaptureStatus.IDLE, SessionBus.status.value)
+    }
+
+    @Test
+    fun stopWithKeepErrorKeepsActualError() {
+        SessionBus.fail("Model gagal dimuat")
+        SessionBus.stop(keepError = true)
+        assertEquals(CaptureStatus.ERROR, SessionBus.status.value)
+        assertEquals("Model gagal dimuat", SessionBus.statusText.value)
+        SessionBus.stop()
+    }
+
+    @Test
+    fun staleStopTokenCannotInvalidateNewerSession() {
+        SessionBus.stop()
+        val oldToken = SessionBus.tryStartToken("lama")
+        assertTrue(oldToken > 0L)
+        SessionBus.stop(token = oldToken)
+        val newToken = SessionBus.tryStartToken("baru")
+        assertTrue(newToken > oldToken)
+        // Panggilan stop usang dari sesi lama harus diabaikan.
+        SessionBus.stop(token = oldToken)
+        assertEquals(CaptureStatus.STARTING, SessionBus.status.value)
+        SessionBus.stop()
     }
 }

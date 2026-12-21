@@ -117,6 +117,10 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     val prefs by History.prefs.state.collectAsStateWithLifecycle()
     val status by SessionBus.status.collectAsStateWithLifecycle()
     val modelProgress by ModelManager.progress.collectAsStateWithLifecycle()
+    val qwenProgress by QwenManager.progress.collectAsStateWithLifecycle()
+    val speakerProgress by id.notula.app.stt.SpeakerModel.progress.collectAsStateWithLifecycle()
+    val denoiseProgress by id.notula.app.stt.DenoiseModel.progress.collectAsStateWithLifecycle()
+    val localCount by id.notula.app.core.SessionGuard.localCountFlow.collectAsStateWithLifecycle()
 
     var tab by rememberSaveable { mutableStateOf(TAB_LIVE) }
     var wasOnboarding by rememberSaveable { mutableStateOf(!prefs.onboardingDone) }
@@ -131,6 +135,27 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     var overlayPermitted by remember { mutableStateOf(Settings.canDrawOverlays(ctx)) }
     var permTick by remember { mutableStateOf(0) }
     var lastPermRequest by remember { mutableStateOf(0L) }
+    var networkTick by remember { mutableStateOf(0) }
+    var autoErrorTick by remember { mutableStateOf(-1) }
+    DisposableEffect(ctx) {
+        val cm = runCatching {
+            ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        }.getOrNull()
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+            private fun bump() { handler.post { networkTick++ } }
+            override fun onAvailable(network: android.net.Network) = bump()
+            override fun onCapabilitiesChanged(
+                network: android.net.Network,
+                caps: android.net.NetworkCapabilities
+            ) = bump()
+            override fun onLost(network: android.net.Network) = bump()
+        }
+        if (cm != null) runCatching { cm.registerDefaultNetworkCallback(cb) }
+        onDispose {
+            if (cm != null) runCatching { cm.unregisterNetworkCallback(cb) }
+        }
+    }
     val fixPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permTick++ }
@@ -237,6 +262,10 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             History.store.load()
         }
     }
+    LaunchedEffect(Unit) {
+        launch { ModelManager.busyEvents.collect { toast(it) } }
+        launch { QwenManager.busyEvents.collect { toast(it) } }
+    }
 
     LaunchedEffect(prefs.onboardingDone) {
         if (!prefs.onboardingDone) {
@@ -267,7 +296,9 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     LaunchedEffect(
         prefs.autoDownloadLocal, prefs.engine, prefs.localModelId,
         prefs.autoModel, prefs.bestModelId,
-        prefs.storageChoice, prefs.storageTreeUri, prefs.onboardingDone
+        prefs.storageChoice, prefs.storageTreeUri, prefs.onboardingDone,
+        networkTick, localCount, modelProgress.active, qwenProgress.active,
+        speakerProgress.active, denoiseProgress.active
     ) {
         if (!prefs.autoDownloadLocal) return@LaunchedEffect
         if (!prefs.onboardingDone) return@LaunchedEffect
@@ -276,9 +307,8 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             prefs.bestModelId?.takeIf { it.isNotBlank() } ?: prefs.localModelId
         } else prefs.localModelId
         if (effective == "custom") return@LaunchedEffect
-        if (ModelManager.progress.value.active || QwenManager.progress.value.active ||
-            id.notula.app.stt.DenoiseModel.progress.value.active ||
-            id.notula.app.stt.SpeakerModel.progress.value.active
+        if (localCount > 0 || modelProgress.active || qwenProgress.active ||
+            speakerProgress.active || denoiseProgress.active
         ) return@LaunchedEffect
         // Adopsi model yang sudah ada di folder pilihan sebelum memutuskan
         // untuk mengunduh (mis. setelah reinstall atau setelah folder dipilih).
@@ -301,7 +331,15 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 chosen?.id ?: LocalModels.recommended(ctx).id
             }
         } ?: return@LaunchedEffect
+        // Jangan mengulang tanpa henti bila unduhan otomatis model ini gagal;
+        // perubahan jaringan/aktivitas tugas lain akan memicu percobaan baru.
+        if (modelProgress.error != null && modelProgress.modelId == targetId &&
+            autoErrorTick == networkTick
+        ) {
+            return@LaunchedEffect
+        }
         if (!isUnmetered(ctx)) return@LaunchedEffect
+        autoErrorTick = networkTick
         ModelManager.download(ctx, targetId, manual = false)
     }
 
@@ -361,9 +399,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     fun engineReady(engine: Engine = prefs.engine): Boolean = when (engine) {
         Engine.LOCAL -> History.prefs.modelPath(Engine.LOCAL) != null
         Engine.QWEN -> QwenManager.isInstalled(ctx)
-        Engine.ANDROID -> runCatching {
-            android.speech.SpeechRecognizer.isRecognitionAvailable(ctx)
-        }.getOrDefault(false)
+        Engine.ANDROID -> id.notula.app.core.EngineResolver.isAndroidOnDeviceAvailable(ctx)
         Engine.CUSTOM ->
             id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl) &&
                 prefs.keyOf(Engine.CUSTOM).isNotBlank()
@@ -443,6 +479,10 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         }
         if (FileJob.state.value.active) {
             toast(UiText.stopTranscriptionToRecord)
+            return
+        }
+        if (id.notula.app.core.SessionGuard.isBusy()) {
+            toast(UiText.modelTaskBusy)
             return
         }
         starting = true
@@ -765,6 +805,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                     else -> SettingsScreen(
                         prefs = prefs,
                         scrollRequest = settingsScrollRequest,
+                        onScrollHandled = { settingsScrollRequest = 0 },
                         onOpenFont = { showFont = true },
                         onOpenApps = { showApps = true },
                         onToggleOverlay = { toggleOverlay() },

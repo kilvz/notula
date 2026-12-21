@@ -4,6 +4,7 @@ import id.notula.app.core.UiText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -241,6 +243,7 @@ private fun ModelRow(model: ApiModel, selected: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(13.dp))
             .background(if (selected) Violet.copy(alpha = 0.16f) else Surface2.copy(alpha = 0.55f))
             .border(
@@ -248,7 +251,7 @@ private fun ModelRow(model: ApiModel, selected: Boolean, onClick: () -> Unit) {
                 if (selected) Violet.copy(alpha = 0.55f) else Line.copy(alpha = 0.6f),
                 RoundedCornerShape(13.dp)
             )
-            .clickable { onClick() }
+            .selectable(selected = selected, role = Role.RadioButton) { onClick() }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

@@ -147,19 +147,19 @@ extern "C" JNIEXPORT jbyteArray JNICALL
 Java_id_notula_app_stt_WhisperLib_nativeTranscribe(
         JNIEnv *env, jobject, jlong ptr, jfloatArray samples, jint threads, jstring language) {
     try {
-        if (!env || !ptr || !samples) return emptyBytes(env);
+        if (!env || !ptr || !samples) return nullptr;
         jsize n = env->GetArrayLength(samples);
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
-            return emptyBytes(env);
+            return nullptr;
         }
-        if (n <= 0 || n > kMaxSamples) return emptyBytes(env);
+        if (n <= 0 || n > kMaxSamples) return nullptr;
 
         std::vector<float> pcm(static_cast<size_t>(n));
         env->GetFloatArrayRegion(samples, 0, n, pcm.data());
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
-            return emptyBytes(env);
+            return nullptr;
         }
 
         std::string lang = jstr(env, language);
@@ -189,14 +189,14 @@ Java_id_notula_app_stt_WhisperLib_nativeTranscribe(
         {
             std::lock_guard<std::mutex> lock(g_mutex);
             auto it = g_live.find(ptr);
-            if (it == g_live.end()) return emptyBytes(env);
+            if (it == g_live.end()) return nullptr;
             handle = it->second;
         }
         std::string out;
         {
             std::lock_guard<std::mutex> callLock(handle->callMutex);
             whisper_context *ctx = handle->ctx;
-            if (!ctx) return emptyBytes(env);
+            if (!ctx) return nullptr;
             // nativeFree() mengeset flag ini agar whisper_full berhenti cepat
             // dan memori model bisa dibebaskan saat ganti model/sesi.
             if (handle->aborted.load(std::memory_order_relaxed)) return emptyBytes(env);
@@ -210,8 +210,12 @@ Java_id_notula_app_stt_WhisperLib_nativeTranscribe(
                     std::chrono::steady_clock::now() - t0).count();
             LOGI("whisper_full done: rc=%d in %lld ms", rc, ms);
             if (rc != 0) {
-                LOGI("whisper_full failed");
-                return emptyBytes(env);
+                LOGI("whisper_full failed (aborted=%d)",
+                     handle->aborted.load(std::memory_order_relaxed) ? 1 : 0);
+                // Abort yang disengaja = hentikan bersih tanpa error; kegagalan
+                // native lain harus null agar Kotlin melempar IOException.
+                if (handle->aborted.load(std::memory_order_relaxed)) return emptyBytes(env);
+                return nullptr;
             }
             int segments = whisper_full_n_segments(ctx);
             if (segments < 0) segments = 0;
@@ -229,13 +233,26 @@ Java_id_notula_app_stt_WhisperLib_nativeTranscribe(
         return toBytes(env, out);
     } catch (...) {
         // Jangan panggil JNI yang melanggar aturan bila masih ada exception
-        // Java pending; kembalikan nullptr dengan aman.
+        // Java pending; kegagalan tak terduga dikembalikan null (bukan
+        // transkrip kosong palsu) agar pemanggil tahu inferensi gagal.
         if (!env || env->ExceptionCheck()) return nullptr;
-        try {
-            return emptyBytes(env);
-        } catch (...) {
-            return nullptr;
+        return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_id_notula_app_stt_WhisperLib_nativeAbort(JNIEnv *, jobject, jlong ptr) {
+    try {
+        if (!ptr) return;
+        std::lock_guard<std::mutex> lock(g_mutex);
+        auto it = g_live.find(ptr);
+        if (it != g_live.end()) {
+            // Set flag agar whisper_full yang sedang berjalan berhenti cepat
+            // tanpa melepas handle (nativeFree tetap pemilik pelepasan).
+            it->second->aborted.store(true, std::memory_order_relaxed);
         }
+    } catch (...) {
+        // Jangan biarkan exception C++ menembus JNI.
     }
 }
 

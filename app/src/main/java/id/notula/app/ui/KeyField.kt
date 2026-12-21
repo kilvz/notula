@@ -25,7 +25,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -34,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import id.notula.app.NotulaApp
 import id.notula.app.core.Engine
 import id.notula.app.core.History
 import id.notula.app.core.Prefs
@@ -65,18 +71,35 @@ fun ApiKeyField(
     val textState = remember(engine) { mutableStateOf(prefs.keyOf(engine)) }
     var visible by remember(engine) { mutableStateOf(false) }
     var focused by remember(engine) { mutableStateOf(false) }
+    val commitMutex = remember(engine) { Mutex() }
+    val commitSeq = remember(engine) { java.util.concurrent.atomic.AtomicLong(0) }
+    val committedSeq = remember(engine) { java.util.concurrent.atomic.AtomicLong(0) }
 
     fun commit(raw: String = textState.value) {
-        if (raw.trim() != History.prefs.prefs.keyOf(engine)) {
-            val ok = History.prefs.setKey(engine, raw)
-            if (!ok) {
-                Toast.makeText(
-                    ctx,
-                    if (UiStrings.isEnglish)
-                        "Could not store API key securely — try again"
-                    else "Gagal menyimpan API key dengan aman — coba lagi",
-                    Toast.LENGTH_LONG
-                ).show()
+        val target = engine
+        if (raw.trim() == History.prefs.prefs.keyOf(target)) return
+        val seq = commitSeq.incrementAndGet()
+        val appCtx = ctx.applicationContext
+        // Enkripsi Keystore tidak boleh di main thread; urutan commit dijaga
+        // agar nilai lama yang terlambat tidak menimpa nilai terbaru.
+        NotulaApp.appScope.launch(Dispatchers.IO) {
+            commitMutex.withLock {
+                if (seq <= committedSeq.get()) return@withLock
+                if (raw.trim() == History.prefs.prefs.keyOf(target)) {
+                    committedSeq.updateAndGet { maxOf(it, seq) }
+                    return@withLock
+                }
+                val ok = History.prefs.setKey(target, raw)
+                committedSeq.updateAndGet { maxOf(it, seq) }
+                if (!ok) withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        appCtx,
+                        if (UiStrings.isEnglish)
+                            "Could not store API key securely — try again"
+                        else "Gagal menyimpan API key dengan aman — coba lagi",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
         }
     }

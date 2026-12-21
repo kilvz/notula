@@ -228,10 +228,19 @@ object ModelPaths {
      * supaya model yang sudah ada langsung terdeteksi setelah folder dipilih
      * (atau setelah reinstall) tanpa perlu mengunduh ulang.
      */
+    /** Pecah path relatif dengan aman; tolak traversal (`..`) dan NUL. */
+    private fun safeParts(relative: String): List<String>? {
+        val norm = relative.replace('\\', '/')
+        if (norm.indexOf('\u0000') >= 0) return null
+        val parts = norm.split('/').filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return null
+        if (parts.any { it == "." || it == ".." }) return null
+        return parts
+    }
+
     /** Urutan kandidat path relatif di pohon SAF (murni, bisa diuji unit test). */
     fun safCandidatePaths(relative: String): List<List<String>> {
-        val parts = relative.split('/').filter { it.isNotBlank() }
-        if (parts.isEmpty()) return emptyList()
+        val parts = safeParts(relative) ?: return emptyList()
         val prefixes = listOf(
             emptyList(),
             listOf("models"),
@@ -244,10 +253,9 @@ object ModelPaths {
     }
 
     /** Semua dokumen yang cocok dengan [relative] (termasuk duplikat di subfolder). */
-    private fun safDocuments(context: Context, relative: String): List<DocumentFile> {
+    fun safDocuments(context: Context, relative: String): List<DocumentFile> {
         val root = safRoot(context) ?: return emptyList()
-        val parts = relative.split('/').filter { it.isNotBlank() }
-        if (parts.isEmpty()) return emptyList()
+        val parts = safeParts(relative) ?: return emptyList()
         val found = LinkedHashMap<String, DocumentFile>()
         for (candidate in safCandidatePaths(relative)) {
             walkPath(root, candidate)?.let { found[it.uri.toString()] = it }
@@ -267,8 +275,28 @@ object ModelPaths {
         return found.values.toList()
     }
 
-    fun safDocument(context: Context, relative: String): DocumentFile? =
-        safDocuments(context, relative).firstOrNull()
+    fun safDocument(context: Context, relative: String): DocumentFile? {
+        val docs = safDocuments(context, relative)
+        if (docs.size <= 1) return docs.firstOrNull()
+        // Utamakan duplikat berukuran valid (ukuran provider kadang 0).
+        return docs.firstOrNull { documentSize(context, it) > 0 } ?: docs.firstOrNull()
+    }
+
+    /** Dokumen SAF pertama yang cocok ukuran dan (bila diketahui) SHA-256. */
+    fun safValidDocument(
+        context: Context,
+        relative: String,
+        expectedSize: Long = -1L,
+        expectedSha256: String? = null
+    ): DocumentFile? = safDocuments(context, relative).firstOrNull { doc ->
+        val size = documentSize(context, doc)
+        val shaKnown = !expectedSha256.isNullOrBlank()
+        // Provider kadang melaporkan ukuran 0; bila SHA diketahui, hash tetap
+        // membuktikan isi valid.
+        (expectedSize <= 0L || size == expectedSize || (size == 0L && shaKnown)) &&
+            (!shaKnown ||
+                safSha256(context, doc)?.equals(expectedSha256, ignoreCase = true) == true)
+    }
 
     /** Ukuran dokumen SAF yang andal (provider kadang melaporkan 0). */
     fun documentSize(context: Context, doc: DocumentFile): Long {
@@ -346,9 +374,12 @@ object ModelPaths {
     }
 
     /** Ukuran berkas di folder SAF, atau -1 bila tidak ada. */
-    fun safLength(context: Context, relative: String): Long {
-        val doc = safDocument(context, relative) ?: return -1L
-        return documentSize(context, doc).takeIf { it > 0 } ?: -1L
+    fun safLength(context: Context, relative: String, expectedSize: Long = -1L): Long {
+        val docs = safDocuments(context, relative)
+        if (docs.isEmpty()) return -1L
+        val sizes = docs.map { documentSize(context, it) }
+        if (expectedSize > 0L && sizes.any { it == expectedSize }) return expectedSize
+        return sizes.firstOrNull { it > 0L } ?: -1L
     }
 
     /** Hapus SEMUA duplikat dokumen untuk [relative]; true bila semuanya hilang. */
@@ -376,6 +407,7 @@ object ModelPaths {
      */
     fun copyToSaf(context: Context, relative: String, source: File): Boolean {
         if (!source.isFile) return false
+        if (safeParts(relative) == null) return false
         synchronized(lockFor(relative)) {
             return runCatching { copyToSafLocked(context, relative, source) }
                 .getOrDefault(false)
@@ -384,8 +416,7 @@ object ModelPaths {
 
     private fun copyToSafLocked(context: Context, relative: String, source: File): Boolean {
         var dir = safRoot(context) ?: return false
-        val parts = relative.split('/').filter { it.isNotBlank() }
-        if (parts.isEmpty()) return false
+        val parts = safeParts(relative) ?: return false
         for (part in parts.dropLast(1)) {
             val existing = runCatching { dir.listFiles() }.getOrDefault(emptyArray())
                 .firstOrNull { it.name.equals(part, ignoreCase = true) && it.isDirectory }
@@ -498,15 +529,36 @@ object ModelPaths {
         if (SessionGuard.isBusy()) return
         val root = internalRoot(context)
         if (!root.exists()) return
-        val known = LocalModels.ALL.map { it.file }.toSet() + SPEAKER_REL
+        val known = (LocalModels.ALL.map { it.file } + SPEAKER_REL)
+            .map { it.replace('\\', '/') }
+            .toSet()
+        val knownNamesByDir = known.groupBy(
+            { it.substringBeforeLast('/', "") },
+            { it.substringAfterLast('/') }
+        )
         val keep = keepRelatives.map { it.replace('\\', '/') }.toSet()
         val tmpCutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
-        root.walkTopDown().filter { it.isFile }.forEach { f ->
-            val rel = f.relativeTo(root).path.replace('\\', '/')
-            val staleTmp = f.name.contains(".tmp") && f.lastModified() < tmpCutoff
-            val knownStale = rel in known && rel !in keep
-            if (staleTmp || knownStale) {
-                runCatching { f.delete() }
+        // Pegang gate SessionGuard selama pemindaian/penghapusan agar sesi baru
+        // tidak bisa mulai di tengah pembersihan (TOCTOU).
+        synchronized(SessionGuard.gate) {
+            if (SessionGuard.isBusy()) return
+            runCatching {
+                root.walkTopDown().filter { it.isFile }.forEach { f ->
+                    val rel = f.relativeTo(root).path.replace('\\', '/')
+                    val dir = rel.substringBeforeLast('/', "")
+                    val names = knownNamesByDir[dir].orEmpty()
+                    // Hanya berkas sementara milik nama model resmi yang dikenal
+                    // (bukan berkas bertanda ".tmp" milik model kustom).
+                    val staleTmp = f.lastModified() < tmpCutoff && names.any { kn ->
+                        f.name.startsWith("$kn.tmp") ||
+                            f.name.startsWith("$kn.new-") ||
+                            f.name.startsWith("$kn.bak-")
+                    }
+                    val knownStale = rel in known && rel !in keep
+                    if (staleTmp || knownStale) {
+                        runCatching { f.delete() }
+                    }
+                }
             }
         }
     }
@@ -527,6 +579,7 @@ object ModelPaths {
         expectedSha256: String? = null,
         expectedSize: Long = -1L
     ): File? {
+        if (safeParts(relative) == null) return null
         synchronized(lockFor(relative)) {
             return stagedCopyLocked(context, relative, expectedSha256, expectedSize)
         }
@@ -656,6 +709,7 @@ object ModelPaths {
         expectedSha256: String? = null,
         expectedSize: Long = -1L
     ): NativeHandle? {
+        if (safeParts(relative) == null) return null
         // Jangan pernah menyerahkan berkas tanpa SHA-256 resmi ke parser native.
         val sha = (expectedSha256 ?: knownSha256(relative)) ?: return null
         if (isSafMode()) {
@@ -719,10 +773,20 @@ object ModelPaths {
             ).distinctBy { it.absolutePath }
         }
 
-    fun find(context: Context, relative: String): File? =
-        candidates(context).asSequence()
+    fun find(context: Context, relative: String): File? {
+        if (safeParts(relative) == null) return null
+        return candidates(context).asSequence()
             .map { File(it, relative) }
             .firstOrNull { it.exists() }
+    }
+
+    /** Cari berkas yang ada DAN berukuran persis [expectedSize] di semua lokasi kandidat. */
+    fun findExact(context: Context, relative: String, expectedSize: Long): File? {
+        if (safeParts(relative) == null) return null
+        return candidates(context).asSequence()
+            .map { File(it, relative) }
+            .firstOrNull { it.isFile && (expectedSize <= 0L || it.length() == expectedSize) }
+    }
 
     fun target(context: Context, relative: String): File = File(root(context), relative)
 
@@ -744,6 +808,7 @@ object ModelPaths {
      */
     fun migrateToPublic(context: Context) {
         if (!isPublicActive()) return
+        if (SessionGuard.isBusy()) return
         synchronized(migrateLock) {
             val src = internalRoot(context)
             if (!src.exists()) return
@@ -755,34 +820,40 @@ object ModelPaths {
             }.getOrDefault(emptyList())
             for (file in files) {
                 val rel = file.relativeTo(src).path.replace('\\', '/')
-                if (rel.endsWith(".part") || file.name.contains(".tmp")) continue
-                val out = File(dst, rel)
-                val sha = knownSha256(rel)
-                if (out.isFile && out.length() == file.length() &&
-                    (sha == null || fileMatchesSha(out, sha))
-                ) {
-                    continue
-                }
-                out.parentFile?.mkdirs()
-                val free = (out.parentFile ?: dst).usableSpace
-                if (free < file.length()) continue
-                val tmp = File(out.absolutePath + ".tmp-" + System.nanoTime())
-                val copied = runCatching {
-                    file.inputStream().use { inp ->
-                        FileOutputStream(tmp).use { o ->
-                            val result = copyWithDigest(inp, o)
-                            o.fd.sync()
-                            result
-                        }
+                if (safeParts(rel) == null) continue
+                if (rel.endsWith(".part") || file.name.contains(".tmp") ||
+                    file.name.contains(".new-") || file.name.contains(".bak-")
+                ) continue
+                synchronized(lockFor(rel)) {
+                    if (SessionGuard.isBusy()) return
+                    val out = File(dst, rel)
+                    val sha = knownSha256(rel)
+                    if (out.isFile && out.length() == file.length() &&
+                        (sha == null || fileMatchesSha(out, sha))
+                    ) {
+                        return@synchronized
                     }
-                }.getOrNull()
-                val ok = copied != null && copied.first == file.length() &&
-                    (sha == null || copied.second.equals(sha, ignoreCase = true))
-                if (!ok || !replaceModelFile(tmp, out)) {
-                    runCatching { tmp.delete() }
-                    continue
+                    out.parentFile?.mkdirs()
+                    val free = (out.parentFile ?: dst).usableSpace
+                    if (free < file.length()) return@synchronized
+                    val tmp = File(out.absolutePath + ".tmp-" + System.nanoTime())
+                    val copied = runCatching {
+                        file.inputStream().use { inp ->
+                            FileOutputStream(tmp).use { o ->
+                                val result = copyWithDigest(inp, o)
+                                o.fd.sync()
+                                result
+                            }
+                        }
+                    }.getOrNull()
+                    val ok = copied != null && copied.first == file.length() &&
+                        (sha == null || copied.second.equals(sha, ignoreCase = true))
+                    if (!ok || !replaceModelFile(tmp, out)) {
+                        runCatching { tmp.delete() }
+                        return@synchronized
+                    }
+                    if (sha != null) rememberVerified(out, sha)
                 }
-                if (sha != null) rememberVerified(out, sha)
             }
         }
     }
@@ -903,7 +974,8 @@ internal fun downloadModelPart(
                 val body = res.body ?: throw IOException(UiText.emptyResponse)
                 val contentLength = body.contentLength()
                 val contentType = res.header("Content-Type")?.lowercase(Locale.ROOT).orEmpty()
-                val append = have > 0 && res.code == 206
+                val isPartial = res.code == 206
+                val append = have > 0 && isPartial
                 if (contentType.startsWith("text/html") ||
                     contentType.startsWith("application/xhtml")
                 ) {
@@ -919,19 +991,27 @@ internal fun downloadModelPart(
                     runCatching { part.delete() }
                     throw IOException(UiText.modelFileIncomplete)
                 }
-                if (append) {
-                    // Validasi Content-Range: "bytes <start>-<end>/<total>".
-                    val range = res.header("Content-Range")
+                if (isPartial) {
+                    // Validasi Content-Range: "bytes <start>-<end>/<total>" (utuh,
+                    // tidak boleh ada byte sesudahnya/awalan bebas).
+                    val range = res.header("Content-Range")?.trim()
                     val match = range?.let {
-                        Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""").find(it)
+                        Regex("""^bytes\s+(\d+)-(\d+)/(\d+|\*)$""").matchEntire(it)
                     }
                     val rangeStart = match?.groupValues?.get(1)?.toLongOrNull()
-                    val rangeTotal = match?.groupValues?.get(3)?.toLongOrNull()
-                    val rangeBad = rangeStart == null || rangeStart != have ||
+                    val rangeEnd = match?.groupValues?.get(2)?.toLongOrNull()
+                    val totalToken = match?.groupValues?.get(3)
+                    val rangeTotal = totalToken?.takeIf { it != "*" }?.toLongOrNull()
+                    val totalInvalid = totalToken != null && totalToken != "*" && rangeTotal == null
+                    val rangeBad = rangeStart == null || rangeEnd == null ||
+                        totalToken == null || totalInvalid ||
+                        rangeStart != have ||
+                        rangeEnd < rangeStart ||
+                        (expected > 0 && rangeEnd >= expected) ||
                         (expected > 0 && rangeTotal != null && rangeTotal != expected) ||
-                        (expected > 0 && contentLength > 0 && have + contentLength != expected)
+                        (contentLength > 0 && rangeEnd - rangeStart + 1 != contentLength)
                     if (rangeBad) {
-                        if (!retriedFresh) {
+                        if (have > 0 && !retriedFresh) {
                             runCatching { part.delete() }
                             retryFresh = true
                             return@use

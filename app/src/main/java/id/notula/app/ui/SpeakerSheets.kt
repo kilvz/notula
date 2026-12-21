@@ -277,13 +277,13 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
             return
         }
         if (recording || analyzing) return
-        if (!id.notula.app.core.SessionGuard.tryEnterLocal()) {
-            Toast.makeText(ctx, UiStrings.s110, Toast.LENGTH_SHORT).show()
-            return
-        }
-        recording = true
         pendingEmb = null
         scope.launch {
+            if (!id.notula.app.core.SessionGuard.tryEnterLocal()) {
+                Toast.makeText(ctx, UiStrings.s110, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            recording = true
             try {
                 val installedNow = withContext(Dispatchers.IO) {
                     runCatching { SpeakerModel.installed(ctx) }.getOrDefault(false)
@@ -670,6 +670,7 @@ private fun ProfileRow(p: VoiceProfile, onDelete: () -> Unit) {
     }
 }
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.InternalCoroutinesApi::class)
 @SuppressLint("MissingPermission")
 private suspend fun recordSample(seconds: Int): FloatArray? = withContext(Dispatchers.IO) {
     val rate = 16000
@@ -702,7 +703,9 @@ private suspend fun recordSample(seconds: Int): FloatArray? = withContext(Dispat
     var released = false
     // Sheet ditutup -> coroutine dibatalkan -> stop() membuka read() yang
     // blocking; recLock menjaga stop/start/release tidak balapan.
-    val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+    val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion(
+        onCancelling = true
+    ) { cause ->
         if (cause != null) synchronized(recLock) {
             if (started && !released) runCatching { rec.stop() }
         }

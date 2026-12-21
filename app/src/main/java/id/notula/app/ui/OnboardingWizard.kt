@@ -906,8 +906,8 @@ private fun wizardCustomBaseUrlError(raw: String): String? {
     val ok = id.notula.app.stt.Http.isAllowedBaseUrl(url)
     if (ok) return null
     return if (UiStrings.isEnglish) {
-        "Use an https:// URL (http:// only for localhost / 127.0.0.1)."
+        "Use an https:// URL (http:// only for localhost / 127.0.0.1 / ::1)."
     } else {
-        "Gunakan URL https:// (http:// hanya untuk localhost / 127.0.0.1)."
+        "Gunakan URL https:// (http:// hanya untuk localhost / 127.0.0.1 / ::1)."
     }
 }

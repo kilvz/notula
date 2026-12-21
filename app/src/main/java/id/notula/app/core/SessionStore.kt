@@ -135,6 +135,17 @@ class SessionStore(private val context: Context) {
         runCatching { file.delete() }
         runCatching { backup.delete() }
         runCatching { tmp.delete() }
+        // Hapus juga salinan karantina .corrupt-* (bisa berisi transkrip
+        // plaintext lama / embedding biometrik) agar tidak tertinggal.
+        runCatching {
+            context.filesDir.listFiles()?.forEach { f ->
+                if (f.name.startsWith("sessions.json.corrupt-") ||
+                    f.name.startsWith("sessions.json.bak.corrupt-")
+                ) {
+                    runCatching { f.delete() }
+                }
+            }
+        }
     }
 
     private fun looksEncrypted(f: File): Boolean = runCatching {
@@ -160,10 +171,14 @@ class SessionStore(private val context: Context) {
         }
         val encrypted = raw.startsWith(PREFIX)
         val jsonText = if (encrypted) {
-            // Gagal dekripsi = transient/keystore tidak tersedia; jangan
-            // dianggap JSON rusak dan jangan pernah ditimpa.
-            KeystoreCrypto.decryptText(raw.removePrefix(PREFIX))
-                ?: return ReadResult.TransientFailure
+            when (val r = KeystoreCrypto.decryptTextResult(raw.removePrefix(PREFIX))) {
+                is KeystoreCrypto.DecryptResult.Ok -> r.value
+                // Kunci/data rusak permanen: karantina berkas lama lalu izinkan
+                // sesi baru disimpan dengan kunci Keystore baru.
+                KeystoreCrypto.DecryptResult.PermanentFailure -> return ReadResult.Corrupt
+                // Gagal sementara: jangan sentuh/timpa berkas sampai pulih.
+                KeystoreCrypto.DecryptResult.TransientFailure -> return ReadResult.TransientFailure
+            }
         } else raw
         return try {
             ReadResult.Ok(decode(jsonText), encrypted)

@@ -36,9 +36,9 @@ object EngineResolver {
 
     fun resolve(context: Context, prefs: Prefs): Choice {
         val localReady = localPath(context, prefs) != null
-        val androidReady = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }
-            .getOrDefault(false)
-        val androidOnDeviceReady = isAndroidOnDeviceAvailable(context)
+        // Engine.ANDROID berlabel on-device dan online=false: hanya dianggap
+        // siap bila recognizer on-device (offline) benar-benar tersedia.
+        val androidReady = isAndroidOnDeviceAvailable(context)
         val micOnly = prefs.mode == CaptureMode.MIC
         val online = hasNetwork(context)
 
@@ -56,7 +56,7 @@ object EngineResolver {
             )
             // Otomatis ke Android hanya bila recognizer on-device tersedia:
             // fallback dari LOCAL/QWEN tidak boleh diam-diam memakai cloud.
-            micOnly && androidOnDeviceReady -> Choice(
+            micOnly && androidReady -> Choice(
                 Engine.ANDROID,
                 UiText.engineNotAvailableAndroid(UiText.engineTitle(from))
             )

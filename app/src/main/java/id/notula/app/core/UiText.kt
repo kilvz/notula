@@ -203,8 +203,8 @@ object UiText {
         t("Interrupted: $mb MB — can be resumed", "Terputus: $mb MB — bisa dilanjutkan")
 
     val qwenModelNote: String get() = t(
-        "941 MB · more accurate, needs arm64 & RAM ≥ 6 GB",
-        "941 MB · lebih akurat, butuh arm64 & RAM ≥6 GB"
+        "941 MB · more accurate, needs arm64 & RAM ≥ 5.5 GB",
+        "941 MB · lebih akurat, butuh arm64 & RAM ≥5.5 GB"
     )
 
     fun qwenProgress(mb: Long, totalMb: Long, incomplete: Boolean): String {
@@ -251,8 +251,8 @@ object UiText {
     )
 
     val androidEngineNote: String get() = t(
-        "Built-in Android engine: instant and free, no downloads. Works for Microphone mode only (not app audio).",
-        "Mesin bawaan Android: instan dan gratis, tanpa unduhan. Hanya bekerja untuk mode Mikrofon (tidak untuk audio aplikasi)."
+        "Built-in Android engine: instant and free, no downloads. Uses the device's on-device speech recognizer (Android 12+ with offline recognition available); Microphone mode only. Audio never goes to a cloud recognizer.",
+        "Mesin bawaan Android: instan dan gratis, tanpa unduhan. Memakai pengenal suara on-device perangkat (Android 12+ dengan pengenalan offline tersedia); hanya mode Mikrofon. Audio tidak pernah dikirim ke pengenal cloud."
     )
 
     val apiKeyStorageNote: String get() = t(
@@ -638,6 +638,10 @@ object UiText {
     )
     val networkProblem: String get() = t("Network problem, trying again…", "Jaringan bermasalah, mencoba lagi…")
     val busyWaiting: String get() = t("Engine is busy, waiting…", "Mesin sibuk, menunggu…")
+    val modelTaskBusy: String get() = t(
+        "Wait for the current model task to finish first.",
+        "Tunggu tugas model yang sedang berjalan selesai dulu."
+    )
     val langUnsupportedFallback: String get() = t(
         "Language not supported by the device, using the device language…",
         "Bahasa tidak didukung perangkat, memakai bahasa perangkat…"
@@ -699,16 +703,15 @@ object UiText {
         "Android speech recognition unavailable", "Pengenalan suara Android tidak tersedia"
     )
     val androidUnavailable: String get() = t(
-        "This device has no system speech-recognition service. Choose another engine.",
-        "Perangkat ini tidak punya layanan pengenalan suara sistem. Pilih mesin lain."
+        "An on-device (offline) Android speech recognizer is not available on this device. Choose another engine.",
+        "Pengenal suara Android on-device (offline) tidak tersedia di perangkat ini. Pilih mesin lain."
     )
     val usageAccessRequiredForFilter: String get() = t(
         "Usage Access is required for app audio filtering. Grant it in Settings or turn off filtering.",
         "Akses penggunaan dibutuhkan untuk filter suara aplikasi. Berikan di Pengaturan atau matikan filter."
     )
-    val androidNetworkNote: String get() = t(
-        "On-device Android speech recognition is unavailable; system recognition may use the network.",
-        "Pengenalan suara on-device Android tidak tersedia; pengenalan sistem dapat memakai jaringan."
+    fun recordReadFailed(code: Int): String = t(
+        "Audio input error ($code).", "Kesalahan input audio ($code)."
     )
     val historySaveFailed: String get() = t(
         "Could not save history. Free up storage and try again.",
@@ -726,8 +729,8 @@ object UiText {
         "Custom server URL is invalid", "URL server kustom tidak valid"
     )
     val customUrlInvalid: String get() = t(
-        "Enter a valid HTTPS Base URL (HTTP only for localhost/127.0.0.1) in Settings.",
-        "Isi Base URL HTTPS yang valid (HTTP hanya untuk localhost/127.0.0.1) di Pengaturan."
+        "Enter a valid HTTPS Base URL (HTTP only for localhost/127.0.0.1/::1) in Settings.",
+        "Isi Base URL HTTPS yang valid (HTTP hanya untuk localhost/127.0.0.1/::1) di Pengaturan."
     )
     val apiKeyShow: String get() = t("Show", "Tampilkan")
     val apiKeyHide: String get() = t("Hide", "Sembunyikan")

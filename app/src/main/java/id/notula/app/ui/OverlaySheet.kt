@@ -179,6 +179,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                         fontSize = 11.5.sp,
                         fontFamily = Fonts.family(font.id),
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(9.dp))
                             .background(if (active) Violet.copy(alpha = 0.18f) else Surface2.copy(alpha = 0.6f))
                             .border(
@@ -186,7 +187,9 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                                 if (active) Violet.copy(alpha = 0.6f) else Line.copy(alpha = 0.5f),
                                 RoundedCornerShape(9.dp)
                             )
-                            .clickable { History.prefs.update { it.copy(overlayFontId = font.id) } }
+                            .selectable(selected = active, role = Role.RadioButton) {
+                                History.prefs.update { it.copy(overlayFontId = font.id) }
+                            }
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }

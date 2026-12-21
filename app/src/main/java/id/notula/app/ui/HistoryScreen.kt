@@ -369,8 +369,15 @@ private fun SessionDetail(
             onConfirm = { name ->
                 renameLine = null
                 scope.launch {
-                    withContext(NonCancellable) {
+                    val result = withContext(NonCancellable) {
                         runCatching { onUpdated(SpeakerActions.applySession(session, line, name)) }
+                    }
+                    result.exceptionOrNull()?.let { e ->
+                        Toast.makeText(
+                            ctx,
+                            e.message ?: UiText.historySaveFailed,
+                            Toast.LENGTH_LONG
+                        ).show()
                     }
                 }
             }

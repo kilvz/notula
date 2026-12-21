@@ -361,8 +361,7 @@ class VoiceStore(context: Context) {
                     _profiles.value = beforeRename
                     return@withLock
                 }
-                ClusterNames.remove(id)
-                ClusterNames.put(merged.id, merged.name to merged.id)
+                ClusterNames.redirect(id, merged.name, merged.id)
             } else {
                 _profiles.value =
                     beforeRename.map { if (it.id == id) it.copy(name = clean) else it }

@@ -87,11 +87,11 @@ class SpeakerIdentifier(context: Context) : Closeable {
      * Analisis segmen 16 kHz mono. Selalu mencoba gender; identitas hanya
      * bila model tersedia dan audio cukup panjang.
      */
-    fun identify(pcm: FloatArray): SpeakerGuess {
+    fun identify(pcm: FloatArray, useRegisteredProfiles: Boolean = true): SpeakerGuess {
         lock.lock()
         try {
             return if (closed) SpeakerGuess(profile = null, gender = null, emb = null)
-            else identifyLocked(pcm)
+            else identifyLocked(pcm, useRegisteredProfiles)
         } finally {
             lock.unlock()
             // Bila sesi dihentikan saat analisis berjalan (termasuk saat
@@ -106,20 +106,22 @@ class SpeakerIdentifier(context: Context) : Closeable {
         }
     }
 
-    private fun identifyLocked(pcm: FloatArray): SpeakerGuess {
+    private fun identifyLocked(pcm: FloatArray, useRegisteredProfiles: Boolean): SpeakerGuess {
         val t0 = System.nanoTime()
         val gender = genderOf(pcm)
         val t1 = System.nanoTime()
         val emb = if (extractor != null && !closed && pcm.size >= 16000) embedding(pcm) else null
         val t2 = System.nanoTime()
-        val profile = emb?.let { History.voices.match(it, genderHint = gender) }
+        val profile = if (useRegisteredProfiles) {
+            emb?.let { History.voices.match(it, genderHint = gender) }
+        } else null
         val t3 = System.nanoTime()
         val profileGender = VoiceStore.normalizeGender(profile?.gender)
         // bestScore() memindai semua profil; dulu selalu dihitung hanya untuk
         // satu baris log, bahkan di build rilis.
         debugLog("SpeakerId") {
             "identify: ${pcm.size / 16000.0}s gender=$gender emb=${emb?.size} " +
-                "best=${emb?.let { "%.2f".format(java.util.Locale.US, History.voices.bestScore(it)) } ?: "-"} " +
+                "best=${if (useRegisteredProfiles) emb?.let { "%.2f".format(java.util.Locale.US, History.voices.bestScore(it)) } ?: "-" else "off"} " +
                 "profile=${if (profile != null) "yes" else "no"} " +
                 "ms(gender=${(t1 - t0) / 1_000_000}, emb=${(t2 - t1) / 1_000_000}, " +
                 "match=${(t3 - t2) / 1_000_000})"

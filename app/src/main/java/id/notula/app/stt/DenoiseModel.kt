@@ -158,7 +158,7 @@ object DenoiseModel {
         .build()
 
     fun file(ctx: Context, rel: String, expected: Long): File? =
-        ModelPaths.find(ctx, rel)?.takeIf { it.length() == expected }
+        ModelPaths.findExact(ctx, rel, expected)
 
     private fun expectedSize(sp: Spec, rel: String): Long? {
         sp.files.firstOrNull { it.rel == rel }?.let { return it.size }
@@ -177,7 +177,7 @@ object DenoiseModel {
         return rels(sp).all { rel ->
             val size = expectedSize(sp, rel) ?: return@all false
             if (ModelPaths.isSafMode()) {
-                ModelPaths.safLength(ctx, rel) == size
+                ModelPaths.safLength(ctx, rel, size) == size
             } else {
                 file(ctx, rel, size) != null
             }
@@ -276,12 +276,8 @@ object DenoiseModel {
     }
 
     /** true bila berkas di SAF sudah ukuran persis + SHA-256 cocok. */
-    private fun safValid(ctx: Context, rel: String, size: Long, sha256: String): Boolean {
-        if (ModelPaths.safLength(ctx, rel) != size) return false
-        val doc = ModelPaths.safDocument(ctx, rel) ?: return false
-        val hash = ModelPaths.safSha256(ctx, doc) ?: return false
-        return hash.equals(sha256, ignoreCase = true)
-    }
+    private fun safValid(ctx: Context, rel: String, size: Long, sha256: String): Boolean =
+        ModelPaths.safValidDocument(ctx, rel, size, sha256) != null
 
     private fun run(ctx: Context, sp: Spec, gen: Int) {
         val total = sp.totalBytes

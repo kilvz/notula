@@ -61,6 +61,7 @@ import id.notula.app.stt.VoiceStore
 import id.notula.app.stt.VadSegmenter
 import id.notula.app.util.AudioUtil
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -418,6 +419,7 @@ class CaptureService : Service() {
         val capturedAtMs: Long = System.currentTimeMillis()
     )
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private suspend fun runPcmPipeline(note: String? = null, token: Long) {
         if (prefs.mode != CaptureMode.MIC && prefs.filterApps &&
             prefs.selectedApps.isNotEmpty() && !UsageTracker.hasAccess(this)
@@ -476,11 +478,13 @@ class CaptureService : Service() {
         }
 
         val local = EngineFactory.create(prefs, modelPath)
-        if (!running) {
+        val engineInstalled = synchronized(stateLock) {
+            if (!running) false else { engine = local; true }
+        }
+        if (!engineInstalled) {
             runCatching { local.close() }
             return
         }
-        engine = local
         memoryNote?.let { SessionBus.setNote(it) }
         // Pengurang derau eksperimental (model GTCRN diunduh terpisah).
         if (prefs.denoise) {
@@ -489,14 +493,19 @@ class CaptureService : Service() {
                 SessionBus.setNote(UiText.denoiseModelMissing)
             } else {
                 val enh = runCatching { SpeechEnhancer(prefs.denoiseModel, handle.paths) }.getOrNull()
-                if (!running) {
-                    runCatching { enh?.close() }
-                    runCatching { handle.close() }
-                    return
-                }
                 if (enh?.available == true) {
-                    enhancer = enh
-                    denoiseHandle = handle
+                    val enhInstalled = synchronized(stateLock) {
+                        if (!running) false else {
+                            enhancer = enh
+                            denoiseHandle = handle
+                            true
+                        }
+                    }
+                    if (!enhInstalled) {
+                        runCatching { enh.close() }
+                        runCatching { handle.close() }
+                        return
+                    }
                 } else {
                     runCatching { enh?.close() }
                     runCatching { handle.close() }
@@ -513,23 +522,36 @@ class CaptureService : Service() {
         // Kembalikan pesan error (atau null bila sukses); JANGAN memanggil
         // shutdown() dari dalam Deferred ini agar tidak deadlock dengan
         // worker yang menunggu warmup.await().
-        val warmup: Deferred<String?>? = if (needsWarmup) scope.async {
+        val warmup: Deferred<String?>? = if (needsWarmup) scope.async(start = CoroutineStart.LAZY) {
             runCatching { local.warmUp() }
                 .exceptionOrNull()
                 ?.let { it.message ?: UiText.whisperLoadFailed }
         } else null
-        warmupJob = warmup
+        if (warmup != null) {
+            val warmupInstalled = synchronized(stateLock) {
+                if (!running) false else { warmupJob = warmup; true }
+            }
+            if (!warmupInstalled) {
+                warmup.cancel()
+                return
+            }
+            warmup.start()
+        } else {
+            warmupJob = null
+        }
         SessionBus.running(if (warmup != null) loadingText else readyStatus)
         if (warmup != null) {
             scope.launch {
                 val err = runCatching { warmup.await() }.getOrNull()
+                // Token mencegah observer sesi lama mematikan/menimpa sesi baru.
+                val current = running && SessionBus.currentEpoch() == token
                 if (err != null) {
-                    if (running) {
-                        SessionBus.fail(err)
+                    if (current) {
+                        SessionBus.fail(err, token)
                         shutdown(err)
                     }
-                } else if (running && SessionBus.statusText.value == loadingText) {
-                    SessionBus.status(readyStatus)
+                } else if (current && SessionBus.statusText.value == loadingText) {
+                    SessionBus.status(readyStatus, token)
                 }
             }
         }
@@ -543,7 +565,7 @@ class CaptureService : Service() {
             onUndeliveredElement = { if (running) SessionBus.status(UiText.busyWaiting) }
         )
         val failures = intArrayOf(0)
-        val worker = scope.launch {
+        val worker = scope.launch(start = CoroutineStart.LAZY) {
             // Tunggu model selesai dimuat sebelum memproses segmen pertama.
             val warmupError = warmup?.let { runCatching { it.await() }.getOrNull() }
             if (warmupError != null) {
@@ -556,18 +578,20 @@ class CaptureService : Service() {
             if (!running) return@launch
             // Pengenal pembicara dimuat di worker agar perekaman bisa mulai duluan.
             val speaker = if (prefs.speakerId || prefs.diarize) {
-                runCatching { SpeakerIdentifier(this@CaptureService) }.getOrNull()?.also {
-                    if (!running) {
-                        runCatching { it.close() }
+                val candidate = runCatching { SpeakerIdentifier(this@CaptureService) }.getOrNull()
+                if (candidate != null) {
+                    val installed = synchronized(stateLock) {
+                        if (!running) false else { speakerRef = candidate; true }
+                    }
+                    if (!installed) {
+                        runCatching { candidate.close() }
                         return@launch
                     }
-                    speakerRef = it
-                    if (!it.hasModel) {
-                        SessionBus.setNote(
-                            UiText.speakerModelHint
-                        )
+                    if (!candidate.hasModel) {
+                        SessionBus.setNote(UiText.speakerModelHint)
                     }
                 }
+                candidate
             } else null
             val diarizer = if (prefs.diarize) {
                 SessionDiarizer(prefs.diarizeThreshold)
@@ -616,16 +640,18 @@ class CaptureService : Service() {
                         runCatching { e.process(merged) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: merged
                     } ?: merged
                     if (enhancer != null && running) SessionBus.status(UiText.transcribing(seconds))
-                    val guess = speaker?.let {
-                        runCatching { it.identify(toFloat(audio)) }.getOrNull()
-                    }
-                    val turn = guess?.let { g ->
-                        diarizer?.let { d -> runCatching { d.assign(g) }.getOrNull() }
-                    }
                     val text = local.transcribe(audio, 16000)
                     // Sesi bisa saja sudah dihentikan selagi transkripsi jalan.
                     if (!running) break
                     if (text.isNotBlank()) {
+                        val guess = speaker?.let {
+                            runCatching {
+                                it.identify(toFloat(audio), useRegisteredProfiles = prefs.speakerId)
+                            }.getOrNull()
+                        }
+                        val turn = guess?.let { g ->
+                            diarizer?.let { d -> runCatching { d.assign(g) }.getOrNull() }
+                        }
                         val out = Translator.process(text, prefs)
                         SessionBus.addLine(
                             text = out,
@@ -670,7 +696,14 @@ class CaptureService : Service() {
             }
         }
 
-        workerJob = worker
+        val workerInstalled = synchronized(stateLock) {
+            if (!running) false else { workerJob = worker; true }
+        }
+        if (!workerInstalled) {
+            worker.cancel()
+            return
+        }
+        worker.start()
         val jobs = mutableListOf<Job>()
         val needsMic = prefs.mode != CaptureMode.DEVICE
         val needsDevice = prefs.mode != CaptureMode.MIC
@@ -844,18 +877,32 @@ class CaptureService : Service() {
         val frame = 20 // ms
         val buffer = ShortArray(inputRate / 1000 * frame * channels)
         try {
+            if (!running) return@withContext
             try {
                 record.startRecording()
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 throw IllegalStateException(UiText.recordStartFailed(t.message), t)
             }
+            var consecutiveReadErrors = 0
             while (isActive && running) {
                 val n = record.read(buffer, 0, buffer.size)
                 if (n <= 0) {
-                    if (n < 0) delay(30)
+                    if (n < 0) {
+                        consecutiveReadErrors++
+                        if (n == AudioRecord.ERROR_DEAD_OBJECT ||
+                            n == AudioRecord.ERROR_INVALID_OPERATION ||
+                            consecutiveReadErrors >= 8
+                        ) {
+                            throw IllegalStateException(UiText.recordReadFailed(n))
+                        }
+                        delay(30)
+                    } else {
+                        delay(5)
+                    }
                     continue
                 }
+                consecutiveReadErrors = 0
                 val snap = buffer.copyOf(n)
                 val pcmRaw = when {
                     stereo -> AudioUtil.stereoToMono16k(snap, n, inputRate)
@@ -900,28 +947,29 @@ class CaptureService : Service() {
     private suspend fun runAndroidSpeech(token: Long) = withContext(Dispatchers.Main) {
         if (!running) return@withContext
         if (!SpeechRecognizer.isRecognitionAvailable(this@CaptureService)) {
-            throw IllegalStateException(UiText.androidSttUnavailable)
+            throw IllegalStateException(UiText.androidUnavailable)
         }
         val handler = Handler(Looper.getMainLooper())
         mainHandler = handler
-        // Engine Android yang benar-benar offline bila perangkat punya
-        // SpeechRecognizer on-device (Android 12+); selain itu recognizer
-        // jaringan sistem. Locale memakai kode yang didukung provider
-        // (cloudCode memetakan fil->tl, jv/su -> otomatis).
-        val onDevice = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
-            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(this@CaptureService) }
-                .getOrDefault(false)
-        if (!onDevice) SessionBus.setNote(UiText.androidNetworkNote)
-        val recognizer = if (onDevice) {
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(this@CaptureService)
-        } else {
-            SpeechRecognizer.createSpeechRecognizer(this@CaptureService)
+        // Hanya recognizer on-device (offline). Jangan pernah jatuh ke
+        // SpeechRecognizer jaringan yang mengirim audio mikrofon ke cloud.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            !EngineResolver.isAndroidOnDeviceAvailable(this@CaptureService)
+        ) {
+            throw IllegalStateException(UiText.androidUnavailable)
         }
+        val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this@CaptureService)
         speech = recognizer
         val textChannel = Channel<Pair<String, Long>>(capacity = 32)
         val translateJob = scope.launch(Dispatchers.Default) {
             for ((text, capturedAt) in textChannel) {
-                val out = runCatching { Translator.process(text, prefs) }.getOrDefault(text)
+                val out = try {
+                    Translator.process(text, prefs)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    text
+                }
                 SessionBus.addLine(
                     out, SourceApp("", UiText.microphone), "Android STT",
                     audioOffsetMs = (capturedAt - startedAt).coerceAtLeast(0),
@@ -938,14 +986,20 @@ class CaptureService : Service() {
         // menguras baterai dan menahan WakeLock berjam-jam.
         var consecutiveErrors = 0
         lateinit var listen: () -> Unit
+        lateinit var listenRunnable: Runnable
+        fun scheduleListen(delayMs: Long) {
+            handler.removeCallbacks(listenRunnable)
+            handler.postDelayed(listenRunnable, delayMs)
+        }
         fun retryOrFail(msg: String, baseDelayMs: Long) {
             consecutiveErrors++
             if (consecutiveErrors > 5) {
+                handler.removeCallbacks(listenRunnable)
                 SessionBus.fail(msg)
                 scope.launch { shutdown(msg) }
             } else {
                 val backoff = minOf(baseDelayMs shl (consecutiveErrors - 1), 5_000L)
-                handler.postDelayed({ listen() }, backoff)
+                scheduleListen(backoff)
             }
         }
 
@@ -957,7 +1011,7 @@ class CaptureService : Service() {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, onDevice)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
@@ -966,6 +1020,7 @@ class CaptureService : Service() {
                 retryOrFail(UiText.recognizerLost, 600)
             }
         }
+        listenRunnable = Runnable { listen() }
 
         recognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: android.os.Bundle?) {
@@ -995,14 +1050,14 @@ class CaptureService : Service() {
                     // Hening biasa bukan error persisten: dengarkan lagi.
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
                         SessionBus.running(UiStrings.s169)
-                        handler.postDelayed({ listen() }, 450)
+                        scheduleListen(450)
                     }
                     SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> {
                         if (!retriedWithDefaultLocale) {
                             retriedWithDefaultLocale = true
                             locale = Locale.getDefault()
                             SessionBus.status(UiText.langUnsupportedFallback)
-                            handler.postDelayed({ listen() }, 600)
+                            scheduleListen(600)
                         } else {
                             SessionBus.status(UiText.langUnsupported)
                             retryOrFail(UiText.langUnsupported, 1500)
@@ -1042,7 +1097,7 @@ class CaptureService : Service() {
                     if (!queued && running) SessionBus.status(UiText.busyWaiting)
                 }
                 SessionBus.setInterim("", token)
-                handler.postDelayed({ listen() }, 250)
+                scheduleListen(250)
             }
 
             override fun onPartialResults(partialResults: android.os.Bundle?) {
@@ -1272,7 +1327,10 @@ class CaptureService : Service() {
                 )
             )
         }.getOrDefault(false)
-        if (!ok) SessionBus.fail(UiText.historySaveFailed)
+        if (!ok) {
+            saved.set(false)
+            SessionBus.fail(UiText.historySaveFailed)
+        }
         return ok
     }
 

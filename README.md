@@ -41,7 +41,7 @@ Please don't include API keys or personal data in reports.
   - Local/offline: Whisper via whisper.cpp (99 languages). Choices: Tiny, Base Q5, Base, Small Q5, Small, Medium Q5, **Turbo Q5 (large-v3-turbo, best)**, Turbo FP16; you can also import your own `.bin`.
   - **Qwen3-ASR 0.6B (experimental)** via sherpa-onnx: 30+ languages including Indonesian, 0.6B int8 decoder (±940 MB, arm64, RAM ≥6 GB). 2026 benchmarks show Indonesian WER ±5.0% vs Whisper large-v3-turbo ±8.8%, but it is slower and heavier. Marked **Experimental** in the UI; manual download, not part of auto-tuning.
   - **Device recommendation**: picks a starting model from device RAM/SoC/performance class — no long synthetic benchmark is required.
-  - Android on-device (`SpeechRecognizer`) — instant, free, microphone only.
+  - Android on-device (`SpeechRecognizer`) — instant, free, microphone only; uses the device's offline on-device recognizer (Android 12+ capable devices only).
   - Cloud APIs with **your own key**: Groq, **Gemini 3 Flash** (limited free tier), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, and any OpenAI-compatible endpoint.
   - **Automatic model picker**: after you paste an API key, the model list is fetched directly from the provider (labelled Free/Recommended) — no manual typing needed.
 - **Sound detection (on-device)** — YAMNet sound events (rain, doorbell, applause, dog barking, …) appear in the transcript as small sound markers with timing instead of confusing words. Toggleable, with a sensitivity slider.
@@ -81,7 +81,7 @@ The fallback is shown as a **“Fallback mode”** banner on the Transcript scre
 | Highest accuracy | **ElevenLabs Scribe v3** (`scribe_v3`) or **OpenAI** `gpt-transcribe` |
 | Best local accuracy | **Qwen3-ASR 0.6B** (experimental, ±940 MB, arm64 + RAM ≥6 GB) — Indonesian WER ±5.0% |
 | Offline/privacy | **Whisper large-v3-turbo Q5** (574 MB) on fast phones; Small Q5 (190 MB) for mid-range phones |
-| No download | **Android on-device** (microphone only) |
+| No download | **Android on-device** (microphone only; requires the device's offline on-device speech recognizer, Android 12+) |
 
 ## Automatic local model
 

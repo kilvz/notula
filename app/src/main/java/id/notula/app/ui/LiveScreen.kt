@@ -121,6 +121,7 @@ fun LiveScreen(
     val interim by SessionBus.interim.collectAsStateWithLifecycle()
     val fallbackNote by SessionBus.fallbackNote.collectAsStateWithLifecycle()
     val fileJob by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
+    val localCount by id.notula.app.core.SessionGuard.localCountFlow.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     var confirmClear by remember { mutableStateOf(false) }
     var renameLine by remember { mutableStateOf<TranscriptLine?>(null) }
@@ -160,9 +161,8 @@ fun LiveScreen(
             when {
                 prefs.engine == Engine.LOCAL -> modelReady
                 prefs.engine == Engine.QWEN -> id.notula.app.stt.QwenManager.isInstalled(ctx)
-                prefs.engine == Engine.ANDROID -> runCatching {
-                    android.speech.SpeechRecognizer.isRecognitionAvailable(ctx)
-                }.getOrDefault(false)
+                prefs.engine == Engine.ANDROID ->
+                    id.notula.app.core.EngineResolver.isAndroidOnDeviceAvailable(ctx)
                 prefs.engine == Engine.CUSTOM ->
                     id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl) &&
                         prefs.keyOf(Engine.CUSTOM).isNotBlank()
@@ -255,7 +255,7 @@ fun LiveScreen(
         }
 
         // ---------------------------------------------------------- controls
-        val modeLocked = running || stopping || fileBusy ||
+        val modeLocked = running || stopping || fileBusy || localCount > 0 ||
             id.notula.app.core.SessionGuard.isBusy()
         Column(Modifier.padding(horizontal = 16.dp)) {
             Box(Modifier.alpha(if (modeLocked) 0.55f else 1f)) {
@@ -263,7 +263,7 @@ fun LiveScreen(
                     selected = prefs.mode,
                     enabled = true,
                     onSelect = { m ->
-                        if (modeLocked) {
+                        if (modeLocked || id.notula.app.core.SessionGuard.isBusy()) {
                             Toast.makeText(
                                 ctx,
                                 UiStrings.s105,
@@ -565,9 +565,13 @@ fun LiveScreen(
                             }
                         }
                     } else {
-                        RecordButton(recording = running, busy = stopping) {
-                            // Saat berhenti, tombol menunggu (bukan memulai sesi baru).
-                            if (running) onStop() else if (!stopping) onStart()
+                        val localBusy = localCount > 0
+                        RecordButton(recording = running, busy = stopping || localBusy) {
+                            // Saat berhenti/tugas model aktif, tombol menunggu.
+                            if (running) onStop()
+                            else if (!stopping && !localBusy &&
+                                !id.notula.app.core.SessionGuard.isBusy()
+                            ) onStart()
                         }
                     }
                 }
@@ -604,8 +608,15 @@ fun LiveScreen(
             onConfirm = { name ->
                 renameLine = null
                 scope.launch {
-                    withContext(kotlinx.coroutines.NonCancellable) {
+                    val result = withContext(kotlinx.coroutines.NonCancellable) {
                         runCatching { SpeakerActions.applyLive(line, name) }
+                    }
+                    result.exceptionOrNull()?.let { e ->
+                        Toast.makeText(
+                            ctx,
+                            e.message ?: UiText.historySaveFailed,
+                            Toast.LENGTH_LONG
+                        ).show()
                     }
                 }
             }
@@ -628,6 +639,7 @@ fun LiveScreen(
                             withContext(kotlinx.coroutines.NonCancellable) {
                                 withContext(Dispatchers.IO) { History.store.clearAllSync() }
                                 SessionBus.clearLines()
+                                id.notula.app.stt.FileJob.clear()
                             }
                         }
                     }

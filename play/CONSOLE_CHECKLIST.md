@@ -1,9 +1,10 @@
 # Play Console Checklist — Notula (agent-side work done; this part is manual)
 
-> **Status 2026-12-07 — SUBMITTED FOR REVIEW.** All forms were filled via the
+> **Status snapshot 2026-12-07 (v1.40) — submitted for review.** Check Play
+> Console for the latest release/review state. All forms were filled via the
 > user's real Firefox browser (Marionette): Privacy policy, Ads, Sign-in
 > details, Content rating, Target audience (13+), Advertising ID,
-> Government, Financial, Health, Trader, FGS (3 types + videos). Price: Free;
+> Government, Financial, Health, Trader, FGS (4 types + videos). Price: Free;
 > category: Productivity; contact: zeth@kilv.my.id. The production release was
 > created from bundle 41 (1.40) with EN/ID release notes and 178 countries
 > (177 + rest of world), then **Submit 13 changes for review** from Publishing
@@ -26,7 +27,8 @@ emails → save. Share the opt-in link with testers.
 ## 2. Data Safety — DONE via API (2026-12-07)
 Submitted using `applications.dataSafety` with the CSV `play/data-safety.csv`:
 only Voice or sound recordings + Other user-generated content (transcripts),
-both collected+shared (only when the user chooses cloud/online translation),
+both collected+shared only when the user chooses a cloud speech engine
+  (translation itself is on-device ML Kit and sends no text),
 optional (fully offline possible), purpose App functionality,
 encrypted in transit = Yes, deletion mechanism = Yes, account creation = None.
 There is no API endpoint for Content rating, Target audience, FGS
@@ -40,7 +42,7 @@ manual in Console.
 | Data type | Collected | Shared | Processed on-device | Purpose | Deletable |
 |---|---|---|---|---|---|
 | Audio (voice recordings) | Yes | Only if the user picks their own cloud engine (BYOK) — sent to that provider | Yes (local default) | App functionality | Yes |
-| Transcript text | Yes | Only to Google Translate if online translation is enabled by the user | Yes (offline ML Kit available) | App functionality | Yes |
+| Transcript text | Yes (when cloud STT is chosen) | Only to the user-chosen cloud STT provider; never for translation | Yes (on-device ML Kit translation) | App functionality | Yes |
 | Imported audio files | Yes | Same as audio above | Yes | App functionality | Yes |
 | User API keys | Yes (stored encrypted on-device) | No (only as a credential to the user's chosen provider) | — | App functionality | Yes |
 | Device/ad IDs, location, messages, contacts/files | No | — | — | — | — |
@@ -78,6 +80,13 @@ For each type, write the following reason and attach the matching video
   (No dedicated clip; the model download is visible from the app's download
   notification. If asked for an example, screen-record downloading the
   Base Q5 model from Settings → Transcription engine.)
+- **specialUse** — "Optional floating-caption overlay (`OverlayService`)
+  shown over other apps while the user records; subtype:
+  `Floating caption overlay shown over other apps while transcribing`."
+  Declare `FOREGROUND_SERVICE_SPECIAL_USE` in the Console FGS form.
+  Demo video: tap **Overlay**, grant "display over other apps", start a
+  caption session, show captions floating above another app, then stop from
+  the overlay STOP button.
 
 Extra evidence if a reviewer asks: `fgs-notification-shade.png`
 (the "Notula is listening" FGS notification in the notification shade).

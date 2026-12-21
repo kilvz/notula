@@ -41,7 +41,7 @@ Jangan sertakan API key atau data pribadi dalam laporan.
   - Lokal/offline: Whisper via whisper.cpp (99 bahasa). Pilihan: Tiny, Base Q5, Base, Small Q5, Small, Medium Q5, **Turbo Q5 (large-v3-turbo, terbaik)**, Turbo FP16; bisa impor `.bin` sendiri.
   - **Qwen3-ASR 0.6B (eksperimental)** lewat sherpa-onnx: 30+ bahasa termasuk Indonesia, decoder 0,6B int8 (±940 MB, arm64, RAM ≥6 GB). Benchmark 2026 menunjukkan WER Indonesia ±5,0% vs Whisper large-v3-turbo ±8,8%, tetapi lebih lambat dan berat. Ditandai **Eksperimental** di UI; unduhan manual, bukan bagian dari auto-tune.
   - **Rekomendasi perangkat**: memilih model awal dari RAM/SoC/kelas performa perangkat — tanpa benchmark sintetis yang lama.
-  - Android on-device (`SpeechRecognizer`) — instan, gratis, khusus mic.
+  - Android on-device (`SpeechRecognizer`) — instan, gratis, khusus mic; memakai pengenal on-device offline perangkat (hanya perangkat Android 12+ yang mendukung).
   - API cloud dengan **kunci Anda sendiri**: Groq, **Gemini 3 Flash** (kuota gratis terbatas), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, dan endpoint OpenAI-compatible apa pun.
   - **Pemilih model otomatis**: setelah API key ditempel, daftar model diambil langsung dari penyedia (dengan label Gratis/Rekomendasi) — tidak perlu mengetik manual.
 - **Deteksi bunyi (on-device)** — peristiwa bunyi dari YAMNet (hujan, bel pintu, tepuk tangan, gonggongan anjing, …) tampil di transkrip sebagai penanda bunyi kecil dengan timing, bukan sebagai kata yang membingungkan. Bisa dimatikan, lengkap dengan slider sensitivitas.
@@ -81,7 +81,7 @@ Fallback ditampilkan sebagai banner **“Mode fallback”** di layar Transkrip d
 | Akurasi tertinggi | **ElevenLabs Scribe v3** (`scribe_v3`) atau **OpenAI** `gpt-transcribe` |
 | Akurasi lokal terbaik | **Qwen3-ASR 0.6B** (eksperimental, ±940 MB, arm64 + RAM ≥6 GB) — WER Indonesia ±5,0% |
 | Offline/privasi | **Whisper large-v3-turbo Q5** (574 MB) di HP kencang; Small Q5 (190 MB) untuk HP menengah |
-| Tanpa unduh | **Android on-device** (khusus mikrofon) |
+| Tanpa unduh | **Android on-device** (khusus mikrofon; butuh pengenal suara on-device offline perangkat, Android 12+) |
 
 ## Model lokal otomatis
 

@@ -24,6 +24,7 @@ object WhisperLib {
     // Byte UTF-8 mentah, bukan String: NewStringUTF di native akan abort
     // pada byte tidak valid / karakter 4-byte dari output Whisper.
     external fun nativeTranscribe(ctx: Long, samples: FloatArray, threads: Int, language: String): ByteArray?
+    external fun nativeAbort(ctx: Long)
     external fun nativeFree(ctx: Long)
 }
 
@@ -83,6 +84,9 @@ class WhisperLocalEngine(
                 mutex.withLock {
                     if (closed) return@withLock ""
                     ensureCtxLocked()
+                    // close() bisa datang selama nativeInit(); jangan mulai
+                    // inferensi baru setelah engine ditutup.
+                    if (closed) return@withLock ""
                     val pcm = if (sampleRate == 16000) samples else AudioUtil.resample(samples, sampleRate, 16000)
                     val lang = LangCodes.whisperCode(language) ?: "auto"
                     val bytes = WhisperLib.nativeTranscribe(ctx, AudioUtil.toFloat(pcm), threads, lang)
@@ -138,8 +142,11 @@ class WhisperLocalEngine(
             if (closed) return
             closed = true
         }
-        // Tidak memblokir penghentian sesi: bila transkripsi masih berjalan,
-        // pembebasan diserahkan ke transcribe/warmUp (lihat finally di atas).
+        // Minta whisper_full yang sedang berjalan berhenti lebih awal walau
+        // mutex sedang dipegang transcribe() (tryLock akan gagal); pembebasan
+        // native tetap dilakukan transcribe/finally setelah lock dilepas.
+        val current = ctx
+        if (current != 0L) runCatching { WhisperLib.nativeAbort(current) }
         if (mutex.tryLock()) {
             try {
                 freeLocked()
@@ -151,6 +158,8 @@ class WhisperLocalEngine(
 
     override suspend fun closeAndJoin() {
         synchronized(this) { closed = true }
+        val current = ctx
+        if (current != 0L) runCatching { WhisperLib.nativeAbort(current) }
         withContext(NonCancellable) { mutex.withLock { freeLocked() } }
     }
 

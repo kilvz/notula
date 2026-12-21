@@ -423,7 +423,7 @@ fun SpeakerBadge(
         modifier
             .then(
                 if (onClick != null) {
-                    Modifier.clickable(role = Role.Button) { onClick() }
+                    Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { onClick() }
                 } else Modifier
             ),
         contentAlignment = Alignment.CenterStart

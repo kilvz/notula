@@ -33,4 +33,3 @@ keystore-play.properties
 __pycache__/
 .kotlin/
 play/graphics/
-play/

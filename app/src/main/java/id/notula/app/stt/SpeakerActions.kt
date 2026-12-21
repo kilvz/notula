@@ -16,21 +16,26 @@ import kotlinx.coroutines.withContext
 object SpeakerActions {
 
     /** Perbarui transkrip yang sedang berjalan. */
-    suspend fun applyLive(line: TranscriptLine, name: String): Int = withContext(Dispatchers.IO) {
-        val clean = name.trim().take(40)
-        if (clean.isBlank()) return@withContext 0
-        val emb = VoiceStore.decodeEmb(line.speakerEmb)
-        val resolved = resolveProfile(line, clean, emb)
-        val profile = resolved.profile
-        val display = profile?.name ?: clean
-        // Koreksi satu baris dari profil terdaftar A ke B tidak boleh
-        // mengubah override nama seluruh klaster live milik A.
-        if (!resolved.reassignOther) {
-            line.speakerProfileId?.let { ClusterNames.put(it, display to profile?.id) }
-        }
-
-        SessionBus.updateLines { current ->
-            remap(current, line, emb, profile, display, resolved.reassignOther)
+    suspend fun applyLive(line: TranscriptLine, name: String): Int {
+        // Snapshot epoch SEBELUM I/O: hasil rename sesi lama tidak boleh
+        // menimpa baris sesi baru yang sudah mulai.
+        val epoch = SessionBus.currentEpoch()
+        return withContext(Dispatchers.IO) {
+            val clean = name.trim().take(40)
+            if (clean.isBlank()) return@withContext 0
+            val emb = VoiceStore.decodeEmb(line.speakerEmb)
+            val resolved = resolveProfile(line, clean, emb)
+            val profile = resolved.profile
+            val display = profile?.name ?: clean
+            if (epoch != SessionBus.currentEpoch()) return@withContext 0
+            // Koreksi satu baris dari profil terdaftar A ke B tidak boleh
+            // mengubah override nama seluruh klaster live milik A.
+            if (!resolved.reassignOther) {
+                line.speakerProfileId?.let { ClusterNames.put(it, display to profile?.id) }
+            }
+            SessionBus.updateLines({ current ->
+                remap(current, line, emb, profile, display, resolved.reassignOther)
+            }, token = epoch)
         }
     }
 

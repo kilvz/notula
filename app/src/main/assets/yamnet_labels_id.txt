@@ -9,7 +9,7 @@ raungan
 Aduh
 Berteriak
 Anak-anak berteriak
-Berteriak
+Menjerit
 bisikan
 tawa
 Tawa bayi
@@ -21,7 +21,7 @@ Menangis, terisak
 Tangisan bayi, tangisan bayi
 Merengek
 Meratap, mengerang
-Huh
+Menghela napas
 Bernyanyi
 paduan suara
 bernyanyi yodel
@@ -38,13 +38,13 @@ napas
 Mengi
 mendengkur
 Terkesiap
-Celana
+Terengah-engah
 Mendengus
 Batuk
 Membersihkan tenggorokan
 Bersin
 Mengendus
-Jalankan
+Berlari
 Acak
 Berjalan, langkah kaki
 Mengunyah, mengunyah
@@ -82,12 +82,12 @@ Caterwaul
 Ternak, hewan ternak, hewan pekerja
 Kuda
 Klip-klop
-Neighbour, cengeng
+Meringkik
 Sapi, sapi
 Moo
 lonceng sapi
 Babi
-Oke
+Oink
 Kambing
 Mengembik
 Domba
@@ -111,7 +111,7 @@ Berkoak
 Merpati, merpati
 keren
 Gagak
-Gagal
+Kekau
 burung hantu
 Hoo
 Penerbangan burung, mengepakkan sayap
@@ -143,7 +143,7 @@ memetik
 Banjo
 sitar
 Mandolin
-sitar
+Siter
 Ukulele
 Papan ketik (musikal)
 piano
@@ -165,7 +165,7 @@ Bass drum
 Timpani
 Tabla
 simbal
-Hai, topi
+Hi-hat
 Balok kayu
 Rebana
 Mainan (instrumen)
@@ -198,7 +198,7 @@ Lonceng gereja
 Lonceng jingle
 Bel sepeda
 Garpu tala
-Berpadu
+Denting
 Lonceng angin
 Ganti dering (campanology)
 Harmonika
@@ -206,7 +206,7 @@ Akordeon
 Bagpipe
 Didgeridoo
 Shofar
-Di sana
+Theremin
 Mangkuk bernyanyi
 Menggaruk (teknik pertunjukan)
 Musik pop
@@ -222,7 +222,7 @@ Batu psikedelik
 Irama dan blues
 Musik jiwa
 Reggae
-Negara
+Musik country
 Ayunan musik
 rumput biru
 aneh
@@ -248,7 +248,7 @@ biru
 Musik untuk anak-anak
 Musik zaman baru
 Musik vokal
-Sebuah kapel
+a cappella
 Musik Afrika
 Afrobeat
 musik Kristen
@@ -352,7 +352,7 @@ Ding-dong
 Pintu geser
 Membanting
 Ketuk
-Ketuk
+Mengetuk pelan
 Mencicit
 Lemari terbuka atau tertutup
 Laci terbuka atau tertutup
@@ -453,7 +453,7 @@ Sonar
 Panah
 Desir, desir, desir
 Buk, Buk
-Terima kasih
+Duk
 Penyetel elektronik
 Satuan efek
 Efek paduan suara
@@ -503,7 +503,7 @@ Di dalam, ruangan atau aula besar
 Di dalam, ruang publik
 Di luar, perkotaan atau buatan manusia
 Di luar, pedesaan atau alam
-Gema
+Reverberasi
 Gema
 Kebisingan
 Kebisingan lingkungan

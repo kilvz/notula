@@ -14,6 +14,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,6 +74,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -133,6 +135,7 @@ fun SettingsScreen(
     onDownloadModel: (String) -> Unit,
     onBack: () -> Unit,
     scrollRequest: Int = 0,
+    onScrollHandled: () -> Unit = {},
     onToggleOverlay: () -> Unit = {},
     onOpenOverlay: () -> Unit = {},
     overlayActive: Boolean = false,
@@ -195,6 +198,7 @@ fun SettingsScreen(
         // 0 header, 1 mesin, 2 konfigurasi mesin, 3 bahasa aplikasi, 4 bahasa audio
         if (scrollRequest > 0) {
             runCatching { listState.animateScrollToItem(4) }
+            onScrollHandled()
         }
     }
 
@@ -403,6 +407,7 @@ fun SettingsScreen(
                         Row(
                             Modifier
                                 .padding(vertical = 4.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (active) Mint.copy(alpha = 0.16f) else Surface2)
                                 .border(
@@ -410,8 +415,11 @@ fun SettingsScreen(
                                     if (active) Mint.copy(alpha = 0.5f) else Line.copy(alpha = 0.6f),
                                     RoundedCornerShape(10.dp)
                                 )
-                                .clickable { History.prefs.update { it.copy(uiLanguage = code) } }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .selectable(selected = active, role = Role.RadioButton) {
+                                    History.prefs.update { it.copy(uiLanguage = code) }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 label,
@@ -442,6 +450,7 @@ fun SettingsScreen(
                         Row(
                             Modifier
                                 .padding(vertical = 4.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (active) Mint.copy(alpha = 0.16f) else Surface2)
                                 .border(
@@ -449,8 +458,11 @@ fun SettingsScreen(
                                     if (active) Mint.copy(alpha = 0.5f) else Line.copy(alpha = 0.6f),
                                     RoundedCornerShape(10.dp)
                                 )
-                                .clickable { History.prefs.update { it.copy(language = code) } }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .selectable(selected = active, role = Role.RadioButton) {
+                                    History.prefs.update { it.copy(language = code) }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 languageLabel(code),
@@ -483,6 +495,7 @@ fun SettingsScreen(
                         Row(
                             Modifier
                                 .padding(vertical = 4.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (active) Mint.copy(alpha = 0.16f) else Surface2)
                                 .border(
@@ -490,7 +503,7 @@ fun SettingsScreen(
                                     if (active) Mint.copy(alpha = 0.5f) else Line.copy(alpha = 0.6f),
                                     RoundedCornerShape(10.dp)
                                 )
-                                .clickable {
+                                .selectable(selected = active, role = Role.RadioButton) {
                                     History.prefs.update {
                                         it.copy(
                                             outputLanguage = code,
@@ -503,7 +516,8 @@ fun SettingsScreen(
                                         )
                                     }
                                 }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 label,
@@ -871,6 +885,7 @@ fun SettingsScreen(
                         Row(
                             Modifier
                                 .padding(vertical = 2.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (active) Mint.copy(alpha = 0.16f) else Surface2)
                                 .border(
@@ -878,7 +893,7 @@ fun SettingsScreen(
                                     if (active) Mint.copy(alpha = 0.5f) else Line.copy(alpha = 0.6f),
                                     RoundedCornerShape(10.dp)
                                 )
-                                .clickable {
+                                .selectable(selected = active, role = Role.RadioButton) {
                                     if (prefs.denoiseModel != spec.id) {
                                         if (id.notula.app.core.SessionGuard.isBusy()) {
                                             Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
@@ -887,7 +902,8 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 UiText.denoiseModelChip(spec.id),
@@ -1517,6 +1533,7 @@ fun SettingsScreen(
                                 // API key, pengaturan mesin/model, atau onboarding.
                                 withContext(Dispatchers.IO) { History.store.clearAllSync() }
                                 SessionBus.clearLines()
+                                id.notula.app.stt.FileJob.clear()
                             }
                         }
                     }
@@ -1538,9 +1555,9 @@ private fun customBaseUrlError(raw: String): String? {
     val ok = id.notula.app.stt.Http.isAllowedBaseUrl(url)
     if (ok) return null
     return if (UiStrings.isEnglish) {
-        "Use an https:// URL (http:// only for localhost / 127.0.0.1)."
+        "Use an https:// URL (http:// only for localhost / 127.0.0.1 / ::1)."
     } else {
-        "Gunakan URL https:// (http:// hanya untuk localhost / 127.0.0.1)."
+        "Gunakan URL https:// (http:// hanya untuk localhost / 127.0.0.1 / ::1)."
     }
 }
 
@@ -1685,9 +1702,10 @@ private fun PermissionRow(title: String, granted: Boolean, onAction: () -> Unit)
                 UiStrings.s188,
                 color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Violet.copy(alpha = 0.14f))
-                    .clickable { onAction() }
+                    .clickable(role = Role.Button) { onAction() }
                     .padding(horizontal = 9.dp, vertical = 5.dp)
             )
         }
