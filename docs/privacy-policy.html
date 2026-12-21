@@ -47,12 +47,14 @@ does not show ads, and has no user accounts.</p>
   <li><strong>The cloud engine you choose</strong> — audio chunks are sent to the API provider
   you pick (OpenAI, Groq, Google Gemini, ElevenLabs, Deepgram, or your own server)
   using your API key. Audio is never sent to any other provider.</li>
-  <li><strong>Translation</strong> — for on-device engines, translation runs
-  on-device with ML Kit and transcript text is not sent to a separate translation
-  service. If you choose the optional Gemini cloud speech engine, Gemini also
-  translates the transcript inside the same Gemini cloud request when translation
-  is enabled. The first use of an ML Kit language pair downloads its model (over
-  Wi-Fi) from Google Play Services.</li>
+  <li><strong>Translation</strong> — with the Local model (ML Kit) option,
+  translation runs on-device and transcript text is not sent to a separate
+  translation service. If you choose the Google (online) option, transcript text
+  (never audio) is sent to Google Translate; if that fails the app falls back to
+  on-device ML Kit. If you choose the optional Gemini cloud speech engine, Gemini
+  also translates the transcript inside the same Gemini cloud request when
+  translation is enabled. The first use of an ML Kit language pair downloads its
+  model (over Wi-Fi) from Google Play Services.</li>
   <li><strong>Model downloads</strong> — when you download a model, your IP address is visible to
   the download provider (e.g. GitHub/Hugging Face), as with any internet download.</li>
   <li><strong>Update check (direct-APK build only)</strong> — the GitHub APK variant
@@ -110,8 +112,10 @@ including personal data or API keys.</p>
 
 <hr>
 <p style="font-size:.85rem;color:#666">In short: Notula processes voice mostly on-device. Audio leaves
-the device only when you choose a cloud speech provider with your own API key; for on-device engines translation runs
-on-device with ML Kit, while the Gemini cloud engine translates within the same Gemini cloud request when translation is enabled. Voice profiles store embeddings, not recordings.
+the device only when you choose a cloud speech provider with your own API key; translation runs on-device with
+ML Kit when Local model is selected, transcript text (never audio) is sent to Google Translate when Google
+(online) is selected, while the Gemini cloud engine translates within the same Gemini cloud request when
+translation is enabled. Voice profiles store embeddings, not recordings.
 No ads, no accounts, no trackers. Everything can be deleted in-app or by uninstalling.</p>
 </body>
 </html>

@@ -16,22 +16,31 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
+import org.json.JSONArray
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Terjemahan 100% on-device via ML Kit. Jalur online (yang mengirim teks
- * transkrip lewat query GET ke layanan pihak ketiga) dihapus demi privasi;
- * teks transkrip tidak pernah meninggalkan perangkat untuk diterjemahkan.
+ * Terjemahan transkrip:
+ * - "mlkit": 100% on-device via ML Kit.
+ * - "google": Google Translate online (hanya teks yang dikirim, bukan audio),
+ *   lalu fallback ke ML Kit on-device bila gagal/tidak tersedia.
+ * Saat "Selalu terjemahkan" mati, hanya teks beraksara non-Latin (Cina, Arab,
+ * dsb.) yang dikonversi ke bahasa output berhuruf Latin.
  */
 object Translator {
 
-    private val languageId = LanguageIdentification.getClient(
-        LanguageIdentificationOptions.Builder()
-            .setConfidenceThreshold(0.35f)
-            .build()
-    )
+    private val languageId by lazy {
+        LanguageIdentification.getClient(
+            LanguageIdentificationOptions.Builder()
+                .setConfidenceThreshold(0.35f)
+                .build()
+        )
+    }
 
     private class CachedTranslator(val client: com.google.mlkit.nl.translate.Translator) {
         var activeCalls = 0
@@ -42,6 +51,12 @@ object Translator {
     // true = accessOrder LRU.
     private val cache = LinkedHashMap<String, CachedTranslator>(16, 0.75f, true)
     private const val CACHE_LIMIT = 6
+
+    /** Klien khusus Google Translate online; timeout singkat agar UI tidak tertahan. */
+    private val googleHttp = Http.client.newBuilder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .build()
 
     private val NON_LATIN = Regex(
         "[\\u0400-\\u04FF\\u4E00-\\u9FFF\\u3400-\\u4DBF\\u3040-\\u30FF\\uAC00-\\uD7AF" +
@@ -118,28 +133,138 @@ object Translator {
         }
     }
 
-    fun needsTranslation(text: String, prefs: Prefs): Boolean {
-        if (prefs.outputLanguage == "same") return false
-        if (text.isBlank()) return false
-        if (prefs.translateAlways) return true
-        return NON_LATIN.containsMatchIn(text)
+    /** Kode target efektif; "same" memakai bahasa audio eksplisit (mis. id). */
+    fun targetFor(prefs: Prefs): String? = when {
+        prefs.outputLanguage != "same" -> prefs.outputLanguage
+        prefs.language != "auto" && prefs.language.isNotBlank() -> prefs.language
+        else -> null
     }
 
-    /** Kembalikan terjemahan on-device, atau teks asli bila gagal/tidak perlu. */
+    fun needsTranslation(text: String, prefs: Prefs): Boolean {
+        if (text.isBlank()) return false
+        val nonLatin = NON_LATIN.containsMatchIn(text)
+        if (prefs.outputLanguage == "same") {
+            // "Sama" tetap harus mengubah aksara non-Latin (salah deteksi
+            // Cina/Arab) menjadi huruf Latin bahasa audio yang dipilih.
+            return nonLatin && targetFor(prefs) != null
+        }
+        if (prefs.translateAlways) return true
+        return nonLatin
+    }
+
+    /** Kembalikan terjemahan, atau teks asli bila gagal/tidak perlu. */
     suspend fun process(text: String, prefs: Prefs): String {
         if (!needsTranslation(text, prefs)) return text
-        val target = prefs.outputLanguage
+        val target = targetFor(prefs) ?: return text
         return withContext(Dispatchers.Default) {
+            var result: String? = null
+            if (prefs.translationEngine == "google") {
+                result = googleTranslate(text, target)?.takeIf { it.isNotBlank() }
+            }
+            if (result == null) {
+                result = try {
+                    withTimeoutOrNull(20_000) { translateOnDevice(text, target) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    null
+                }
+            }
+            result?.takeIf { it.isNotBlank() } ?: text
+        }
+    }
+
+    /** Pecah teks panjang untuk GET di batas kata/kalimat, aman surrogate pair. */
+    private fun splitForGet(text: String): List<String> {
+        if (text.length <= 200) return listOf(text)
+        val out = ArrayList<String>()
+        var start = 0
+        while (start < text.length) {
+            var end = minOf(start + 200, text.length)
+            if (end < text.length) {
+                if (end > start + 1 && Character.isHighSurrogate(text[end - 1]) &&
+                    Character.isLowSurrogate(text[end])
+                ) {
+                    end--
+                }
+                var cut = -1
+                for (i in end - 1 downTo start + 1) {
+                    val c = text[i]
+                    if (c == '.' || c == '!' || c == '?' || c == '\n' ||
+                        c == '。' || c == '！' || c == '？'
+                    ) {
+                        cut = i + 1
+                        break
+                    }
+                }
+                if (cut < 0) {
+                    for (i in end - 1 downTo start + 1) {
+                        if (text[i].isWhitespace()) {
+                            cut = i + 1
+                            break
+                        }
+                    }
+                }
+                if (cut > start) end = cut
+            }
+            if (end <= start) end = minOf(start + 1, text.length)
+            out += text.substring(start, end)
+            start = end
+        }
+        return out
+    }
+
+    /** Google Translate online (tanpa API key); hanya teks yang dikirim. */
+    private suspend fun googleTranslate(text: String, targetCode: String): String? =
+        withContext(Dispatchers.IO) {
+            val chunks = splitForGet(text)
+            if (chunks.size == 1) return@withContext googleTranslateChunk(text, targetCode)
+            val out = ArrayList<String>(chunks.size)
+            for (c in chunks) {
+                val part = googleTranslateChunk(c, targetCode) ?: return@withContext null
+                out += part
+            }
+            out.joinToString(" ").trim().takeIf { it.isNotBlank() }
+        }
+
+    private suspend fun googleTranslateChunk(text: String, targetCode: String): String? =
+        withContext(Dispatchers.IO) {
             try {
-                withTimeoutOrNull(20_000) { translateOnDevice(text, target) }
-                    ?.takeIf { it.isNotBlank() } ?: text
+                val url = "https://translate.googleapis.com/translate_a/single"
+                    .toHttpUrlOrNull()!!.newBuilder()
+                    .addQueryParameter("client", "gtx")
+                    .addQueryParameter("sl", "auto")
+                    .addQueryParameter("tl", targetCode.trim())
+                    .addQueryParameter("dt", "t")
+                    .addQueryParameter("q", text)
+                    .build()
+                val req = Request.Builder().url(url)
+                    .header("User-Agent", "Mozilla/5.0 (Android) Notula")
+                    .build()
+                googleHttp.newCall(req).await().use { res ->
+                    if (!res.isSuccessful) {
+                        debugLog("Translator") { "google translate HTTP ${res.code}" }
+                        return@use null
+                    }
+                    val body = res.readBodyBounded(1024 * 1024)
+                    val root = JSONArray(body)
+                    val segs = root.optJSONArray(0) ?: return@use null
+                    val sb = StringBuilder()
+                    for (i in 0 until segs.length()) {
+                        val seg = segs.optJSONArray(i) ?: continue
+                        if (seg.isNull(0)) continue
+                        val part = seg.optString(0)
+                        if (part.isNotEmpty() && part != "null") sb.append(part)
+                    }
+                    sb.toString().trim().takeIf { it.isNotBlank() }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                text
+                debugLog("Translator") { "google translate gagal: ${t.message}" }
+                null
             }
         }
-    }
 
     private suspend fun translateOnDevice(text: String, targetCode: String): String? {
         val target = TranslateLanguage.fromLanguageTag(targetCode) ?: return null

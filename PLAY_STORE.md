@@ -65,7 +65,7 @@ path above covers all core functionality.
 | Data type | Collected | Shared | Processed on-device | For ads | User-deletable |
 |---|---|---|---|---|---|
 | Audio (voice recordings) | Yes (only when a cloud STT engine is selected) | Only to the cloud provider the user themselves chooses | Yes (default for local engines) | No | Yes (delete session / uninstall) |
-| Transcript text | Yes (only when a cloud STT engine is selected) | Only to the cloud STT provider the user themselves chooses (Gemini may also translate in that same request) | Yes (on-device ML Kit translation for local engines; Gemini translates in its cloud request when selected) | No | Yes |
+| Transcript text | Yes (only when cloud STT or Google translation is selected) | Only to the user-chosen cloud STT provider (Gemini may translate in that same request); if Google (online) translation is selected, text (never audio) is sent to Google Translate | Yes (on-device ML Kit translation when Local model is selected; Google/Gemini translate online only when selected) | No | Yes |
 | Imported audio files | Yes (only when a cloud STT engine is selected) | Only to the cloud STT provider the user themselves chooses | Yes | No | Yes |
 | User API keys (BYOK) | Yes (entered by user, stored encrypted on-device; sent only as auth headers to the provider the user selects) | No | N/A | No | Yes (clear the key in settings) |
 | Device/ad IDs | No | — | — | — | — |

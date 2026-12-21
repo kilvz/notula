@@ -9,7 +9,7 @@ RUNS PRIVATELY ON YOUR PHONE
 Transcription can run fully on-device with local Whisper or Qwen models — no account, no ads, no analytics. Or bring your own API key (OpenAI, Groq, Gemini, ElevenLabs, Deepgram, or your own server) for higher accuracy on cloud models. API keys are stored encrypted on your device and only sent to the provider you choose.
 
 BUILT FOR MANY LANGUAGES
-Force the spoken language explicitly so short words are never misdetected, then optionally translate every transcript to your preferred language — on-device with ML Kit for local engines (or inside Gemini's cloud request when that engine is selected). Timestamps, auto-scroll, and font customization keep captions comfortable to read.
+Force the spoken language explicitly so short words are never misdetected, then optionally translate every transcript to your preferred language — with on-device ML Kit, Google (online) where transcript text (not audio) is sent to Google Translate, or inside Gemini's cloud request when that engine is selected. With Always translate off, Chinese/Arabic/non-Latin text is still converted to Latin script. Timestamps, auto-scroll, and font customization keep captions comfortable to read.
 
 FLOATING CAPTIONS ANYWHERE
 Show a resizable caption panel over videos and other apps, keep the screen awake while recording, and import audio files for offline transcription.

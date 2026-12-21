@@ -374,7 +374,24 @@ private fun OutputLanguageStep(prefs: Prefs) {
                 checked = prefs.translateAlways,
                 onChange = { v -> History.prefs.update { it.copy(translateAlways = v) } }
             )
+        }
+        if (prefs.outputLanguage != "same" || prefs.language != "auto") {
             Spacer(Modifier.height(10.dp))
+            Text(UiStrings.s183, color = TextMid, fontSize = 11.5.sp)
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                listOf(
+                    "google" to UiText.translationEngineGoogle,
+                    "mlkit" to UiText.translationEngineLocal
+                ).forEach { (id, label) ->
+                    WizardChip(
+                        label = label,
+                        active = prefs.translationEngine == id,
+                        onClick = { History.prefs.update { it.copy(translationEngine = id) } }
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
             Text(
                 UiText.translationEngineNote,
                 color = TextLow, fontSize = 10.5.sp, lineHeight = 15.sp
@@ -762,7 +779,10 @@ private fun SummaryStep(prefs: Prefs, permTick: Int) {
             } else UiText.off,
             UiStrings.s265 to if (prefs.outputLanguage != "same" && prefs.translateAlways) {
                 UiText.on
-            } else UiText.off
+            } else UiText.off,
+            UiStrings.s183 to if (prefs.translationEngine == "google") {
+                UiText.translationEngineGoogle
+            } else UiText.translationEngineLocal
         )
         rows.forEach { (label, value) ->
             Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {

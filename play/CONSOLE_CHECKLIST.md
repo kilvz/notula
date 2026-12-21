@@ -28,8 +28,10 @@ emails → save. Share the opt-in link with testers.
 Submitted using `applications.dataSafety` with the CSV `play/data-safety.csv`:
 only Voice or sound recordings + Other user-generated content (transcripts),
 both collected+shared only when the user chooses a cloud speech engine
-  (for local engines translation is on-device ML Kit; if the optional Gemini
-  cloud engine is chosen, Gemini translates inside the same cloud request),
+  (Local model uses on-device ML Kit; if Google (online) translation is
+  selected, transcript text—not audio—is sent to Google Translate; if the
+  optional Gemini cloud engine is chosen, Gemini translates inside the same
+  cloud request),
 optional (fully offline possible), purpose App functionality,
 encrypted in transit = Yes, deletion mechanism = Yes, account creation = None.
 There is no API endpoint for Content rating, Target audience, FGS
@@ -43,7 +45,7 @@ manual in Console.
 | Data type | Collected | Shared | Processed on-device | Purpose | Deletable |
 |---|---|---|---|---|---|
 | Audio (voice recordings) | Yes | Only if the user picks their own cloud engine (BYOK) — sent to that provider | Yes (local default) | App functionality | Yes |
-| Transcript text | Yes (when cloud STT is chosen) | Only to the user-chosen cloud STT provider (Gemini may translate in that same request) | Yes (on-device ML Kit translation; Gemini translates in-cloud when selected) | App functionality | Yes |
+| Transcript text | Yes (when cloud STT or Google translation is chosen) | Only to the user-chosen cloud STT provider (Gemini may translate in that same request); if Google (online) translation is selected, text (not audio) goes to Google Translate | Yes (on-device ML Kit when Local model is selected; Google/Gemini online only when selected) | App functionality | Yes |
 | Imported audio files | Yes | Same as audio above | Yes | App functionality | Yes |
 | User API keys | Yes (stored encrypted on-device) | No (only as a credential to the user's chosen provider) | — | App functionality | Yes |
 | Device/ad IDs, location, messages, contacts/files | No | — | — | — | — |

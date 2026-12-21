@@ -575,8 +575,43 @@ fun SettingsScreen(
                         )
                     }
                 }
-                if (prefs.outputLanguage != "same") {
+                if (prefs.outputLanguage != "same" || prefs.language != "auto") {
                     Spacer(Modifier.height(10.dp))
+                    Text(UiStrings.s183, color = TextMid, fontSize = 11.5.sp)
+                    Spacer(Modifier.height(4.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        listOf(
+                            "google" to UiText.translationEngineGoogle,
+                            "mlkit" to UiText.translationEngineLocal
+                        ).forEach { (id, label) ->
+                            val active = prefs.translationEngine == id
+                            Box(
+                                Modifier
+                                    .padding(vertical = 2.dp)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) Violet.copy(alpha = 0.16f) else Surface2)
+                                    .border(
+                                        1.dp,
+                                        if (active) Violet.copy(alpha = 0.55f) else Line.copy(alpha = 0.6f),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .selectable(selected = active, role = Role.RadioButton) {
+                                        History.prefs.update { it.copy(translationEngine = id) }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    label,
+                                    color = if (active) VioletSoft else TextMid,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         UiText.translationEngineNoteLong,
                         color = TextLow, fontSize = 10.sp, lineHeight = 14.sp

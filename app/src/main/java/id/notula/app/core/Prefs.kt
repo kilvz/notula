@@ -87,9 +87,12 @@ class PrefsStore(context: Context) {
             outputLanguage = sp.getString("output_language", "id") ?: "id",
             uiLanguage = sp.getString("ui_language", "auto") ?: "auto",
             translateAlways = sp.getBoolean("translate_always", true),
-            // Terjemahan selalu on-device (ML Kit). Nilai lama "auto"/"google"
-            // dari versi sebelumnya dimigrasikan tanpa mengirim teks keluar.
-            translationEngine = "mlkit",
+            // "google" (online Google Translate) atau "mlkit" (on-device).
+            // Nilai lama "auto" dinormalisasi ke mlkit (privasi default).
+            translationEngine = when (sp.getString("translation_engine", "mlkit")) {
+                "google" -> "google"
+                else -> "mlkit"
+            },
             mode = CaptureMode.entries.firstOrNull { it.name == sp.getString("mode", null) } ?: CaptureMode.MIC,
             filterApps = sp.getBoolean("filter_apps", false),
             selectedApps = sp.getStringSet("selected_apps", emptySet())?.toSet() ?: emptySet(),

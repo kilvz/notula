@@ -231,9 +231,11 @@ object UiText {
         "Pemilihan manual lebih akurat untuk kata pendek (mis. “tolong”). “Otomatis” membiarkan model menebak sendiri."
     )
 
+    val translationEngineGoogle: String get() = t("Google (online)", "Google (online)")
+    val translationEngineLocal: String get() = t("Local model (ML Kit)", "Model lokal (ML Kit)")
     val translationEngineNote: String get() = t(
-        "Translation runs on-device with ML Kit (downloads the language model once, then works offline). If you pick the Gemini cloud engine, Gemini translates inside that same cloud request instead.",
-        "Terjemahan berjalan on-device dengan ML Kit (unduh model bahasa sekali, lalu offline). Jika memilih mesin cloud Gemini, Gemini menerjemahkan di dalam permintaan cloud yang sama."
+        "Google (online) sends transcript text (not audio) to Google Translate, then falls back to ML Kit if unavailable. Local model (ML Kit) runs fully on-device after a one-time model download. If Always translate is off, only non-Latin script (Chinese, Arabic, etc.) is converted to Latin letters.",
+        "Google (online) mengirim teks transkrip (bukan audio) ke Google Translate, lalu fallback ke ML Kit bila gagal. Model lokal (ML Kit) berjalan sepenuhnya on-device setelah unduh model sekali. Jika Selalu terjemahkan mati, hanya aksara non-Latin (Cina, Arab, dll.) yang diubah ke huruf Latin."
     )
     val translationUnavailable: String get() = t(
         "Translation unavailable — showing the original text.",
@@ -324,10 +326,14 @@ object UiText {
 
     // ------------------------------------------------------------ settings
     val translationEngineNoteLong: String get() = t(
-        "Translation runs on-device with ML Kit (downloads the language model once over Wi-Fi, then works offline). " +
-            "If you pick the Gemini cloud engine, Gemini translates the transcript inside the same cloud request instead.",
-        "Terjemahan berjalan on-device dengan ML Kit (unduh model bahasa sekali lewat Wi-Fi, lalu offline). " +
-            "Jika memilih mesin cloud Gemini, Gemini menerjemahkan transkrip di dalam permintaan cloud yang sama."
+        "Google (online) sends transcript text—not audio—to Google Translate, then falls back to ML Kit if unavailable. " +
+            "Local model (ML Kit) runs fully on-device after a one-time model download over Wi-Fi. " +
+            "If Always translate is off, only non-Latin script (Chinese, Arabic, etc.) is converted to Latin letters. " +
+            "If you pick the Gemini cloud engine, Gemini translates inside that same cloud request instead.",
+        "Google (online) mengirim teks transkrip—bukan audio—ke Google Translate, lalu fallback ke ML Kit bila gagal. " +
+            "Model lokal (ML Kit) berjalan sepenuhnya on-device setelah unduh model sekali lewat Wi-Fi. " +
+            "Jika Selalu terjemahkan mati, hanya aksara non-Latin (Cina, Arab, dll.) yang diubah ke huruf Latin. " +
+            "Jika memilih mesin cloud Gemini, Gemini menerjemahkan di dalam permintaan cloud yang sama."
     )
 
     val appAudioLimitNote: String get() = t(
