@@ -47,4 +47,12 @@ class LangCodesTest {
         org.junit.Assert.assertTrue(LangCodes.isAuto("auto"))
         org.junit.Assert.assertFalse(LangCodes.isAuto("id"))
     }
+    @Test fun android_locale_tags_are_full_bcp47() {
+        assertEquals("id-ID", LangCodes.androidLocaleTag("id"))
+        assertEquals("id-ID", LangCodes.androidLocaleTag("id-ID"))
+        assertEquals("en-US", LangCodes.androidLocaleTag("en"))
+        assertEquals("ms-MY", LangCodes.androidLocaleTag("ms"))
+        assertEquals("jv-ID", LangCodes.androidLocaleTag("Javanese"))
+        assertEquals("fil-PH", LangCodes.androidLocaleTag("fil"))
+    }
 }

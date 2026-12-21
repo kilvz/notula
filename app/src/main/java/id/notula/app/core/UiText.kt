@@ -651,6 +651,26 @@ object UiText {
         "Bahasa tidak didukung perangkat, memakai bahasa perangkat…"
     )
     val langUnsupported: String get() = t("Language not supported by the device", "Bahasa tidak didukung perangkat")
+    fun languageModelDownloading(lang: String): String = t(
+        "Downloading offline language model for $lang…",
+        "Mengunduh model bahasa offline untuk $lang…"
+    )
+    fun languageModelProgress(lang: String, percent: Int): String = t(
+        "Downloading offline language model for $lang… $percent%",
+        "Mengunduh model bahasa offline untuk $lang… $percent%"
+    )
+    fun languageModelScheduled(lang: String): String = t(
+        "Offline language model download for $lang is scheduled. Try again after it finishes.",
+        "Unduhan model bahasa offline untuk $lang dijadwalkan. Coba lagi setelah selesai."
+    )
+    fun languageModelUnavailable(lang: String): String = t(
+        "Offline language model for $lang could not be downloaded. Check Android speech settings or choose another engine.",
+        "Model bahasa offline untuk $lang gagal diunduh. Periksa pengaturan pengenalan suara Android atau pilih mesin lain."
+    )
+    fun languageUnsupportedFor(lang: String): String = t(
+        "$lang is not supported by on-device Android speech on this device. Install the offline language pack or choose another engine.",
+        "$lang tidak didukung pengenalan suara Android on-device di perangkat ini. Pasang paket bahasa offline atau pilih mesin lain."
+    )
     fun recognizeFailed(code: Int): String = t("Recognition failed (code $code)", "Gagal mengenali (kode $code)")
     val ramNeededStop: String get() = t(
         "The system needs RAM. Session stopped safely.",

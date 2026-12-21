@@ -38,6 +38,14 @@ object LangCodes {
 
     private val BY_NAME = NAMES.entries.associate { (code, name) -> name.lowercase(Locale.ROOT) to code }
 
+    private val ANDROID_REGIONS = mapOf(
+        "id" to "ID", "en" to "US", "ms" to "MY", "ar" to "SA", "zh" to "CN",
+        "ja" to "JP", "ko" to "KR", "es" to "ES", "fr" to "FR", "de" to "DE",
+        "pt" to "BR", "ru" to "RU", "hi" to "IN", "th" to "TH", "vi" to "VN",
+        "tr" to "TR", "nl" to "NL", "it" to "IT", "fil" to "PH",
+        "jv" to "ID", "su" to "ID", "he" to "IL"
+    )
+
     private val ALIASES = mapOf(
         "in" to "id",
         "ind" to "id",
@@ -88,6 +96,18 @@ object LangCodes {
     }
 
     fun isAuto(raw: String?): Boolean = whisperCode(raw) == null
+
+    /**
+     * Tag BCP-47 lengkap (bahasa-REGION) untuk Android SpeechRecognizer.
+     * Tag pendek seperti "id" sering diabaikan/dianggap tidak didukung oleh
+     * recognizer on-device sehingga jatuh ke bahasa perangkat (Inggris).
+     * null/auto = locale perangkat saat ini.
+     */
+    fun androidLocaleTag(raw: String?): String {
+        val code = isoCode(raw) ?: return Locale.getDefault().toLanguageTag()
+        val region = ANDROID_REGIONS[code] ?: return code
+        return "$code-$region"
+    }
 
     /**
      * Kode untuk API cloud (OpenAI/Groq/Deepgram/ElevenLabs): ISO pendek,

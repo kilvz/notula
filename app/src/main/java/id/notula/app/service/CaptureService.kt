@@ -979,9 +979,12 @@ class CaptureService : Service() {
         }
         try {
 
-        var langCode = id.notula.app.core.LangCodes.cloudCode(prefs.language)
-        var locale = if (langCode == null) Locale.getDefault() else Locale.forLanguageTag(langCode)
-        var retriedWithDefaultLocale = false
+        val explicitLanguage = !id.notula.app.core.LangCodes.isAuto(prefs.language)
+        var localeTag = id.notula.app.core.LangCodes.androidLocaleTag(prefs.language)
+        val languageLabel = id.notula.app.core.LangCodes.qwenName(prefs.language)
+            ?: prefs.language.uppercase(Locale.US)
+        var triedBaseTag = false
+        var preflightDone = false
         // Anggaran retry error persisten: tanpa batas, error permanen
         // menguras baterai dan menahan WakeLock berjam-jam.
         var consecutiveErrors = 0
@@ -990,6 +993,11 @@ class CaptureService : Service() {
         fun scheduleListen(delayMs: Long) {
             handler.removeCallbacks(listenRunnable)
             handler.postDelayed(listenRunnable, delayMs)
+        }
+        fun failLanguage(msg: String) {
+            handler.removeCallbacks(listenRunnable)
+            SessionBus.fail(msg)
+            scope.launch { shutdown(msg) }
         }
         fun retryOrFail(msg: String, baseDelayMs: Long) {
             consecutiveErrors++
@@ -1002,12 +1010,12 @@ class CaptureService : Service() {
                 scheduleListen(backoff)
             }
         }
-
-        listen = listen@{
-            if (!running) return@listen
-            val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        @Suppress("DEPRECATION")
+        fun listenIntent(tag: String): Intent =
+            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale.toLanguageTag())
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, tag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
@@ -1016,6 +1024,10 @@ class CaptureService : Service() {
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
             }
+
+        listen = listen@{
+            if (!running) return@listen
+            val i = listenIntent(localeTag)
             runCatching { recognizer.startListening(i) }.onFailure {
                 retryOrFail(UiText.recognizerLost, 600)
             }
@@ -1052,15 +1064,15 @@ class CaptureService : Service() {
                         SessionBus.running(UiStrings.s169)
                         scheduleListen(450)
                     }
-                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> {
-                        if (!retriedWithDefaultLocale) {
-                            retriedWithDefaultLocale = true
-                            locale = Locale.getDefault()
-                            SessionBus.status(UiText.langUnsupportedFallback)
-                            scheduleListen(600)
+                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
+                        if (!triedBaseTag && localeTag.contains('-')) {
+                            // Coba tag bahasa dasar ("id") sebelum menyerah.
+                            triedBaseTag = true
+                            localeTag = localeTag.substringBefore('-')
+                            scheduleListen(300)
                         } else {
-                            SessionBus.status(UiText.langUnsupported)
-                            retryOrFail(UiText.langUnsupported, 1500)
+                            failLanguage(UiText.languageUnsupportedFor(languageLabel))
                         }
                     }
                     SpeechRecognizer.ERROR_CLIENT -> {
@@ -1111,7 +1123,135 @@ class CaptureService : Service() {
             override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
         })
 
-        listen()
+        // API 33+: cek dukungan bahasa on-device dan unduh model bahasa bila
+        // tersedia; jangan diam-diam jatuh ke bahasa perangkat (Inggris).
+        fun beginListening() {
+            if (!running) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && explicitLanguage) {
+                val executor = java.util.concurrent.Executor { command -> handler.post(command) }
+                val checkIntent = listenIntent(localeTag)
+                runCatching {
+                    recognizer.checkRecognitionSupport(
+                        checkIntent, executor,
+                        object : android.speech.RecognitionSupportCallback {
+                            override fun onError(error: Int) {
+                                if (!running || preflightDone) return
+                                preflightDone = true
+                                failLanguage(
+                                    if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                                        error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
+                                    ) UiText.languageUnsupportedFor(languageLabel)
+                                    else UiText.recognizeFailed(error)
+                                )
+                            }
+
+                            override fun onSupportResult(
+                                support: android.speech.RecognitionSupport
+                            ) {
+                                if (!running || preflightDone) return
+                                preflightDone = true
+                                fun langBase(tag: String): String =
+                                    tag.substringBefore('-').lowercase(Locale.ROOT).let {
+                                        when (it) {
+                                            "in" -> "id"
+                                            "iw" -> "he"
+                                            "tl" -> "fil"
+                                            else -> it
+                                        }
+                                    }
+                                val wantBase = langBase(localeTag)
+                                fun matches(list: List<String>): Boolean =
+                                    list.any {
+                                        it.equals(localeTag, ignoreCase = true) ||
+                                            langBase(it) == wantBase
+                                    }
+                                val installed = support.installedOnDeviceLanguages.orEmpty()
+                                val pending = support.pendingOnDeviceLanguages.orEmpty()
+                                val supported = support.supportedOnDeviceLanguages.orEmpty()
+                                when {
+                                    matches(installed) -> listen()
+                                    matches(pending) -> failLanguage(
+                                        UiText.languageModelScheduled(languageLabel)
+                                    )
+                                    matches(supported) -> {
+                                        if (Build.VERSION.SDK_INT >=
+                                            Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                                        ) {
+                                            SessionBus.status(
+                                                UiText.languageModelDownloading(languageLabel)
+                                            )
+                                            runCatching {
+                                                recognizer.triggerModelDownload(
+                                                    checkIntent, executor,
+                                                    object : android.speech.ModelDownloadListener {
+                                                        override fun onScheduled() {
+                                                            if (!running) return
+                                                            failLanguage(
+                                                                UiText.languageModelScheduled(
+                                                                    languageLabel
+                                                                )
+                                                            )
+                                                        }
+
+                                                        override fun onProgress(percent: Int) {
+                                                            if (!running) return
+                                                            SessionBus.status(
+                                                                UiText.languageModelProgress(
+                                                                    languageLabel, percent
+                                                                )
+                                                            )
+                                                        }
+
+                                                        override fun onSuccess() {
+                                                            if (!running ||
+                                                                speech !== recognizer
+                                                            ) return
+                                                            consecutiveErrors = 0
+                                                            listen()
+                                                        }
+
+                                                        override fun onError(error: Int) {
+                                                            if (!running) return
+                                                            failLanguage(
+                                                                UiText.languageModelUnavailable(
+                                                                    languageLabel
+                                                                )
+                                                            )
+                                                        }
+                                                    }
+                                                )
+                                            }.onFailure {
+                                                failLanguage(
+                                                    UiText.languageModelUnavailable(languageLabel)
+                                                )
+                                            }
+                                        } else {
+                                            // API 33: triggerModelDownload belum tersedia.
+                                            failLanguage(
+                                                UiText.languageModelUnavailable(languageLabel)
+                                            )
+                                        }
+                                    }
+                                    installed.isEmpty() && supported.isEmpty() &&
+                                        pending.isEmpty() -> listen()
+                                    else -> failLanguage(
+                                        UiText.languageUnsupportedFor(languageLabel)
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }.onFailure {
+                    if (running && !preflightDone) {
+                        preflightDone = true
+                        listen()
+                    }
+                }
+            } else {
+                listen()
+            }
+        }
+        beginListening()
 
         // tahan coroutine tetap hidup sampai dihentikan
         while (running) delay(100)
