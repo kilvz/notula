@@ -2,7 +2,6 @@ package id.notula.app.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -21,6 +20,9 @@ class SessionGuardTest {
     }
     @Test fun fileJobActiveIsBusy() {
         assertTrue(SessionGuard.isBusy(CaptureStatus.IDLE, true))
+    }
+
+    @Test fun errorStateIsNotBusy() {
         assertFalse(SessionGuard.isBusy(CaptureStatus.ERROR, false))
     }
 

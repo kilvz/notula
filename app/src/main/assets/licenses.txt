@@ -1,7 +1,8 @@
 LISENSI KOMPONEN PIHAK KETIGA — Notula
 
 Notula dibangun di atas komponen sumber terbuka berikut. Teks lengkap
-Apache License 2.0 disertakan di bagian bawah berkas ini.
+Apache License 2.0, MIT License, dan SIL Open Font License 1.1 disertakan
+di bagian bawah berkas ini.
 
 AndroidX & Jetpack Compose — Apache License 2.0
 https://developer.android.com/jetpack/androidx
@@ -42,11 +43,21 @@ Apache Commons Compress 1.27.1 — Apache License 2.0
 Copyright The Apache Software Foundation
 https://commons.apache.org/proper/commons-compress/
 
-Fonta (Google Fonts) — SIL Open Font License 1.1
-Inter, Poppins, Plus Jakarta Sans, Space Grotesk, Lexend, Rubik, Nunito,
-Quicksand, JetBrains Mono, Lora, Merriweather, Playfair Display, Caveat.
-Masing-masing hak cipta milik The [Font Name] Project Authors / pembuat
-font terkait; teks lengkap SIL OFL 1.1 disertakan di akhir berkas ini.
+Font Google (Google Fonts) — SIL Open Font License 1.1
+Inter — Copyright 2016 The Inter Project Authors
+Poppins — Copyright 2014-2019 Indian Type Foundry
+Plus Jakarta Sans — Copyright 2020 The Plus Jakarta Sans Project Authors
+Space Grotesk — Copyright 2020 Florian Karsten
+Lexend — Copyright 2018 The Lexend Project Authors
+Rubik — Copyright 2015 The Rubik Project Authors
+Nunito — Copyright 2014 The Nunito Project Authors
+Quicksand — Copyright 2011 The Quicksand Project Authors
+JetBrains Mono — Copyright 2020 The JetBrains Mono Project Authors
+Lora — Copyright 2011 The Lora Project Authors
+Merriweather — Copyright 2016 The Merriweather Project Authors
+Playfair Display — Copyright 2017 The Playfair Display Project Authors
+Caveat — Copyright 2014 The Caveat Project Authors
+Teks lengkap SIL OFL 1.1 disertakan di akhir berkas ini.
 https://openfontlicense.org
 
 Material Icons — Apache License 2.0
@@ -55,11 +66,12 @@ https://fonts.google.com/icons
 Model-model yang diunduh aplikasi memiliki lisensi masing-masing dari
 penerbitnya dan diunduh langsung ke perangkat pengguna:
 - Whisper (MIT), Qwen3-ASR (Apache-2.0), 3D-Speaker CAM++ (Apache-2.0)
-- Denoise: GTCRN (MIT), DPDFNet (lisensi upstream proyek DPDFNet),
-  VoxLock (Apache-2.0)
+- Denoise: GTCRN (MIT), DPDFNet (lisensi repositori upstream proyek
+  DPDFNet; lihat halaman rilis model sherpa-onnx), VoxLock (Apache-2.0)
 
 ================================================================
-MIT License (whisper.cpp / ggml, ONNX Runtime)
+MIT License (whisper.cpp / ggml — Copyright (c) 2023-2026 The ggml authors;
+ONNX Runtime — Copyright (c) Microsoft Corporation. All rights reserved.)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

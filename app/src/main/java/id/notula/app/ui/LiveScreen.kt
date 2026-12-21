@@ -140,7 +140,7 @@ fun LiveScreen(
     val modelProgress by id.notula.app.stt.ModelManager.progress.collectAsStateWithLifecycle()
     val qwenProgress by id.notula.app.stt.QwenManager.progress.collectAsStateWithLifecycle()
     val modelReady by produceState(
-        initialValue = prefs.engine != Engine.LOCAL,
+        initialValue = true,
         prefs.engine, prefs.localModelId, prefs.storageChoice, prefs.storageTreeUri,
         prefs.customModelPath, modelProgress.done, modelProgress.active,
         prefs.autoModel, prefs.bestModelId, prefs.corruptModels, prefs.rejectedModels

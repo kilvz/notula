@@ -241,13 +241,13 @@ class OverlayService : Service() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        // Rotasi: jepit posisi DAN ukuran panel ke layar baru.
-        if (panelWidthPx > maxPanelWidthPx()) panelWidthPx = maxPanelWidthPx()
-        val maxH = (screenHeight() - dp(72)).coerceAtLeast(dp(72))
-        if (panelHeightPx > maxH) panelHeightPx = maxH
+        // Rotasi: hitung ulang dari ukuran tersimpan (jangan mengecilkan
+        // ukuran panel secara permanen saat berpindah orientasi).
+        clampPanelSize()
         (panel?.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
             lp.width = panelWidthPx
-            if (panelHeightPx > 0) lp.height = panelHeightPx
+            lp.height = if (panelHeightPx > 0) panelHeightPx
+            else LinearLayout.LayoutParams.WRAP_CONTENT
             panel?.layoutParams = lp
         }
         val p = params ?: return
@@ -552,16 +552,19 @@ class OverlayService : Service() {
     private fun clampExpandedPosition(p: WindowManager.LayoutParams, card: LinearLayout) {
         val sw = screenWidth()
         val sh = screenHeight()
-        if (p.x + panelWidthPx > sw - dp(8)) {
-            p.x = (sw - panelWidthPx - dp(8)).coerceAtLeast(dp(4))
+        val safe = screenInsets()
+        val maxRight = (sw - safe[2] - dp(8)).coerceAtLeast(safe[0] + dp(44))
+        if (p.x + panelWidthPx > maxRight) {
+            p.x = (maxRight - panelWidthPx).coerceAtLeast(safe[0])
         }
         // Saat pertama kali dibuka, card.height masih 0 (belum diukur): pakai
         // perkiraan tinggi berdasarkan font/baris agar panel tidak keluar layar.
         val lineH = captionLineHeightPx().coerceAtLeast(dp(18).toFloat())
         val estimated = dp(72) + (lineH * prefs.overlayLines.coerceIn(1, 6)).toInt()
         val estH = if (panelHeightPx > 0) panelHeightPx else maxOf(card.height, estimated)
-        if (estH > 0 && p.y + estH + dp(56) > sh) {
-            p.y = (sh - estH - dp(56)).coerceAtLeast(dp(4))
+        val bottomMargin = safe[3] + dp(8)
+        if (estH > 0 && p.y + estH + bottomMargin > sh) {
+            p.y = (sh - estH - bottomMargin).coerceAtLeast(safe[1])
         }
     }
 
@@ -626,8 +629,10 @@ class OverlayService : Service() {
                 params?.let { p ->
                     val h = card.height
                     val sh = screenHeight()
-                    if (h > 0 && p.y + h + dp(56) > sh) {
-                        p.y = (sh - h - dp(56)).coerceAtLeast(dp(4))
+                    val safe = screenInsets()
+                    val bottomMargin = safe[3] + dp(8)
+                    if (h > 0 && p.y + h + bottomMargin > sh) {
+                        p.y = (sh - h - bottomMargin).coerceAtLeast(safe[1])
                         runCatching { wm.updateViewLayout(root, p) }
                     }
                 }
@@ -677,9 +682,12 @@ class OverlayService : Service() {
                     if (kotlin.math.abs(dx) > dp(4) || kotlin.math.abs(dy) > dp(4)) moved = true
                     val minW = dp(200)
                     val minH = dp(72)
-                    // jangan sampai panel (dan grip) keluar layar
-                    val maxW = (screenWidth() - p.x - dp(24)).coerceAtLeast(minW)
-                    val maxH = (screenHeight() - p.y - dp(58)).coerceAtLeast(minH)
+                    val safe = screenInsets()
+                    // jangan sampai panel (dan grip) keluar layar/tertutup inset
+                    val maxW = (screenWidth() - p.x - safe[2] - dp(8))
+                        .coerceAtLeast(minW)
+                    val maxH = (screenHeight() - p.y - safe[3] - dp(8))
+                        .coerceAtLeast(minH)
                     val w = (startW + dx).toInt().coerceIn(minW, maxW)
                     val h = (startH + dy).toInt().coerceIn(minH, maxH)
                     card.layoutParams = LinearLayout.LayoutParams(w, h).apply {

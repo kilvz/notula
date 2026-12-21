@@ -318,7 +318,8 @@ class PrefsStore(context: Context) {
             }
         }
         // Perubahan kunci API harus selesai ditulis sebelum melapor sukses.
-        if (keysChanged) editor.commit() else editor.apply()
+        if (keysChanged) return editor.commit()
+        editor.apply()
         return true
     }
 
@@ -334,7 +335,8 @@ class PrefsStore(context: Context) {
         engine == Engine.ANDROID -> EngineResolver.isAndroidOnDeviceAvailable(AppCtx.get())
         engine == Engine.CUSTOM ->
             id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl) &&
-                prefs.keyOf(engine).isNotBlank()
+                (prefs.keyOf(engine).isNotBlank() ||
+                    id.notula.app.stt.Http.isLoopbackBaseUrl(prefs.customBaseUrl))
         else -> prefs.keyOf(engine).isNotBlank()
         }
     }

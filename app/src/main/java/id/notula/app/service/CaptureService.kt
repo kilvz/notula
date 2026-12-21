@@ -161,6 +161,7 @@ class CaptureService : Service() {
     @Volatile private var pipelineJob: Job? = null
     @Volatile private var workerJob: Job? = null
     @Volatile private var warmupJob: Job? = null
+    @Volatile private var segmentQueue: Channel<Segment>? = null
     private val records = mutableListOf<AudioRecord>()
 
     /** State machine sesi: transisi hanya di bawah [stateLock]. */
@@ -229,30 +230,25 @@ class CaptureService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun startSession(intent: Intent?) {
-        // Klaim state DULU sebelum menyentuh prefs sesi yang sedang berjalan.
+        val freshPrefs = History.prefs.prefs
+        val micOkNow = checkSelfPermission(
+            android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val projNow = projection
+        val hasProjNow = projectionExtra(intent) != null || projNow != null
+        var fgTypes: Int? = null
+        var rejectBusy = false
+        // Klaim state DULU; panggilan IPC startForeground dilakukan di luar lock.
         synchronized(stateLock) {
             when (state) {
                 State.RUNNING -> {
-                    // START ganda saat sesi jalan: penuhi kontrak FGS tanpa
-                    // mengubah prefs sesi aktif atau memicu error.
-                    val micOk = checkSelfPermission(
-                        android.Manifest.permission.RECORD_AUDIO
-                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                    startForegroundSafe(safeForegroundTypes(prefs, micOk, projection != null))
-                    return
+                    fgTypes = safeForegroundTypes(prefs, micOkNow, projNow != null)
+                    rejectBusy = true
                 }
                 State.STOPPING -> {
-                    // Intent START datang lewat startForegroundService(): wajib
-                    // memanggil startForeground dalam batas 5 detik walau sesi
-                    // lama masih dibongkar. Pakai tipe yang izinnya masih ada.
-                    val fresh = History.prefs.prefs
-                    val micOk = checkSelfPermission(
-                        android.Manifest.permission.RECORD_AUDIO
-                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                    val hasProj = projectionExtra(intent) != null || projection != null
-                    startForegroundSafe(safeForegroundTypes(fresh, micOk, hasProj))
                     pendingStart = intent
-                    return
+                    fgTypes = safeForegroundTypes(freshPrefs, micOkNow, hasProjNow)
+                    rejectBusy = true
                 }
                 State.IDLE -> {
                     state = State.RUNNING
@@ -260,7 +256,12 @@ class CaptureService : Service() {
                 }
             }
         }
-        val nextPrefs = History.prefs.prefs
+        if (rejectBusy) {
+            fgTypes?.takeIf { it != 0 }?.let { startForegroundSafe(it) }
+                ?: android.util.Log.w(TAG, "FGS type kosong pada START ganda; dilewati")
+            return
+        }
+        val nextPrefs = freshPrefs
         val needsMic = nextPrefs.mode != CaptureMode.DEVICE
         val needsDevice = nextPrefs.mode != CaptureMode.MIC
         fun abortBeforeForeground(message: String, hasProjection: Boolean = false) {
@@ -269,7 +270,12 @@ class CaptureService : Service() {
             val micOk = checkSelfPermission(
                 android.Manifest.permission.RECORD_AUDIO
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            startForegroundSafe(safeForegroundTypes(nextPrefs, micOk, hasProjection))
+            val types = safeForegroundTypes(nextPrefs, micOk, hasProjection)
+            if (types != 0) {
+                startForegroundSafe(types)
+            } else {
+                android.util.Log.w(TAG, "FGS dibatalkan tanpa izin/tipe; stopSelf")
+            }
             // Hanya tulis ke SessionBus bila tidak ada sesi lain (FileJob/tugas
             // model); jangan menimpa status sesi yang sedang berjalan.
             val token = SessionBus.tryStartToken(engineTitle(nextPrefs), null)
@@ -584,7 +590,7 @@ class CaptureService : Service() {
 
         val local = EngineFactory.create(prefs, modelPath)
         val engineInstalled = synchronized(stateLock) {
-            if (!running) false else { engine = local; true }
+            if (!running || activeToken != token) false else { engine = local; true }
         }
         if (!engineInstalled) {
             runCatching { local.close() }
@@ -600,7 +606,7 @@ class CaptureService : Service() {
                 val enh = runCatching { SpeechEnhancer(prefs.denoiseModel, handle.paths) }.getOrNull()
                 if (enh?.available == true) {
                     val enhInstalled = synchronized(stateLock) {
-                        if (!running) false else {
+                        if (!running || activeToken != token) false else {
                             enhancer = enh
                             denoiseHandle = handle
                             true
@@ -645,6 +651,7 @@ class CaptureService : Service() {
             warmupJob = null
         }
         SessionBus.running(if (warmup != null) loadingText else readyStatus, token)
+        val warmupFailureHandled = java.util.concurrent.atomic.AtomicBoolean(false)
         if (warmup != null) {
             scope.launch {
                 val err = runCatching { warmup.await() }.getOrNull()
@@ -652,7 +659,7 @@ class CaptureService : Service() {
                 val current = running && activeToken == token &&
                     SessionBus.currentEpoch() == token
                 if (err != null) {
-                    if (current) {
+                    if (current && warmupFailureHandled.compareAndSet(false, true)) {
                         SessionBus.fail(err, token)
                         shutdown(err, token)
                     }
@@ -674,12 +681,22 @@ class CaptureService : Service() {
                 }
             }
         )
+        val localEnhancer = enhancer
+        val queueInstalled = synchronized(stateLock) {
+            if (!running || activeToken != token) false else {
+                segmentQueue = queue
+                true
+            }
+        }
+        if (!queueInstalled) return
         val failures = intArrayOf(0)
         val worker = scope.launch(start = CoroutineStart.LAZY) {
             // Tunggu model selesai dimuat sebelum memproses segmen pertama.
             val warmupError = warmup?.let { runCatching { it.await() }.getOrNull() }
             if (warmupError != null) {
-                if (running && activeToken == token) {
+                if (running && activeToken == token &&
+                    warmupFailureHandled.compareAndSet(false, true)
+                ) {
                     SessionBus.fail(warmupError, token = token)
                     shutdown(warmupError, token)
                 }
@@ -749,11 +766,11 @@ class CaptureService : Service() {
                 if (running && activeToken == token) SessionBus.status(UiText.transcribing(seconds), token)
                 try {
                     // Bersihkan derau sebelum pengenal pembicara & transkripsi.
-                    if (enhancer != null && running && activeToken == token) SessionBus.status(UiText.reducingNoise, token)
-                    val audio = enhancer?.let { e ->
+                    if (localEnhancer != null && running && activeToken == token) SessionBus.status(UiText.reducingNoise, token)
+                    val audio = localEnhancer?.let { e ->
                         runCatching { e.process(merged) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: merged
                     } ?: merged
-                    if (enhancer != null && running && activeToken == token) SessionBus.status(UiText.transcribing(seconds), token)
+                    if (localEnhancer != null && running && activeToken == token) SessionBus.status(UiText.transcribing(seconds), token)
                     val text = local.transcribe(audio, 16000)
                     // Sesi bisa saja sudah dihentikan selagi transkripsi jalan.
                     if (!running || activeToken != token) break
@@ -817,6 +834,9 @@ class CaptureService : Service() {
         }
         if (!workerInstalled) {
             worker.cancel()
+            synchronized(stateLock) {
+                if (segmentQueue === queue) segmentQueue = null
+            }
             return
         }
         worker.start()
@@ -907,6 +927,9 @@ class CaptureService : Service() {
             kotlinx.coroutines.withTimeoutOrNull(20_000) { worker.join() }
             if (running && activeToken == token) shutdown(UiText.sessionFinished, token)
         } finally {
+            synchronized(stateLock) {
+                if (segmentQueue === queue) segmentQueue = null
+            }
             runCatching { sharedDetector?.close() }
         }
     }
@@ -1066,7 +1089,6 @@ class CaptureService : Service() {
             throw IllegalStateException(UiText.androidUnavailable)
         }
         val handler = Handler(Looper.getMainLooper())
-        mainHandler = handler
         // Hanya recognizer on-device (offline). Jangan pernah jatuh ke
         // SpeechRecognizer jaringan yang mengirim audio mikrofon ke cloud.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
@@ -1075,7 +1097,17 @@ class CaptureService : Service() {
             throw IllegalStateException(UiText.androidUnavailable)
         }
         val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this@CaptureService)
-        speech = recognizer
+        val speechInstalled = synchronized(stateLock) {
+            if (!running || activeToken != token) false else {
+                mainHandler = handler
+                speech = recognizer
+                true
+            }
+        }
+        if (!speechInstalled) {
+            runCatching { recognizer.destroy() }
+            return@withContext
+        }
         val textChannel = Channel<Pair<String, Long>>(capacity = 64)
         // Scope terpisah agar onDestroy() yang membatalkan scope service tetap
         // memberi kesempatan hasil akhir yang sudah antre diterjemahkan.
@@ -1160,6 +1192,7 @@ class CaptureService : Service() {
         recognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: android.os.Bundle?) {
                 if (!isCurrentSpeech()) return
+                consecutiveErrors = 0
                 SessionBus.running(UiStrings.s169, token)
             }
 
@@ -1187,6 +1220,8 @@ class CaptureService : Service() {
                     }
                     // Hening biasa bukan error persisten: dengarkan lagi.
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                        // Hening normal tidak boleh menumpuk hitungan error.
+                        consecutiveErrors = 0
                         SessionBus.running(UiStrings.s169, token)
                         scheduleListen(450)
                     }
@@ -1222,7 +1257,11 @@ class CaptureService : Service() {
             }
 
             override fun onResults(results: android.os.Bundle?) {
-                if (!isCurrentSpeech()) return
+                // Terima hasil final yang sudah jadi saat STOPPING selama token
+                // sesi masih valid; jangan buang ucapan terakhir pengguna.
+                val canDeliver = activeToken == token && speech === recognizer &&
+                    (running || synchronized(stateLock) { state == State.STOPPING })
+                if (!canDeliver) return
                 consecutiveErrors = 0
                 val text = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -1244,7 +1283,7 @@ class CaptureService : Service() {
                     }
                 }
                 SessionBus.setInterim("", token)
-                scheduleListen(250)
+                if (isCurrentSpeech()) scheduleListen(250)
             }
 
             override fun onPartialResults(partialResults: android.os.Bundle?) {
@@ -1528,6 +1567,8 @@ class CaptureService : Service() {
         // menutup enhancer/engine/speaker: mencegah use-after-close native.
         val open = synchronized(records) { records.toList() }
         open.forEach { r -> runCatching { r.stop() } }
+        // Tutup antrean agar worker tidak menunggu segmen selamanya.
+        synchronized(stateLock) { segmentQueue }?.close()
         val self = currentCoroutineContext()[Job]
         // Hanya worker/warmup yang memakai engine/enhancer/speaker. Pipeline
         // tidak di-join umum: ia menunggu recordLoop/worker. Khusus Android STT
@@ -1549,28 +1590,22 @@ class CaptureService : Service() {
             (wu != null && wu !== self && wu.isActive)
         if (stillActive) {
             // Worker/warmup masih di JNI: jangan tutup handle native di bawahnya.
-            // Simpan snapshot transkrip sekarang, tetap STOPPING (blokir sesi
-            // baru) sampai native benar-benar selesai ditutup.
+            // Snapshot disimpan, closers ditutup di latar setelah worker selesai,
+            // tetapi state TIDAK boleh terkunci permanen di STOPPING.
             val linesSnapshot = SessionBus.lines.value
             val startSnapshot = startedAt
             val persistToken = activeToken
             runCatching { persistSession(linesSnapshot, startSnapshot, persistToken) }
             releaseMainResources()
             val closers = detachNative()
-            val pendingStartToken = sessionToken
             NotulaApp.appScope.launch {
-                if (w != null) runCatching { withTimeoutOrNull(30_000) { w.join() } }
-                if (wu != null) runCatching { withTimeoutOrNull(30_000) { wu.join() } }
-                val still = (w?.isActive == true) || (wu?.isActive == true)
-                if (still) {
-                    android.util.Log.e(TAG, "native worker belum selesai; tunda penutupan")
-                    return@launch
-                }
+                // Tunggu tanpa batas di latar: handle native hanya ditutup
+                // setelah worker benar-benar keluar dari kode native.
+                if (w != null) runCatching { w.join() }
+                if (wu != null) runCatching { wu.join() }
                 closers.forEach { it() }
-                if (pendingStartToken == activeToken || activeToken == 0L) {
-                    completeStop()
-                }
             }
+            completeStop()
             return
         }
         withContext(Dispatchers.IO) { runCatching { releaseResourcesBlocking() } }

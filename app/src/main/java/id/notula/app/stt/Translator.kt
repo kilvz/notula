@@ -198,21 +198,26 @@ object Translator {
         val target = targetFor(prefs) ?: return text
         return withContext(Dispatchers.Default) {
             var result: String? = null
+            val explicitSource = prefs.language.takeIf {
+                it != "auto" && it.isNotBlank()
+            }
+            var detectedSource: String? = null
             if (prefs.translationEngine == "google") {
-                val source = if (prefs.language != "auto") prefs.language else try {
+                val source = explicitSource ?: try {
                     detectLanguage(text)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
                     null
-                }
+                }.also { detectedSource = it }
                 if (source != null &&
                     mlkitTag(source) == mlkitTag(target) &&
                     !NON_LATIN.containsMatchIn(text)
                 ) return@withContext text
                 result = try {
-                    withTimeoutOrNull(20_000) { googleTranslate(text, target) }
-                        ?.takeIf { it.isNotBlank() }
+                    withTimeoutOrNull(20_000) {
+                        googleTranslate(text, target, source)
+                    }?.takeIf { it.isNotBlank() }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
@@ -221,7 +226,9 @@ object Translator {
             }
             if (result == null) {
                 result = try {
-                    withTimeoutOrNull(20_000) { translateOnDevice(text, target) }
+                    withTimeoutOrNull(20_000) {
+                        translateOnDevice(text, target, explicitSource ?: detectedSource)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
@@ -234,11 +241,12 @@ object Translator {
 
     /** Pecah teks panjang untuk GET di batas kata/kalimat, aman surrogate pair. */
     private fun splitForGet(text: String): List<String> {
-        if (text.length <= 200) return listOf(text)
+        val limit = 2000
+        if (text.length <= limit) return listOf(text)
         val out = ArrayList<String>()
         var start = 0
         while (start < text.length) {
-            var end = minOf(start + 200, text.length)
+            var end = minOf(start + limit, text.length)
             if (end < text.length) {
                 if (end > start + 1 && Character.isHighSurrogate(text[end - 1]) &&
                     Character.isLowSurrogate(text[end])
@@ -273,25 +281,37 @@ object Translator {
     }
 
     /** Google Translate online (tanpa API key); hanya teks yang dikirim. */
-    private suspend fun googleTranslate(text: String, targetCode: String): String? =
-        withContext(Dispatchers.IO) {
-            val chunks = splitForGet(text)
-            if (chunks.size == 1) return@withContext googleTranslateChunk(text, targetCode)
-            val out = ArrayList<String>(chunks.size)
-            for (c in chunks) {
-                val part = googleTranslateChunk(c, targetCode) ?: return@withContext null
-                out += part
-            }
-            out.joinToString(" ").trim().takeIf { it.isNotBlank() }
+    private suspend fun googleTranslate(
+        text: String,
+        targetCode: String,
+        sourceHint: String? = null
+    ): String? = withContext(Dispatchers.IO) {
+        val chunks = splitForGet(text)
+        if (chunks.size == 1) {
+            return@withContext googleTranslateChunk(text, targetCode, sourceHint)
         }
+        val out = ArrayList<String>(chunks.size)
+        for (c in chunks) {
+            val part = googleTranslateChunk(c, targetCode, sourceHint)
+                ?: return@withContext null
+            out += part
+        }
+        out.joinToString(" ").trim().takeIf { it.isNotBlank() }
+    }
 
-    private suspend fun googleTranslateChunk(text: String, targetCode: String): String? =
-        withContext(Dispatchers.IO) {
+    private suspend fun googleTranslateChunk(
+        text: String,
+        targetCode: String,
+        sourceHint: String? = null
+    ): String? = withContext(Dispatchers.IO) {
             try {
+                val sl = sourceHint?.let {
+                    id.notula.app.core.LangCodes.cloudCode(it)
+                } ?: "auto"
                 val url = "https://translate.googleapis.com/translate_a/single"
                     .toHttpUrlOrNull()!!.newBuilder()
                     .addQueryParameter("client", "gtx")
-                    .addQueryParameter("sl", "auto")
+                    .addQueryParameter("sl", sl)
                     .addQueryParameter("tl", targetCode.trim())
                     .addQueryParameter("dt", "t")
                     .build()
@@ -327,15 +347,16 @@ object Translator {
             }
         }
 
-    private suspend fun translateOnDevice(text: String, targetCode: String): String? {
+    private suspend fun translateOnDevice(
+        text: String,
+        targetCode: String,
+        sourceHint: String? = null
+    ): String? {
         val target = TranslateLanguage.fromLanguageTag(mlkitTag(targetCode)) ?: return null
-        // Prioritaskan aksara yang khas (kana/hangul/thai/ibrani); untuk
-        // aksara bersama (Cyrillic/Arabic/Devanagari/Han) pakai ML Kit ID,
-        // dengan heuristik aksara hanya sebagai cadangan bila ML Kit gagal.
-        val scriptTag = guessScriptLanguage(text)
-        // Jalankan ML Kit Language ID hanya bila aksara khas belum menentukan
-        // bahasa; error/timeout Language ID jangan menggagalkan terjemahan.
-        val detected = if (scriptTag != null) null else try {
+        // Bahasa audio yang dipilih eksplisit mengalahkan deteksi otomatis
+        // (ucapan 1–3 kata sering salah terdeteksi sebagai "und").
+        val scriptTag = if (sourceHint.isNullOrBlank()) guessScriptLanguage(text) else null
+        val detected = if (!sourceHint.isNullOrBlank() || scriptTag != null) null else try {
             detectLanguage(text)
         } catch (e: CancellationException) {
             throw e
@@ -343,7 +364,8 @@ object Translator {
             debugLog("Translator") { "detectLanguage gagal: ${t.message}" }
             null
         }
-        val sourceTag = scriptTag ?: detected ?: fallbackScriptLanguage(text) ?: return null
+        val sourceTag = sourceHint?.takeIf { it.isNotBlank() } ?: scriptTag ?: detected
+            ?: fallbackScriptLanguage(text) ?: return null
         val source = TranslateLanguage.fromLanguageTag(mlkitTag(sourceTag)) ?: return null
         if (source == target) return text
 
@@ -370,8 +392,9 @@ object Translator {
         try {
             // Unduh model sekali saja (hanya bila jaringan unmetered atau
             // sudah terunduh); setelah itu berjalan offline.
-            val conditions = DownloadConditions.Builder().build()
-            val downloadTask = holder.client.downloadModelIfNeeded(conditions)
+            val conditionsBuilder = DownloadConditions.Builder()
+            if (isWifiNetwork()) conditionsBuilder.requireWifi()
+            val downloadTask = holder.client.downloadModelIfNeeded(conditionsBuilder.build())
             pendingTask = downloadTask
             downloadTask.await()
             val translateTask = holder.client.translate(text)
@@ -396,6 +419,14 @@ object Translator {
             throw t
         }
     }
+
+    private fun isWifiNetwork(): Boolean = runCatching {
+        val ctx = id.notula.app.core.AppCtx.get()
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+            ?: return false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+    }.getOrDefault(false)
 
     private fun hasUnmeteredNetwork(): Boolean = runCatching {
         val ctx = id.notula.app.core.AppCtx.get()

@@ -42,5 +42,9 @@ class DenoiseDefaultsTest {
         assertEquals(2, archive.entries.size)
         assertTrue(archive.url.startsWith("https://"))
         assertEquals(2, DenoiseModel.rels(vx).size)
+        assertEquals(72_508_647L, vx.totalBytes)
+        assertEquals(12_476_014L, archive.entries[0].size)
+        assertEquals(66_608_910L, archive.entries[1].size)
+        assertEquals("enhance/dpdfnet2.onnx", DenoiseModel.DPDFNET.files.single().rel)
     }
 }

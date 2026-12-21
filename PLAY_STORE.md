@@ -22,8 +22,9 @@ The app **has no login**. Core functionality can be tested without any API key:
    for completion.
 3. Back on the main screen → big microphone button → speak → tap STOP.
    The transcript appears on screen. Audio file import is also available via
-   the **File** button in the chip row.
-4. Floating captions: tap **Overlay**, then tap the small circle on screen.
+   the **File** button in the chip row (both Play and direct APK).
+4. Floating captions: tap **Overlay**, grant "display over other apps" (and
+   screen-capture consent if prompted), then tap the small circle on screen.
    The text panel follows the latest transcription; drag the circle to move
    it, drag the grip at the panel's bottom-right corner to resize it.
 5. Per-app restriction (optional): enable "Restrict to specific apps" in
@@ -40,7 +41,8 @@ The app **has no login**. Core functionality can be tested without any API key:
 
 The OpenAI/Groq/Gemini/ElevenLabs/Deepgram/own-server engines are
 *bring-your-own-key*: they work only after the tester enters their own key in
-**Settings → Transcription engine → engine configuration**. No demo key is
+**Settings → Transcription engine → engine configuration**. A custom server
+must use HTTPS (localhost / 127.0.0.1 / ::1 may use HTTP for on-device servers). No demo key is
 embedded in the app. Steps to create a free key: Groq (console.groq.com/keys) or
 Google AI Studio (aistudio.google.com/apikey). Reviewers can skip all cloud
 engines; the local path above covers all core functionality. Android built-in
@@ -68,8 +70,8 @@ another free no-key option.
 |---|---|---|---|---|---|
 | Audio (voice recordings) | Yes (only when a cloud STT engine is selected) | Audio chunks are sent only to the user-chosen cloud STT provider (or their custom server) | Yes (default for local engines and Android on-device STT) | No | Yes (delete session / uninstall) |
 | Transcript text | Yes (when cloud STT is selected, or Google online translation sends it) | Cloud STT replies stay between the app and the user's chosen provider; if Google (online) translation is selected, transcript text (never audio) is sent to Google Translate even when speech recognition is local; Gemini may translate inside the same Gemini request | Yes (default on-device ML Kit translation; Google/Gemini online only when selected) | No | Yes (local text; provider copies follow their policies) |
-| Imported audio files | Yes (only when a cloud STT engine is selected) | Only to the cloud STT provider the user themselves chooses | Yes | No | Yes |
-| User API keys (BYOK) | Yes (entered by user, stored encrypted on-device; sent only as auth headers to the provider the user selects) | No | N/A | No | Yes (clear the key in settings) |
+| Imported audio files | Yes (only when a cloud STT engine is selected) | Only to the cloud STT provider the user themselves chooses | Yes (default for local engines) | No | Yes |
+| User API keys (BYOK) | Yes (entered by user, stored encrypted on-device; used to contact the user-chosen provider for model list and transcription requests) | Only to the provider the user selects (auth header; also requests that provider's model list) | Stored encrypted on-device; used only for the chosen provider | No | Yes (clear the key in settings) |
 | Device/ad IDs | No | — | — | — | — |
 | Voice-profile embeddings (optional) | No (on-device only, stored encrypted with Android Keystore) | No | Yes | No | Yes (delete profile / uninstall) |
 | Foreground app package (Usage Access, optional) | No (on-device only; no screen content) | No | Yes | No | Yes (revoke Usage Access / uninstall) |

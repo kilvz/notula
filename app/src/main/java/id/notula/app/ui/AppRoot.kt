@@ -365,7 +365,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         ) {
             return@LaunchedEffect
         }
-        if (!isUnmetered(ctx)) return@LaunchedEffect
+        if (!withContext(Dispatchers.IO) { isUnmetered(ctx) }) return@LaunchedEffect
         autoErrorTick = networkTick
         ModelManager.download(ctx, targetId, manual = false)
     }
@@ -389,12 +389,19 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         }
     }
 
+    fun startOverlayIfEnabled() {
+        if (prefs.overlayEnabled && Settings.canDrawOverlays(ctx) && !OverlayState.active.value) {
+            OverlayService.start(ctx)
+        }
+    }
+
     val projectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
             CaptureService.start(ctx, result.resultCode, data)
+                .onSuccess { startOverlayIfEnabled() }
                 .onFailure { toast(it.message ?: UiStrings.s122) }
         } else {
             toast(UiStrings.s120)
@@ -402,9 +409,6 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     }
 
     fun launchCapture() {
-        if (prefs.overlayEnabled && Settings.canDrawOverlays(ctx) && !OverlayState.active.value) {
-            OverlayService.start(ctx)
-        }
         val needsDevice = prefs.mode != CaptureMode.MIC
         if (needsDevice) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -420,6 +424,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 .onFailure { toast(UiText.cannotOpenCapturePermission(it.message)) }
         } else {
             CaptureService.start(ctx)
+                .onSuccess { startOverlayIfEnabled() }
                 .onFailure { toast(it.message ?: UiStrings.s122) }
         }
     }
@@ -431,7 +436,8 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         Engine.ANDROID -> id.notula.app.core.EngineResolver.isAndroidOnDeviceAvailable(ctx)
         Engine.CUSTOM ->
             id.notula.app.stt.Http.isAllowedBaseUrl(p.customBaseUrl) &&
-                p.keyOf(Engine.CUSTOM).isNotBlank()
+                (p.keyOf(Engine.CUSTOM).isNotBlank() ||
+                    id.notula.app.stt.Http.isLoopbackBaseUrl(p.customBaseUrl))
         else -> p.keyOf(engine).isNotBlank()
     }
 
@@ -542,7 +548,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                         // model memang belum diunduh / izin sengaja ditolak.
                         toast(UiText.storageAccessNeeded)
                     } else toast(
-                        choice.message ?: when (prefsSnapshot.engine) {
+                        choice.message ?: when (choice.engine) {
                             Engine.LOCAL -> UiStrings.s323
                             Engine.QWEN -> UiStrings.s322
                             Engine.ANDROID -> UiText.androidUnavailable
@@ -554,7 +560,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                                 else UiText.fillApiKeyFirst(UiText.engineTitle(Engine.CUSTOM))
                             }
                             else -> UiText.fillApiKeyFirst(
-                                UiText.engineTitle(prefsSnapshot.engine)
+                                UiText.engineTitle(choice.engine)
                             )
                         }
                     )

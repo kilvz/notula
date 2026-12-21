@@ -101,6 +101,17 @@ object ModelManager {
         busyEvents.tryEmit(UiText.downloadBusy)
     }
 
+    /** Laporkan kegagalan start FGS unduhan agar UI tidak menunggu selamanya. */
+    fun reportStartFailure(id: String? = null) {
+        if (_progress.value.active) return
+        _progress.value = Progress(
+            active = false, modelId = id.orEmpty(),
+            error = if (UiStrings.isEnglish)
+                "Could not start background download — try again from the app"
+            else "Tidak bisa memulai unduhan latar — coba lagi dari aplikasi"
+        )
+    }
+
     fun download(ctx: Context, id: String, manual: Boolean = false) {
         if (manual) manualStartGuardUntil = android.os.SystemClock.elapsedRealtime() + 5_000L
         if (!DownloadService.startWhisper(ctx, id, manual)) {

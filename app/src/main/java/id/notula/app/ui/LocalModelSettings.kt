@@ -133,7 +133,12 @@ fun LocalModelsCard(
             id.notula.app.stt.SpeakerModel.progress.value.active
     fun guardedStorage(action: () -> Unit) {
         if (id.notula.app.core.SessionGuard.isBusy()) {
-            Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                ctx,
+                if (id.notula.app.core.SessionGuard.isLocalTaskActive())
+                    UiText.modelTaskBusy else UiStrings.s108,
+                Toast.LENGTH_SHORT
+            ).show()
         } else if (downloadsActive()) {
             Toast.makeText(
                 ctx,
@@ -169,7 +174,12 @@ fun LocalModelsCard(
     ) { uri ->
         if (uri != null) {
             if (id.notula.app.core.SessionGuard.isBusy()) {
-                Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    ctx,
+                    if (id.notula.app.core.SessionGuard.isLocalTaskActive())
+                        UiText.modelTaskBusy else UiStrings.s108,
+                    Toast.LENGTH_SHORT
+                ).show()
             } else if (downloadsActive()) {
                 Toast.makeText(
                     ctx,
@@ -305,9 +315,15 @@ fun LocalModelsCard(
         Text(
             when {
                 prefs.engine == Engine.QWEN && uiState.qwenInstalled -> UiStrings.s181
-                prefs.engine == Engine.LOCAL -> UiText.activeEngineWhisper(
-                    LocalModels.byId(prefs.localModelId)?.title ?: prefs.localModelId
-                )
+                prefs.engine == Engine.LOCAL -> {
+                    val effectiveId = if (prefs.autoModel) {
+                        prefs.bestModelId?.takeIf { it.isNotBlank() } ?: prefs.localModelId
+                    } else prefs.localModelId
+                    UiText.activeEngineWhisper(
+                        if (effectiveId == "custom") UiText.whisperLocalLabel
+                        else LocalModels.byId(effectiveId)?.title ?: effectiveId
+                    )
+                }
                 else -> UiStrings.s182
             },
             color = Mint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold
@@ -750,7 +766,7 @@ fun LocalModelsCard(
         val qwenPartial = uiState.qwenPartial
         val qwenCorrupt = prefs.corruptModels.contains("qwen")
         val qwenVerified = prefs.verifiedModels.contains("qwen") || uiState.qwenVerified
-        val qwenSelected = prefs.engine == Engine.QWEN && qwenInstalled
+        val qwenSelected = prefs.engine == Engine.QWEN && qwenInstalled && !qwenCorrupt
         Row(
             Modifier
                 .fillMaxWidth()
@@ -760,7 +776,11 @@ fun LocalModelsCard(
             val qwenSelectable = qwenInstalled && !qwen.active && !qwenCorrupt
             RadioButton(
                 selected = qwenSelected,
-                onClick = { guarded { History.prefs.update { it.copy(engine = Engine.QWEN) } } },
+                onClick = {
+                    if (!qwenCorrupt) guarded {
+                        History.prefs.update { it.copy(engine = Engine.QWEN) }
+                    }
+                },
                 enabled = qwenSelectable,
                 colors = RadioButtonDefaults.colors(selectedColor = Amber, unselectedColor = TextLow),
                 modifier = Modifier.size(36.dp)
@@ -770,9 +790,11 @@ fun LocalModelsCard(
                 Modifier
                     .weight(1f)
                     .combinedClickable(
-                        enabled = qwenSelectable,
+                        enabled = qwenInstalled && !qwen.active,
                         onClick = {
-                            guarded { History.prefs.update { it.copy(engine = Engine.QWEN) } }
+                            if (!qwenCorrupt) guarded {
+                                History.prefs.update { it.copy(engine = Engine.QWEN) }
+                            }
                         },
                         onLongClick = {
                             if (qwenInstalled && !qwen.active) {
@@ -1117,7 +1139,12 @@ fun LocalModelsCard(
             confirmButton = {
                 TextButton(onClick = {
                     if (id.notula.app.core.SessionGuard.isBusy()) {
-                        Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            ctx,
+                            if (id.notula.app.core.SessionGuard.isLocalTaskActive())
+                                UiText.modelTaskBusy else UiStrings.s108,
+                            Toast.LENGTH_SHORT
+                        ).show()
                     } else {
                         deleteRequest = null
                         scope.launch {
@@ -1179,7 +1206,12 @@ fun LocalModelsCard(
             confirmButton = {
                 TextButton(onClick = {
                     if (id.notula.app.core.SessionGuard.isBusy()) {
-                        Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            ctx,
+                            if (id.notula.app.core.SessionGuard.isLocalTaskActive())
+                                UiText.modelTaskBusy else UiStrings.s108,
+                            Toast.LENGTH_SHORT
+                        ).show()
                     } else {
                         confirmQwenDelete = false
                         scope.launch {

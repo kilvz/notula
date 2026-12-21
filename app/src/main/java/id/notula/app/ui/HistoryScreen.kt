@@ -167,6 +167,14 @@ fun HistoryScreen(onBack: () -> Unit) {
     }
 }
 
+private fun safeFontSize(v: Float): Float =
+    if (v.isFinite()) v.coerceIn(10f, 40f) else 21f
+private fun safeLetterSpacing(v: Float): Float =
+    if (v.isFinite()) v.coerceIn(-0.5f, 2.5f) else 0f
+private fun safeLineHeight(v: Float): Float =
+    if (v.isFinite()) v.coerceIn(1f, 2f) else 1.35f
+private fun safeFontWeight(v: Int): Int = v.coerceIn(100, 900)
+
 private fun safeTake(text: String, max: Int): String {
     if (text.length <= max) return text
     val end = if (max > 0 && Character.isHighSurrogate(text[max - 1])) max - 1 else max
@@ -324,11 +332,11 @@ private fun SessionDetail(
                             Text(
                                 line.text,
                                 color = TextMid,
-                                fontSize = (prefs.fontSize.coerceIn(10f, 40f) * 0.8f).sp,
+                                fontSize = (safeFontSize(prefs.fontSize) * 0.8f).sp,
                                 fontFamily = Fonts.family(prefs.fontId),
-                                fontWeight = FontWeight(prefs.fontWeight.coerceIn(100, 900)),
+                                fontWeight = FontWeight(safeFontWeight(prefs.fontWeight)),
                                 fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                                letterSpacing = prefs.letterSpacing.coerceIn(-0.5f, 2.5f).sp,
+                                letterSpacing = safeLetterSpacing(prefs.letterSpacing).sp,
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(Modifier.width(8.dp))
@@ -373,11 +381,11 @@ private fun SessionDetail(
                             Text(
                                 line.text,
                                 color = TextHigh,
-                                fontSize = prefs.fontSize.coerceIn(10f, 40f).sp,
+                                fontSize = safeFontSize(prefs.fontSize).sp,
                                 fontFamily = Fonts.family(prefs.fontId),
-                                fontWeight = FontWeight(prefs.fontWeight.coerceIn(100, 900)),
-                                letterSpacing = prefs.letterSpacing.coerceIn(-0.5f, 2.5f).sp,
-                                lineHeight = (prefs.fontSize.coerceIn(10f, 40f) * prefs.lineHeight.coerceIn(1f, 2f)).sp,
+                                fontWeight = FontWeight(safeFontWeight(prefs.fontWeight)),
+                                letterSpacing = safeLetterSpacing(prefs.letterSpacing).sp,
+                                lineHeight = (safeFontSize(prefs.fontSize) * safeLineHeight(prefs.lineHeight)).sp,
                                 modifier = Modifier.padding(bottom = 2.dp)
                             )
                         }

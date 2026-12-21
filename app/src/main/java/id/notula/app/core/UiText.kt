@@ -1000,6 +1000,10 @@ object UiText {
     }
 
     val loadingLocalModel: String get() = t("Loading local model…", "Memuat model lokal…")
+    val decodingAudio: String get() = t("Decoding audio…", "Mendekode audio…")
+    val settingsOpenFailed: String get() = t(
+        "Could not open system settings", "Tidak bisa membuka pengaturan sistem"
+    )
     val preparingEngine: String get() = t("Preparing transcription engine…", "Menyiapkan mesin transkripsi…")
 
     // ------------------------------------------------------------ noise reduction (experimental)

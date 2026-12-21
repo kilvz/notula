@@ -130,7 +130,9 @@ object LocalBench {
                         done = index,
                         results = results.toList()
                     )
-                    if (!MemoryGuard.canLoad(appCtx, model.id)) {
+                    if (History.prefs.prefs.rejectedModels.contains(model.id) ||
+                        !MemoryGuard.canLoad(appCtx, model.id)
+                    ) {
                         _state.value = _state.value.copy(done = index + 1)
                         return@forEachIndexed
                     }
@@ -229,6 +231,8 @@ object LocalBench {
                 val best = results.minWithOrNull(
                     compareBy<BenchResult> { it.wer }.thenBy { it.ms }
                 )?.modelId
+                currentCoroutineContext().ensureActive()
+                if (cancelled) throw CancellationException("cancelled")
                 if (best != null) {
                     withContext(Dispatchers.IO) {
                         History.prefs.update { it.copy(autoModel = true, bestModelId = best) }

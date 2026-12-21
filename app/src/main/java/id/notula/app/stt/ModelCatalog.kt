@@ -39,7 +39,7 @@ object ModelCatalog {
                     Engine.OPENAI -> fetchOpenAiCompatible("https://api.openai.com/v1", k)
                     Engine.GROQ -> fetchOpenAiCompatible("https://api.groq.com/openai/v1", k)
                     Engine.CUSTOM -> fetchOpenAiCompatible(
-                        baseUrl.trim().trimEnd('/'), k, filterStt = false
+                        baseUrl.trim { it == ' ' }.trimEnd('/'), k, filterStt = false
                     )
                     Engine.GEMINI -> fetchGemini(k)
                     Engine.DEEPGRAM -> fetchDeepgram(k)
@@ -59,7 +59,7 @@ object ModelCatalog {
         key: String,
         filterStt: Boolean = true
     ): List<ApiModel> {
-        val trimmed = baseUrl.trim().trimEnd('/')
+        val trimmed = baseUrl.trim { it == ' ' }.trimEnd('/')
         if (!Http.isAllowedBaseUrl(trimmed)) throw IOException(UiText.customUrlNeedsHttps)
         val url = trimmed.toHttpUrlOrNull()
             ?.newBuilder()

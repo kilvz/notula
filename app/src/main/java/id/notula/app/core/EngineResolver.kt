@@ -45,8 +45,9 @@ object EngineResolver {
 
         fun cloudConfigured(e: Engine): Boolean = when (e) {
             Engine.LOCAL, Engine.QWEN, Engine.ANDROID -> true
-            Engine.CUSTOM -> prefs.keyOf(e).isNotBlank() &&
-                id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl)
+            Engine.CUSTOM -> id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl) &&
+                (prefs.keyOf(e).isNotBlank() ||
+                    id.notula.app.stt.Http.isLoopbackBaseUrl(prefs.customBaseUrl))
             else -> prefs.keyOf(e).isNotBlank()
         }
 
@@ -82,8 +83,13 @@ object EngineResolver {
             } else {
                 fallback(Engine.QWEN)
             }
-            else -> if (online && cloudConfigured(prefs.engine)) Choice(prefs.engine)
-            else fallback(prefs.engine)
+            else -> {
+                val loopbackCustom = prefs.engine == Engine.CUSTOM &&
+                    id.notula.app.stt.Http.isLoopbackBaseUrl(prefs.customBaseUrl)
+                if ((online || loopbackCustom) && cloudConfigured(prefs.engine)) {
+                    Choice(prefs.engine)
+                } else fallback(prefs.engine)
+            }
         }
     }
 

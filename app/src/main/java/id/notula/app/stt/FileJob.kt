@@ -167,18 +167,8 @@ object FileJob {
                     activeEngine = engine
                 }
                 checkCancelled()
-                warmup = if (prefs.engine == id.notula.app.core.Engine.LOCAL ||
-                    prefs.engine == id.notula.app.core.Engine.QWEN
-                ) scope.async {
-                    try {
-                        engine.warmUp()
-                    } catch (t: Throwable) {
-                        if (t !is CancellationException) warmupFailure.set(t)
-                        throw t
-                    }
-                } else null
                 SessionBus.setEngineLabel("${engine.label} · file", sessionToken)
-                SessionBus.running("Mendekode audio…", sessionToken)
+                SessionBus.running(UiText.decodingAudio, sessionToken)
 
                 // Decode streaming -> VAD/sound detector: PCM penuh tidak pernah
                 // ditampung sebagai satu ShortArray besar (puncak heap turun).
@@ -219,6 +209,19 @@ object FileJob {
                     }
                 }
 
+                // Muat model STT SETELAH decode/denoise agar puncak memori
+                // tidak bertumpuk dengan PCM file + enhancer/denoiser.
+                checkCancelled()
+                warmup = if (prefs.engine == id.notula.app.core.Engine.LOCAL ||
+                    prefs.engine == id.notula.app.core.Engine.QWEN
+                ) scope.async {
+                    try {
+                        engine.warmUp()
+                    } catch (t: Throwable) {
+                        if (t !is CancellationException) warmupFailure.set(t)
+                        throw t
+                    }
+                } else null
                 _state.value = _state.value.copy(total = segments.size)
                 checkCancelled()
                 warmupFailure.get()?.let { throw it }
@@ -418,8 +421,13 @@ object FileJob {
                 checkCancelled()
                 warmupFailure.get()?.let { throw it }
                 chunks++
-                if ((chunks and 15) == 0 && MemoryGuard.info(context).availMb < 96L) {
-                    error(UiText.lowRamStopped)
+                if ((chunks and 15) == 0) {
+                    if (MemoryGuard.info(context).availMb < 96L) error(UiText.lowRamStopped)
+                    val rt = Runtime.getRuntime()
+                    val used = rt.totalMemory() - rt.freeMemory()
+                    if (rt.maxMemory() - used < 64L * 1024L * 1024L) {
+                        error(UiText.lowRamStopped)
+                    }
                 }
                 det?.let { d ->
                     runCatching { d.feed(chunk, startSample * 1000L / 16000) }
@@ -480,6 +488,10 @@ object FileJob {
                     if (MemoryGuard.info(context).availMb < 96L) {
                         error(UiText.lowRamStopped)
                     }
+                    val rt = Runtime.getRuntime()
+                    if (rt.maxMemory() - (rt.totalMemory() - rt.freeMemory()) <
+                        16L * 1024L * 1024L
+                    ) error(UiText.lowRamStopped)
                     cur = ShortArray(320_000)
                     chunkStart = total
                 }

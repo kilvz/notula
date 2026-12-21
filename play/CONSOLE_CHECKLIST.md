@@ -12,9 +12,11 @@
 2. Settings → Transcription engine → Local → download a model (Base Q5
    ≈60 MB or Base ≈142 MB) once.
 3. Back on the main screen → microphone button → speak → STOP: transcript
-   appears. Direct-APK users can also import audio files.
-4. Optional floating captions: tap Overlay, grant "display over other apps",
-   start recording, show captions over another app, stop from the overlay.
+   appears. All builds (Play and direct APK) can also import audio files via
+   the File button in the chip row.
+4. Optional floating captions: tap Overlay, grant "display over other apps"
+   and screen-capture consent if prompted, start recording, show captions over
+   another app, stop from the overlay.
 5. Optional per-app audio filtering: enable Filter apps, pick apps, and grant
    Usage Access in system Settings; without it filtered app-audio capture
    fails closed. The Play build never requests `MANAGE_EXTERNAL_STORAGE`.
@@ -46,7 +48,7 @@
   - **Foreground app package (optional Usage Access)**: on-device only; no screen
     content; not collected or shared.
   - **Imported audio files**: same handling as audio above (local or chosen cloud
-    provider).
+    provider); supported in both Play and direct-APK builds.
   - **Other files / device IDs / location / contacts / messages**: no.
   - **Analytics/crash SDKs**: none. Local crash diagnostics are never uploaded
     automatically.

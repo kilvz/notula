@@ -223,10 +223,9 @@ object ModelPaths {
     /**
      * Dokumen pada path relatif di dalam pohon SAF, atau null.
      *
-     * Selain path persis, dicari juga di subfolder yang umum dipakai versi
-     * lain aplikasi (`models/`, `Notula/models/`) serta satu level lebih dalam,
-     * supaya model yang sudah ada langsung terdeteksi setelah folder dipilih
-     * (atau setelah reinstall) tanpa perlu mengunduh ulang.
+     * Selain path persis, dicari juga di subfolder standar (`models/`,
+     * `Notula/models/`, `notula/models/`) yang sama dengan jalur yang boleh
+     * dihapus deleteSaf(), agar penemuan dan penghapusan selalu konsisten.
      */
     /** Pecah path relatif dengan aman; tolak traversal (`..`) dan NUL. */
     private fun safeParts(relative: String): List<String>? {
@@ -260,18 +259,6 @@ object ModelPaths {
         for (candidate in safCandidatePaths(relative)) {
             walkPath(root, candidate)?.let { found[it.uri.toString()] = it }
         }
-        // Pindai satu tingkat subfolder berdasarkan nama berkas HANYA untuk
-        // path top-level (mis. berkas Whisper). Path bersarang wajib persis.
-        if (parts.size == 1) {
-            val name = parts.last()
-            runCatching {
-                root.listFiles().filter { it.isDirectory }.forEach { dir ->
-                    runCatching { dir.listFiles() }.getOrDefault(emptyArray())
-                        .filter { it.isFile && it.name.equals(name, true) }
-                        .forEach { found[it.uri.toString()] = it }
-                }
-            }
-        }
         return found.values.toList()
     }
 
@@ -297,6 +284,30 @@ object ModelPaths {
             (!shaKnown ||
                 safSha256(context, doc)?.equals(expectedSha256, ignoreCase = true) == true)
     }
+
+    private data class SafValidCacheEntry(val atElapsed: Long, val valid: Boolean)
+    private val safValidCache = java.util.concurrent.ConcurrentHashMap<String, SafValidCacheEntry>()
+
+    /**
+     * Versi cache singkat (15 dtk) untuk pemeriksaan UI/isInstalled saat
+     * provider melaporkan ukuran 0: hindari hash ulang file hingga ~1,6 GB.
+     */
+    fun safValidDocumentCached(
+        context: Context,
+        relative: String,
+        expectedSize: Long,
+        expectedSha256: String
+    ): Boolean {
+        val key = "$relative|$expectedSize|$expectedSha256"
+        val now = android.os.SystemClock.elapsedRealtime()
+        safValidCache[key]?.let { if (now - it.atElapsed <= 15_000L) return it.valid }
+        val valid = safValidDocument(context, relative, expectedSize, expectedSha256) != null
+        if (safValidCache.size > 64) safValidCache.clear()
+        safValidCache[key] = SafValidCacheEntry(now, valid)
+        return valid
+    }
+
+    fun clearSafValidCache() = safValidCache.clear()
 
     /** Ukuran dokumen SAF yang andal (provider kadang melaporkan 0). */
     fun documentSize(context: Context, doc: DocumentFile): Long {

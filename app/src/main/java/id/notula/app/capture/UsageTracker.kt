@@ -98,6 +98,16 @@ object UsageTracker {
             Tracker.clear()
             return null
         }
+        val km = context.getSystemService(android.app.KeyguardManager::class.java)
+        if (runCatching { km?.isKeyguardLocked == true }.getOrDefault(false)) {
+            // Layar kunci: tanpa ACTIVITY_RESUMED baru, jangan pakai riwayat lama.
+            lastSeenPkg.set(null)
+            cached.set(null)
+            lastPollElapsed = 0L
+            lastQueryAt = 0L
+            Tracker.clear()
+            return null
+        }
         val pm = context.getSystemService(android.os.PowerManager::class.java)
         if (pm != null && !pm.isInteractive) {
             // Layar mati: jangan pertahankan paket foreground terakhir.
@@ -134,24 +144,52 @@ object UsageTracker {
         lastPollElapsed = elapsed
         lastQueryAt = now
         val ev = UsageEvents.Event()
-        var pkg: String? = null
+        var activePkg: String? = null
+        var explicitClear = false
         while (events.hasNextEvent()) {
             events.getNextEvent(ev)
-            if (ev.eventType == UsageEvents.Event.ACTIVITY_RESUMED &&
-                ev.packageName != null
-            ) {
-                // Termasuk Notula/SystemUI: jangan pertahankan paket allowlist lama
-                // saat pengguna beralih ke aplikasi lain yang tidak diizinkan.
-                pkg = ev.packageName
+            val name = ev.packageName
+            when (ev.eventType) {
+                UsageEvents.Event.ACTIVITY_RESUMED -> if (name != null) {
+                    // Termasuk Notula/SystemUI: jangan pertahankan paket allowlist
+                    // lama saat pengguna beralih ke aplikasi lain.
+                    activePkg = name
+                    explicitClear = false
+                }
+                UsageEvents.Event.ACTIVITY_PAUSED,
+                UsageEvents.Event.ACTIVITY_STOPPED -> if (name != null &&
+                    (name == activePkg || (activePkg == null && name == lastSeenPkg.get()))
+                ) {
+                    activePkg = null
+                    explicitClear = true
+                }
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE -> {
+                    activePkg = null
+                    explicitClear = true
+                }
             }
         }
-        if (pkg != null) lastSeenPkg.set(pkg)
-        return pkg ?: lastSeenPkg.get()
+        if (activePkg != null) {
+            lastSeenPkg.set(activePkg)
+            return activePkg
+        }
+        if (explicitClear) {
+            lastSeenPkg.set(null)
+            cached.set(null)
+            Tracker.clear()
+            return null
+        }
+        return lastSeenPkg.get()
     }
 
     fun currentSource(context: Context): SourceApp? {
         val pkg = currentPackage(context) ?: return null
-        cached.get()?.let { if (it.pkg == pkg) return it }
+        cached.get()?.let { cachedApp ->
+            if (cachedApp.pkg == pkg) {
+                Tracker.setForeground(cachedApp)
+                return cachedApp
+            }
+        }
         val label = runCatching {
             val pm = context.packageManager
             pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()

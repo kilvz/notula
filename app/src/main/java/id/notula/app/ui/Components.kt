@@ -458,6 +458,13 @@ fun SpeakerBadge(
     }
 }
 
+private fun uiFontSize(v: Float): Float =
+    if (v.isFinite()) v.coerceIn(10f, 40f) else 21f
+private fun uiLetterSpacing(v: Float): Float =
+    if (v.isFinite()) v.coerceIn(-0.5f, 2.5f) else 0f
+private fun uiLineHeight(v: Float): Float =
+    if (v.isFinite()) v.coerceIn(1f, 2f) else 1.35f
+
 @Composable
 fun TranscriptRow(
     line: TranscriptLine,
@@ -477,11 +484,11 @@ fun TranscriptRow(
             Text(
                 line.text,
                 color = TextMid,
-                fontSize = (prefs.fontSize.coerceIn(10f, 40f) * 0.8f).sp,
+                fontSize = (uiFontSize(prefs.fontSize) * 0.8f).sp,
                 fontFamily = Fonts.family(prefs.fontId),
                 fontWeight = FontWeight(prefs.fontWeight.coerceIn(100, 900)),
                 fontStyle = FontStyle.Italic,
-                letterSpacing = prefs.letterSpacing.coerceIn(-0.5f, 2.5f).sp,
+                letterSpacing = uiLetterSpacing(prefs.letterSpacing).sp,
                 modifier = Modifier.weight(1f, fill = false)
             )
             if (prefs.showTimestamps) {
@@ -541,11 +548,11 @@ fun TranscriptRow(
             Text(
                 text = line.text,
                 color = TextHigh,
-                fontSize = prefs.fontSize.coerceIn(10f, 40f).sp,
+                fontSize = uiFontSize(prefs.fontSize).sp,
                 fontFamily = Fonts.family(prefs.fontId),
                 fontWeight = FontWeight(prefs.fontWeight.coerceIn(100, 900)),
-                letterSpacing = prefs.letterSpacing.coerceIn(-0.5f, 2.5f).sp,
-                lineHeight = (prefs.fontSize.coerceIn(10f, 40f) * prefs.lineHeight.coerceIn(1f, 2f)).sp
+                letterSpacing = uiLetterSpacing(prefs.letterSpacing).sp,
+                lineHeight = (uiFontSize(prefs.fontSize) * uiLineHeight(prefs.lineHeight)).sp
             )
         }
 }

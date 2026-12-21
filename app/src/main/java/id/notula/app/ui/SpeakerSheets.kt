@@ -431,7 +431,7 @@ fun SpeakerSheet(
                     }
                     if (progress.active) {
                         CircularProgressIndicator(
-                            progress = { progress.fraction },
+                            progress = { progress.fraction.coerceIn(0f, 1f) },
                             modifier = Modifier.size(20.dp),
                             color = VioletSoft, trackColor = Surface3, strokeWidth = 2.dp
                         )
@@ -458,7 +458,8 @@ fun SpeakerSheet(
                         .background(Mint.copy(alpha = 0.10f))
                         .border(1.dp, Mint.copy(alpha = 0.35f), RoundedCornerShape(13.dp))
                         .clickable(
-                            enabled = !recording && !starting && !busyAny && !analyzing,
+                            enabled = installed == true && !recording && !starting &&
+                                !busyAny && !analyzing,
                             role = Role.Button
                         ) { startRecording() }
                         .padding(horizontal = 12.dp, vertical = 12.dp),
@@ -539,7 +540,8 @@ fun SpeakerSheet(
                                 .background(if (canSave) Violet else Surface1)
                                 .clickable(enabled = canSave, role = Role.Button) {
                                     val emb = pendingEmb ?: return@clickable
-                                    val name = pendingName
+                                    val name = pendingName.trim()
+                                    if (name.isBlank()) return@clickable
                                     busy = true
                                     scope.launch {
                                         val ok = try {
@@ -580,8 +582,8 @@ fun SpeakerSheet(
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(Surface1)
                                 .clickable(
-                                    enabled = !busy && !recording && !starting &&
-                                        !analyzing && !busyAny,
+                                    enabled = installed == true && !busy && !recording &&
+                                        !starting && !analyzing && !busyAny,
                                     role = Role.Button
                                 ) { startRecording() }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),

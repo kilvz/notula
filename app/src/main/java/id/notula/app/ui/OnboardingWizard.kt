@@ -793,6 +793,7 @@ private fun SummaryStep(prefs: Prefs, permTick: Int) {
         initialValue = null,
         prefs.localModelId, prefs.autoModel, prefs.bestModelId, prefs.customModelPath,
         prefs.storageChoice, prefs.storageTreeUri,
+        prefs.corruptModels, prefs.rejectedModels,
         modelProgress.done, modelProgress.active
     ) {
         value = withContext(Dispatchers.IO) {

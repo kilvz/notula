@@ -155,7 +155,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(
-                            Color(prefs.overlayBgColor).copy(alpha = prefs.overlayBgAlpha.coerceIn(0.2f, 1f))
+                            Color(prefs.overlayBgColor).copy(alpha = safeBgAlpha)
                         )
                         .border(1.dp, Violet.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                         .padding(14.dp)

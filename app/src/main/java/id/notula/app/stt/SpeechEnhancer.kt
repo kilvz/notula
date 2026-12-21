@@ -7,6 +7,7 @@ import com.k2fsa.sherpa.onnx.OfflineSpeechDenoiserGtcrnModelConfig
 import com.k2fsa.sherpa.onnx.OfflineSpeechDenoiserModelConfig
 import com.k2fsa.sherpa.onnx.OfflineSpeechDenoiserVoxLockModelConfig
 import java.io.Closeable
+import java.io.File
 import java.util.concurrent.locks.ReentrantLock
 
 /**
@@ -19,34 +20,57 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
     private val lock = ReentrantLock()
     @Volatile private var closed = false
     private var freed = false
-    private var denoiser: OfflineSpeechDenoiser? = try {
+    private val modelId = modelId
+    private val paths = paths.toList()
+    private var initFailed = false
+    private var denoiser: OfflineSpeechDenoiser? = null
+
+    // VoxLock: kumpulkan sampel suara awal (s.d. 15 dtk) agar denoiser
+    // mengetahui satu pembicara utama untuk seluruh sesi, bukan per segmen.
+    private var sampleBuf = ShortArray(0)
+    private var sampleCount = 0
+    private var sampleFile: File? = null
+
+    init {
+        if (!validPaths()) {
+            initFailed = true
+        } else if (modelId != "voxlock") {
+            if (buildDenoiser(null) == null) initFailed = true
+        }
+        // VoxLock sengaja lazy: denoiser dibuat setelah 3 dtk sampel terkumpul.
+    }
+
+    private fun validPaths(): Boolean {
         fun valid(p: String?): Boolean = p != null && p.isNotBlank() &&
-            java.io.File(p).let { it.isFile && it.length() > 0L }
+            File(p).let { it.isFile && it.length() > 0L }
+        return when (modelId) {
+            "dpdfnet", "gtcrn" -> valid(paths.getOrNull(0))
+            "voxlock" -> valid(paths.getOrNull(0)) && valid(paths.getOrNull(1))
+            else -> false
+        }
+    }
+
+    private fun buildDenoiser(voiceSamplePath: String?): OfflineSpeechDenoiser? = try {
+        if (!validPaths()) return null
         val modelConfig = when (modelId) {
-            "dpdfnet" -> {
-                require(valid(paths.getOrNull(0))) { "model dpdfnet tidak ada" }
-                OfflineSpeechDenoiserModelConfig(
-                    dpdfnet = OfflineSpeechDenoiserDpdfNetModelConfig(model = paths[0]),
-                    numThreads = 1,
-                    debug = false,
-                    provider = "cpu"
-                )
-            }
-            "voxlock" -> {
-                require(valid(paths.getOrNull(0)) && valid(paths.getOrNull(1))) { "model voxlock tidak lengkap" }
-                OfflineSpeechDenoiserModelConfig(
-                    voxlock = OfflineSpeechDenoiserVoxLockModelConfig(
-                        enrollModel = paths[0],
-                        chunkModel = paths[1]
-                    ),
-                    numThreads = 1,
-                    debug = false,
-                    provider = "cpu"
-                )
-            }
+            "dpdfnet" -> OfflineSpeechDenoiserModelConfig(
+                dpdfnet = OfflineSpeechDenoiserDpdfNetModelConfig(model = paths[0]),
+                numThreads = 1,
+                debug = false,
+                provider = "cpu"
+            )
+            "voxlock" -> OfflineSpeechDenoiserModelConfig(
+                voxlock = OfflineSpeechDenoiserVoxLockModelConfig(
+                    enrollModel = paths[0],
+                    chunkModel = paths[1],
+                    voiceSample = voiceSamplePath.orEmpty()
+                ),
+                numThreads = 1,
+                debug = false,
+                provider = "cpu"
+            )
             else -> {
                 require(modelId == "gtcrn") { "model denoise tidak dikenal: $modelId" }
-                require(valid(paths.getOrNull(0))) { "model gtcrn tidak ada" }
                 OfflineSpeechDenoiserModelConfig(
                     gtcrn = OfflineSpeechDenoiserGtcrnModelConfig(model = paths[0]),
                     numThreads = 1,
@@ -55,13 +79,52 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
                 )
             }
         }
-        OfflineSpeechDenoiser(config = OfflineSpeechDenoiserConfig(model = modelConfig))
+        val d = OfflineSpeechDenoiser(config = OfflineSpeechDenoiserConfig(model = modelConfig))
+        denoiser = d
+        d
     } catch (t: Throwable) {
         debugLog("SpeechEnhancer") { "init $modelId gagal: ${t.message}" }
+        initFailed = true
         null
     }
 
-    val available: Boolean get() = denoiser != null && !closed
+    val available: Boolean get() = !closed && !initFailed &&
+        (denoiser != null || modelId == "voxlock")
+
+    /** Kumpulkan sampel awal VoxLock; true bila denoiser siap dipakai. */
+    private fun ensureDenoiserLocked(pcm16: ShortArray): OfflineSpeechDenoiser? {
+        denoiser?.let { return it }
+        if (modelId != "voxlock" || initFailed) return null
+        // Kumpulkan maksimal 15 detik (240.000 sampel) dari awal sesi.
+        val maxSamples = 240_000
+        val want = minOf(pcm16.size, maxSamples - sampleCount)
+        if (want > 0) {
+            val grown = ShortArray(sampleCount + want)
+            System.arraycopy(sampleBuf, 0, grown, 0, sampleCount)
+            System.arraycopy(pcm16, 0, grown, sampleCount, want)
+            sampleBuf = grown
+            sampleCount += want
+        }
+        // Minimal 3 detik sebelum VoxLock punya jendela enroll yang sah.
+        if (sampleCount < 48_000) return null
+        val appCtx = runCatching { id.notula.app.core.AppCtx.get() }.getOrNull()
+            ?: return null
+        val file = runCatching {
+            val f = File(appCtx.cacheDir, "voxlock-sample-${System.nanoTime()}.wav")
+            f.writeBytes(id.notula.app.util.AudioUtil.encodeWav(sampleBuf, 16000))
+            f
+        }.getOrNull() ?: run {
+            initFailed = true
+            return null
+        }
+        sampleFile = file
+        val d = buildDenoiser(file.absolutePath)
+        if (d == null) {
+            runCatching { file.delete() }
+            sampleFile = null
+        }
+        return d
+    }
 
     /**
      * Bersihkan PCM 16 kHz mono. Mengembalikan audio asli bila gagal/kosong,
@@ -73,7 +136,7 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
         var result: ShortArray = pcm16
         try {
             if (!closed) {
-                val d = denoiser
+                val d = ensureDenoiserLocked(pcm16)
                 if (d != null) {
                     val t0 = System.nanoTime()
                     val floats = FloatArray(pcm16.size) { pcm16[it] / 32768f }
@@ -146,5 +209,9 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
         freed = true
         try { denoiser?.release() } catch (e: Throwable) { /* abaikan */ }
         denoiser = null
+        sampleFile?.let { runCatching { it.delete() } }
+        sampleFile = null
+        sampleBuf = ShortArray(0)
+        sampleCount = 0
     }
 }

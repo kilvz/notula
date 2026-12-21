@@ -66,9 +66,15 @@ internal object Http {
      * loopback (localhost/127.0.0.1) yang memang dikecualikan di
      * network_security_config.xml.
      */
+    /** True bila URL valid dan menunjuk loopback perangkat (server lokal). */
+    fun isLoopbackBaseUrl(baseUrl: String): Boolean {
+        if (!isAllowedBaseUrl(baseUrl)) return false
+        val host = baseUrl.trim { it == ' ' }.toHttpUrlOrNull()?.host ?: return false
+        return host == "localhost" || host == "127.0.0.1" || host == "::1"
+    }
+
     fun isAllowedBaseUrl(baseUrl: String): Boolean {
         // Trim HANYA spasi ASCII: karakter kontrol harus ditolak, bukan dibuang.
-        // (baris kontrol seperti CR/LF/TAB tidak boleh lolos validasi.)
         val trimmed = baseUrl.trim { it == ' ' }
         if (trimmed.isEmpty()) return false
         if (trimmed.any { it.code < 0x20 || it.code == 0x7F }) return false
@@ -148,7 +154,7 @@ class OpenAiCompatibleEngine(
 
     override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
         withContext(Dispatchers.IO) {
-            val trimmedBase = baseUrl.trim().trimEnd('/')
+            val trimmedBase = baseUrl.trim { it == ' ' }.trimEnd('/')
             val key = Http.apiKeyHeader(apiKey)
             val mdl = Http.requireModel(model)
             if (!Http.isAllowedBaseUrl(trimmedBase)) throw IOException(UiText.customUrlNeedsHttps)
@@ -234,7 +240,9 @@ class GeminiEngine(
                 }))
                 put("generationConfig", JSONObject().apply {
                     put("temperature", 0.0)
-                    put("maxOutputTokens", 2048)
+                    // Model thinking memakai sebagian kuota output untuk token
+                    // pemikiran; beri ruang cukup agar transkrip tidak terpotong.
+                    put("maxOutputTokens", 8192)
                 })
             }
 
@@ -273,7 +281,11 @@ class GeminiEngine(
                     if (part.optBoolean("thought", false)) continue
                     sb.append(part.optString("text"))
                 }
-                sb.toString().trim()
+                val out = sb.toString().trim()
+                if (finish == "MAX_TOKENS" && out.isEmpty()) {
+                    throw IOException(UiText.transcriptionFailed)
+                }
+                out
             }
         }
 }
@@ -339,7 +351,12 @@ class DeepgramEngine(
                 .addQueryParameter("model", mdl)
                 .addQueryParameter("smart_format", "true")
                 .addQueryParameter("punctuate", "true")
-                .addQueryParameter("language", lang)
+                .apply {
+                    // Model enhanced menolak language=multi; biarkan auto-deteksi.
+                    if (!(lang == "multi" && mdl.equals("enhanced", ignoreCase = true))) {
+                        addQueryParameter("language", lang)
+                    }
+                }
                 .build()
 
             val req = Request.Builder()

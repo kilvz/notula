@@ -42,11 +42,13 @@ Jangan sertakan API key atau data pribadi dalam laporan.
   - **Qwen3-ASR 0.6B (eksperimental)** lewat sherpa-onnx: 30+ bahasa termasuk Indonesia, decoder 0,6B int8 (±940 MB, arm64, RAM ≥6 GB). Benchmark 2026 menunjukkan WER Indonesia ±5,0% vs Whisper large-v3-turbo ±8,8%, tetapi lebih lambat dan berat. Ditandai **Eksperimental** di UI; unduhan manual, bukan bagian dari auto-tune.
   - **Rekomendasi perangkat**: memilih model awal dari RAM/SoC/kelas performa perangkat — tanpa benchmark sintetis yang lama.
   - Android on-device (`SpeechRecognizer`) — instan, gratis, khusus mic; memakai pengenal on-device offline perangkat (hanya perangkat Android 12+ yang mendukung).
-  - API cloud dengan **kunci Anda sendiri**: Groq, **Gemini 3 Flash** (kuota gratis terbatas), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, dan endpoint OpenAI-compatible apa pun.
+  - API cloud dengan **kunci Anda sendiri**: Groq, **Gemini 3 Flash** (kuota gratis terbatas), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, dan endpoint OpenAI-compatible apa pun (wajib HTTPS; localhost/127.0.0.1/::1 boleh HTTP).
   - **Pemilih model otomatis**: setelah API key ditempel, daftar model diambil langsung dari penyedia (dengan label Gratis/Rekomendasi) — tidak perlu mengetik manual.
 - **Deteksi bunyi (on-device)** — peristiwa bunyi dari YAMNet (hujan, bel pintu, tepuk tangan, gonggongan anjing, …) tampil di transkrip sebagai penanda bunyi kecil dengan timing, bukan sebagai kata yang membingungkan. Bisa dimatikan, lengkap dengan slider sensitivitas.
+- **Pengurang derau / isolasi suara (eksperimental, opsional)** — model on-device GTCRN, DPDFNet, atau VoxLock dapat membersihkan ucapan sebelum pengenalan; unduhan terverifikasi dan bisa dibatalkan aman.
+- **Sensitivitas mikrofon (50–300%)** dan penyaring halusinasi ucapan (mis. kata "system" liar saat hening/derau).
 - **Pengenalan pembicara** — Notula memberi label suara Pria/Wanita dari pitch, mengelompokkan pembicara tak dikenal (Pria 1, Wanita 2, …), dan bisa memberi nama pada suara yang berulang; profil bernama dikenali pada sesi berikutnya. Embedding tersimpan di perangkat.
-- **Bahasa output (terjemahan)** — Indonesia/English/Melayu, terpisah dari bahasa tampilan aplikasi (Indonesia/English). Transkrip bisa diterjemahkan dengan **Model lokal (ML Kit)** sepenuhnya on-device (model bahasa diunduh sekali lewat Wi-Fi) atau **Google (online)** (teks transkrip, bukan audio, dikirim ke Google Translate; fallback ke ML Kit lokal). Jika Selalu terjemahkan mati, hanya teks non-Latin (Cina, Rusia, Arab, Thailand) yang diterjemahkan ke huruf Latin bahasa output. Jika memilih mesin cloud Gemini opsional, Gemini menerjemahkan di dalam permintaan cloud yang sama.
+- **Bahasa output (terjemahan)** — Indonesia/English/Melayu, terpisah dari bahasa tampilan aplikasi (Indonesia/English). Transkrip bisa diterjemahkan dengan **Model lokal (ML Kit)** sepenuhnya on-device (model bahasa diunduh sekali lewat Wi-Fi) atau **Google (online)** (teks transkrip, bukan audio, dikirim ke Google Translate; fallback ke ML Kit lokal). Jika Selalu terjemahkan mati, hanya teks non-Latin (Cina, Rusia, Arab, Thailand) yang diterjemahkan ke huruf Latin bahasa output. Jika memilih mesin cloud Gemini opsional, Gemini menerjemahkan di dalam permintaan cloud yang sama saat terjemahan aktif.
 - **Impor file audio** (wav/mp3/m4a/ogg/opus) untuk voice note yang tidak bisa ditangkap langsung.
 - **Tipografi transkrip**: 14 pilihan huruf (Inter, Poppins, Plus Jakarta, Space Grotesk, Lexend, Rubik, Nunito, Quicksand, JetBrains Mono, Lora, Merriweather, Playfair, Caveat + sistem) dengan pengatur ukuran, ketebalan, jarak huruf, dan tinggi baris.
 - Riwayat sesi otomatis, salin/bagikan, mode gelap edge-to-edge, animasi waveform, dan notifikasi foreground service.
@@ -98,14 +100,14 @@ Bisa dimatikan di sakelar **Unduh otomatis model terbaik**.
 
 - Model disimpan di penyimpanan internal aplikasi secara default, di folder khusus aplikasi pada kartu SD (`Android/data/id.notula.app/files`), atau di folder yang kamu pilih sendiri lewat pemilih folder sistem (SAF). Build Google Play tidak meminta izin All files access; APK GitHub/non-Play mendeklarasikan `MANAGE_EXTERNAL_STORAGE` hanya untuk membaca folder publik opsional `/sdcard/Notula/models` (penyimpanan internal, khusus aplikasi, atau SAF tetap bisa dipakai).
 - Berkas internal/khusus aplikasi bertahan saat update tetapi terhapus saat uninstall; berkas di folder SAF pilihanmu tetap ada di folder itu sampai kamu hapus sendiri.
-- Unduhan di-staging internal dulu lalu disalin ke lokasi pilihan dengan verifikasi ukuran + SHA-256.
+- Unduhan di-staging internal dulu lalu disalin ke lokasi pilihan dengan verifikasi ukuran + SHA-256. Untuk penyimpanan SAF, salinan staging internal yang terverifikasi dipertahankan dan dipakai bila didukung (memakai ruang internal juga).
 
 ## Unduhan model di latar belakang
 
-- Unduhan Whisper/Qwen berjalan di **foreground service bertipe `dataSync`** dengan **notifikasi progres** (persen, MB, nama berkas, tombol Batal). Pindah aplikasi atau kunci layar tidak menghentikan unduhan.
+- Unduhan model Whisper/Qwen/pengenal pembicara/pengurang derau berjalan dengan notifikasi progres (Whisper/Qwen di **foreground service `dataSync`**; persen, MB, nama berkas, tombol Batal). Pindah aplikasi atau kunci layar tidak menghentikan unduhan foreground service.
 - Unduhan memakai **HTTP Range** sehingga bisa dilanjutkan (`Lanjutkan`) setelah jaringan terputus; berkas `.part` disimpan.
 - Setiap berkas diverifikasi **SHA-256** terhadap checksum resmi setelah selesai. Jika tidak cocok, berkas dihapus dan status menjadi “Checksum tidak cocok — unduh ulang”.
-- Tombol **Periksa checksum model** memverifikasi ulang semua model terpasang (Whisper + Qwen).
+- Tombol **Periksa checksum model** memverifikasi ulang model Whisper dan Qwen terpasang; model pembicara dan pengurang derau diverifikasi saat dibuka/diunduh.
 - Pengecekan ruang penyimpanan sebelum mengunduh.
 
 ## Perlindungan model lokal (anti-hang)
@@ -134,7 +136,7 @@ Prasyarat: JDK 17, Android SDK 36 (`compileSdk = 36`), NDK 27.3, CMake 3.22.
 ```
 
 Konfigurasi tanda tangan dibaca dari `keystore.properties` lokal opsional
-(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) — jangan pernah commit keystore (`*.jks` di-gitignore). CI untuk tag rilis membutuhkan kedua secret `CI_KEYSTORE_B64` dan `CI_KEYSTORE_PASSWORD`.
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`); build bundle Play memakai `keystore-play.properties` opsional — jangan pernah commit keystore (`*.jks` di-gitignore). CI untuk tag rilis membutuhkan kedua secret `CI_KEYSTORE_B64` dan `CI_KEYSTORE_PASSWORD`. Kebijakan privasi: https://kilvz.github.io/notula/privacy-policy.html
 
 APK hasil build: `app/build/outputs/apk/release/app-release.apk` bila ditandatangani `keystore.properties`, selain itu `app-release-unsigned.apk`; CI tag mengganti namanya menjadi `notula-<tag>-arm64-v8a.apk` setelah signing opsional.
 

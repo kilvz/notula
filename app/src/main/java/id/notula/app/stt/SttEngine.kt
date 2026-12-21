@@ -115,7 +115,7 @@ object EngineFactory {
         )
 
         Engine.CUSTOM -> OpenAiCompatibleEngine(
-            baseUrl = prefs.customBaseUrl.trim().trimEnd('/'),
+            baseUrl = prefs.customBaseUrl.trim { it == ' ' }.trimEnd('/'),
             apiKey = prefs.keyOf(Engine.CUSTOM),
             model = prefs.modelOf(Engine.CUSTOM),
             language = prefs.language,

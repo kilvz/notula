@@ -282,6 +282,8 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
                     nameOverrides[k] = newName to newProfileId
                 }
             }
+            // Klaster terdaftar lama mungkin belum punya override; arahkan juga.
+            nameOverrides[oldProfileId] = newName to newProfileId
             nameOverrides[newProfileId] = newName to newProfileId
         }
 

@@ -1,6 +1,7 @@
 package id.notula.app.core
 
 import android.content.Context
+import id.notula.app.stt.debugLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +26,8 @@ class SessionStore(private val context: Context) {
     private val lock = Any()
     private var loaded = false
     private var quarantinePending = false
+    /** Naik setiap daftar sesi berubah; dasar commit optimistik. */
+    private var revision = 0L
     /** True hanya bila sessions.json saat ini terbukti OK+terenkripsi, boleh dijadikan .bak. */
     private var mainUsable = false
 
@@ -57,6 +60,7 @@ class SessionStore(private val context: Context) {
             quarantinePending = false
             val sorted = chosen.sessions.sortedByDescending { it.startedAt }
             _sessions.value = sorted
+            revision++
             mainUsable = main is ReadResult.Ok && main.encrypted
             if (!mainUsable) {
                 // Migrasi plaintext/backup ke format terenkripsi. Bila gagal,
@@ -94,16 +98,22 @@ class SessionStore(private val context: Context) {
         if (!quarantinePending) return true
         val stamp = System.currentTimeMillis()
         var ok = true
-        file.takeIf { it.exists() }?.let { f ->
-            runCatching {
-                f.copyTo(File(context.filesDir, "sessions.json.corrupt-$stamp"), overwrite = false)
-            }.onFailure { ok = false }
+        fun preserve(src: File, dst: File) {
+            if (!src.exists()) return
+            val success = runCatching {
+                val raw = src.readText(Charsets.UTF_8)
+                // Berkas legacy plaintext tidak boleh disalin mentah: enkripsi
+                // dulu agar transkrip/embedding tidak tertinggal tanpa enkripsi.
+                val outText = if (looksEncrypted(src)) raw
+                else KeystoreCrypto.encryptText(raw)?.let { PREFIX + it }
+                    ?: return@runCatching false
+                dst.writeText(outText, Charsets.UTF_8)
+                true
+            }.getOrDefault(false)
+            if (!success) ok = false
         }
-        backup.takeIf { it.exists() }?.let { f ->
-            runCatching {
-                f.copyTo(File(context.filesDir, "sessions.json.bak.corrupt-$stamp"), overwrite = false)
-            }.onFailure { ok = false }
-        }
+        preserve(file, File(context.filesDir, "sessions.json.corrupt-$stamp"))
+        preserve(backup, File(context.filesDir, "sessions.json.bak.corrupt-$stamp"))
         if (ok) quarantinePending = false
         return ok
     }
@@ -122,6 +132,7 @@ class SessionStore(private val context: Context) {
                 .sortedByDescending { it.startedAt }
             if (!persistLocked(next)) return@synchronized false
             _sessions.value = next
+            revision++
             true
         }
     }
@@ -147,7 +158,48 @@ class SessionStore(private val context: Context) {
                 throw IllegalStateException(UiText.historySaveFailed)
             }
             _sessions.value = next
+            revision++
             updated
+        }
+    }
+
+    data class Snapshot(val session: Session?, val revision: Long)
+
+    sealed interface UpdateOutcome {
+        data class Updated(val session: Session) : UpdateOutcome
+        data object Missing : UpdateOutcome
+        data object Conflict : UpdateOutcome
+    }
+
+    suspend fun snapshotSession(id: String): Snapshot = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            if (!ensureLoadedLocked()) return@withContext Snapshot(null, revision)
+            Snapshot(_sessions.value.firstOrNull { it.id == id }, revision)
+        }
+    }
+
+    /**
+     * Commit transform hanya bila revision daftar sesi belum berubah sejak
+     * snapshot diambil; transform non-suspend agar tidak memegang lock lintas
+     * pemanggilan Io/Keystore.
+     */
+    suspend fun updateIfRevision(
+        id: String,
+        expectedRevision: Long,
+        transform: (Session) -> Session?
+    ): UpdateOutcome = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            if (!ensureLoadedLocked()) return@withContext UpdateOutcome.Missing
+            if (revision != expectedRevision) return@withContext UpdateOutcome.Conflict
+            val current = _sessions.value.firstOrNull { it.id == id }
+                ?: return@withContext UpdateOutcome.Missing
+            val updated = transform(current) ?: return@withContext UpdateOutcome.Missing
+            val next = (_sessions.value.filterNot { it.id == id } + updated)
+                .sortedByDescending { it.startedAt }
+            if (!persistLocked(next)) throw IllegalStateException(UiText.historySaveFailed)
+            _sessions.value = next
+            revision++
+            UpdateOutcome.Updated(updated)
         }
     }
 
@@ -159,6 +211,7 @@ class SessionStore(private val context: Context) {
             if (next.size == current.size) return@synchronized true
             if (!persistLocked(next)) return@synchronized false
             _sessions.value = next
+            revision++
             true
         }
     }
@@ -188,6 +241,7 @@ class SessionStore(private val context: Context) {
             quarantinePending = false
             mainUsable = false
             _sessions.value = emptyList()
+            revision++
         }
         ok
     }
@@ -266,38 +320,83 @@ class SessionStore(private val context: Context) {
         return list
     }
 
+    private fun encodeSessions(list: List<Session>): String {
+        val arr = JSONArray()
+        list.forEach { s ->
+            val o = JSONObject()
+            o.put("id", s.id)
+            o.put("startedAt", s.startedAt)
+            o.put("endedAt", s.endedAt)
+            val la = JSONArray()
+            s.lines.forEach { l ->
+                val lo = JSONObject()
+                lo.put("id", l.id)
+                lo.put("text", l.text)
+                lo.put("timeMs", l.timeMs)
+                lo.put("offsetMs", l.offsetMs)
+                lo.put("engine", l.engine)
+                lo.put("isSound", l.isSound)
+                l.speaker?.let { lo.put("speaker", it) }
+                l.speakerGender?.let { lo.put("speakerGender", it) }
+                l.speakerEmb?.let { lo.put("speakerEmb", it) }
+                l.speakerProfileId?.let { lo.put("speakerProfileId", it) }
+                l.source?.let { src ->
+                    lo.put("source", JSONObject().put("pkg", src.pkg).put("label", src.label))
+                }
+                la.put(lo)
+            }
+            o.put("lines", la)
+            arr.put(o)
+        }
+        return arr.toString()
+    }
+
+    private fun estimatedEncryptedBytes(json: String): Long {
+        val plain = json.toByteArray(Charsets.UTF_8).size.toLong()
+        // Prefix 5 + Base64(12 IV + plain + 16 tag), dibulatkan ke atas.
+        return PREFIX.length + ((plain + 28L + 2L) / 3L) * 4L
+    }
+
+    /** Ringkas data lama (mulai embedding biometrik) agar muat batas baca. */
+    private fun fitWithinBudget(list: List<Session>): List<Session> {
+        val budget = 60L * 1024L * 1024L
+        var candidate = list
+        var json = encodeSessions(candidate)
+        if (estimatedEncryptedBytes(json) <= budget) return candidate
+        // Tahap 1: buang embedding pembicara dari sesi terlama.
+        candidate = candidate.map { s ->
+            if (s.lines.any { it.speakerEmb != null }) {
+                s.copy(lines = s.lines.map { it.copy(speakerEmb = null) })
+            } else s
+        }
+        json = encodeSessions(candidate)
+        if (estimatedEncryptedBytes(json) <= budget) {
+            debugLog("SessionStore") { "embedding sesi lama dikosongkan agar muat batas" }
+            return candidate
+        }
+        // Tahap 2: buang sesi terlama sampai muat.
+        val sortedOldestFirst = candidate.sortedBy { it.startedAt }
+        var drop = 0
+        candidate = sortedOldestFirst
+        while (candidate.isNotEmpty() &&
+            estimatedEncryptedBytes(encodeSessions(candidate)) > budget
+        ) {
+            drop++
+            candidate = sortedOldestFirst.drop(drop)
+        }
+        debugLog("SessionStore") { "riwayat terbesar dipangkas $drop sesi terlama" }
+        return candidate
+    }
+
     private fun persistLocked(list: List<Session>): Boolean {
         return runCatching {
+            // Jaga ukuran hasil enkripsi (+33% Base64) tetap di bawah batas baca
+            // 64 MB agar riwayat tidak terkunci permanen setelah restart.
+            val safeList = fitWithinBudget(list)
             // Enkripsi dulu SEBELUM menyentuh berkas/mengkarantina apa pun.
-            val arr = JSONArray()
-            list.forEach { s ->
-                val o = JSONObject()
-                o.put("id", s.id)
-                o.put("startedAt", s.startedAt)
-                o.put("endedAt", s.endedAt)
-                val la = JSONArray()
-                s.lines.forEach { l ->
-                    val lo = JSONObject()
-                    lo.put("id", l.id)
-                    lo.put("text", l.text)
-                    lo.put("timeMs", l.timeMs)
-                    lo.put("offsetMs", l.offsetMs)
-                    lo.put("engine", l.engine)
-                    lo.put("isSound", l.isSound)
-                    l.speaker?.let { lo.put("speaker", it) }
-                    l.speakerGender?.let { lo.put("speakerGender", it) }
-                    l.speakerEmb?.let { lo.put("speakerEmb", it) }
-                    l.speakerProfileId?.let { lo.put("speakerProfileId", it) }
-                    l.source?.let { src ->
-                        lo.put("source", JSONObject().put("pkg", src.pkg).put("label", src.label))
-                    }
-                    la.put(lo)
-                }
-                o.put("lines", la)
-                arr.put(o)
-            }
+            val json = encodeSessions(safeList)
             // Jangan pernah menulis riwayat (biometrik speakerEmb) dalam plaintext.
-            val cipher = KeystoreCrypto.encryptText(arr.toString()) ?: return@runCatching false
+            val cipher = KeystoreCrypto.encryptText(json) ?: return@runCatching false
             if (!quarantineUnreadableLocked()) return@runCatching false
             val bytes = (PREFIX + cipher).toByteArray(Charsets.UTF_8)
             FileOutputStream(tmp).use { out ->

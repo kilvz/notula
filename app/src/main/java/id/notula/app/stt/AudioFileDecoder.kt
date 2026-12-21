@@ -92,11 +92,26 @@ object AudioFileDecoder {
             if (outCount > 0) emit(out, outCount)
         }
 
+        private val avgWindow = if (ratio > 1.0) {
+            ratio.toInt().coerceIn(2, 8)
+        } else 1
+
+        private fun averagedAt(mono: ShortArray, globalIdx: Long): Double {
+            if (avgWindow <= 1) return valueAt(mono, globalIdx).toDouble()
+            var sum = 0.0
+            for (k in 0 until avgWindow) {
+                sum += valueAt(mono, globalIdx - k)
+            }
+            return sum / avgWindow
+        }
+
         private fun sampleAt(mono: ShortArray, pos: Double): Short {
             val i0 = pos.toLong()
             val frac = pos - i0.toDouble()
-            val a = valueAt(mono, i0)
-            val b = valueAt(mono, i0 + 1)
+            // Downsample memakai rata-rata bergerak kausal sebagai low-pass
+            // sederhana untuk menekan aliasing frekuensi tinggi.
+            val a = averagedAt(mono, i0)
+            val b = averagedAt(mono, i0 + 1)
             return ((a * (1.0 - frac)) + (b * frac)).toInt()
                 .coerceIn(-32768, 32767).toShort()
         }

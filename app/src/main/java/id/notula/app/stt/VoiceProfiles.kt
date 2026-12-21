@@ -62,15 +62,24 @@ class VoiceStore(context: Context) {
     private val mutex = Mutex()
     @Volatile private var loaded = false
     private var preserveCorrupt = false
+    /** True hanya bila voice_profiles.json terverifikasi OK+terenkripsi. */
+    private var mainUsable = false
     /** Berkas utama masih plaintext lama dan perlu dienkripsi ulang. */
     @Volatile private var legacyPlaintext = false
+
+    private enum class ReadState { OK, MISSING, TRANSIENT, CORRUPT }
+    private data class ReadResult(
+        val state: ReadState,
+        val profiles: List<VoiceProfile>? = null,
+        val encrypted: Boolean = false
+    )
 
     private val _profiles = MutableStateFlow<List<VoiceProfile>>(emptyList())
     val profiles: StateFlow<List<VoiceProfile>> = _profiles.asStateFlow()
 
     suspend fun load() = withContext(Dispatchers.IO) {
         mutex.withLock {
-            ensureLoadedLocked()
+            if (!ensureLoadedLocked()) return@withLock
             if (legacyPlaintext && persistLocked()) {
                 legacyPlaintext = false
                 // Setelah migrasi berhasil, buang sisa file plaintext lama
@@ -87,64 +96,106 @@ class VoiceStore(context: Context) {
         }
     }
 
-    /** Muat sekali; juga dipanggil sebelum mutasi agar load() yang belum
-     *  selesai tidak pernah menimpa profil tersimpan dengan daftar kosong. */
+    /**
+     * Muat sekali. Mengembalikan false pada kegagalan sementara (mis. Keystore
+     * IPC sibuk): loaded tetap false dan mutasi wajib dibatalkan agar berkas
+     * sehat tidak ditimpa daftar kosong.
+     */
     @Synchronized
-    private fun ensureLoadedLocked() {
-        if (loaded) return
+    private fun ensureLoadedLocked(): Boolean {
+        if (loaded) return true
+        val main = readFile(file)
+        val bak = if (main.state == ReadState.OK) null else readFile(bakFile)
+        val chosen = when {
+            main.state == ReadState.OK -> main
+            bak?.state == ReadState.OK -> bak
+            else -> null
+        }
+        if (chosen != null) {
+            loaded = true
+            preserveCorrupt = false
+            mainUsable = main.state == ReadState.OK && main.encrypted
+            _profiles.value = chosen.profiles.orEmpty()
+            return true
+        }
+        if (main.state == ReadState.TRANSIENT || bak?.state == ReadState.TRANSIENT) {
+            // Jangan tandai loaded / corrupt: coba lagi setelah Keystore pulih.
+            return false
+        }
         loaded = true
-        val main = parseFile(file)
-        val list = main ?: run {
-            if (file.exists()) {
-                debugLog("VoiceStore") { "voice_profiles.json gagal dibaca, coba .bak" }
-            }
-            parseFile(bakFile)
-        }
-        if (list != null) {
-            _profiles.value = list
-        } else if (file.exists() || bakFile.exists()) {
-            // Keduanya ada tapi rusak: jangan timpa; simpan salinan .corrupt
-            // sebelum penulisan berikutnya.
+        mainUsable = false
+        if (main.state == ReadState.CORRUPT || bak?.state == ReadState.CORRUPT ||
+            file.exists() || bakFile.exists()
+        ) {
+            // Keduanya rusak permanen: jangan timpa; simpan salinan terenkripsi.
             preserveCorrupt = true
+        } else {
+            preserveCorrupt = false
         }
+        _profiles.value = emptyList()
+        return true
     }
 
-    private fun preserveCorruptLocked() {
-        if (!preserveCorrupt) return
-        preserveCorrupt = false
+    /** Simpan salinan terenkripsi berkas rusak; true hanya bila semua sukses. */
+    private fun preserveCorruptLocked(): Boolean {
+        if (!preserveCorrupt) return true
         val stamp = System.currentTimeMillis()
+        var ok = true
         fun preserve(src: File, dst: File) {
             if (!src.exists()) return
-            runCatching {
+            val success = runCatching {
                 val raw = src.readText(Charsets.UTF_8)
                 val encrypted = if (raw.startsWith(PREFIX)) raw
-                else KeystoreCrypto.encryptText(raw)?.let { PREFIX + it } ?: return
-                dst.writeText(encrypted, Charsets.UTF_8)
-            }
+                else KeystoreCrypto.encryptText(raw)?.let { PREFIX + it }
+                    ?: return@runCatching false
+                val tmp = File(dst.parentFile, dst.name + ".tmp")
+                FileOutputStream(tmp).use { out ->
+                    out.write(encrypted.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                    runCatching { out.fd.sync() }
+                }
+                if (!replaceModelFile(tmp, dst)) {
+                    runCatching { tmp.delete() }
+                    false
+                } else true
+            }.getOrDefault(false)
+            if (!success) ok = false
         }
         preserve(file, File(file.parentFile, "${file.name}.corrupt-$stamp"))
         preserve(bakFile, File(bakFile.parentFile, "${bakFile.name}.corrupt-$stamp"))
+        if (ok) preserveCorrupt = false
+        return ok
     }
 
-    /** Null bila berkas tidak ada atau gagal parse. */
-    private fun parseFile(f: File): List<VoiceProfile>? {
-        if (!f.exists()) return null
-        return try {
-            val raw = f.readText(Charsets.UTF_8)
-            val json = if (raw.startsWith(PREFIX)) {
-                when (val r = KeystoreCrypto.decryptTextResult(raw.removePrefix(PREFIX))) {
-                    is KeystoreCrypto.DecryptResult.Ok -> r.value
-                    else -> {
-                        debugLog("VoiceStore") { "dekripsi ${f.name} gagal" }
-                        return null
-                    }
+    private fun readFile(f: File): ReadResult {
+        if (!f.exists()) return ReadResult(ReadState.MISSING)
+        val raw = try {
+            f.readText(Charsets.UTF_8)
+        } catch (e: Exception) {
+            return ReadResult(ReadState.TRANSIENT)
+        }
+        val json = if (raw.startsWith(PREFIX)) {
+            when (val r = KeystoreCrypto.decryptTextResult(raw.removePrefix(PREFIX))) {
+                is KeystoreCrypto.DecryptResult.Ok -> r.value
+                KeystoreCrypto.DecryptResult.TransientFailure -> {
+                    debugLog("VoiceStore") { "dekripsi ${f.name} sementara gagal" }
+                    return ReadResult(ReadState.TRANSIENT)
                 }
-            } else {
-                // Kompatibilitas file lama (plaintext JSON): dienkripsi ulang
-                // pada load()/persist berikutnya.
-                legacyPlaintext = true
-                raw
+                KeystoreCrypto.DecryptResult.PermanentFailure -> {
+                    debugLog("VoiceStore") { "dekripsi ${f.name} gagal permanen" }
+                    return ReadResult(ReadState.CORRUPT)
+                }
             }
+        } else {
+            legacyPlaintext = true
+            raw
+        }
+        val list = parseJson(json) ?: return ReadResult(ReadState.CORRUPT)
+        return ReadResult(ReadState.OK, list, raw.startsWith(PREFIX))
+    }
+
+    private fun parseJson(json: String): List<VoiceProfile>? {
+        return try {
             val arr = JSONArray(json)
             val list = ArrayList<VoiceProfile>(arr.length())
             for (i in 0 until arr.length()) {
@@ -162,7 +213,7 @@ class VoiceStore(context: Context) {
             }
             list
         } catch (e: Exception) {
-            debugLog("VoiceStore") { "parse ${f.name} gagal: ${e.message}" }
+            debugLog("VoiceStore") { "parse gagal: ${e.message}" }
             null
         }
     }
@@ -225,7 +276,7 @@ class VoiceStore(context: Context) {
         val clean = name.trim().take(40)
         if (clean.isBlank()) return@withContext null
         mutex.withLock {
-            ensureLoadedLocked()
+            if (!ensureLoadedLocked()) return@withLock null
             enrollLocked(clean, normalizeGender(gender), emb)
         }
     }
@@ -313,7 +364,7 @@ class VoiceStore(context: Context) {
         if (clean.isBlank()) return null
         return withContext(Dispatchers.IO) {
             mutex.withLock {
-                ensureLoadedLocked()
+                if (!ensureLoadedLocked()) return@withLock null
                 saveLocked(profileId, clean, gender, emb)
             }
         }
@@ -389,7 +440,7 @@ class VoiceStore(context: Context) {
         if (clean.isBlank()) return null
         return withContext(Dispatchers.IO) {
             mutex.withLock {
-                ensureLoadedLocked()
+                if (!ensureLoadedLocked()) return@withLock null
                 val oldProfile = oldId?.let { byId(it) }
                 val owner = byName(clean)
                 val wasRegistered = oldId != null && oldProfile != null &&
@@ -408,10 +459,30 @@ class VoiceStore(context: Context) {
         }
     }
 
+    /**
+     * Rollback hanya bila state saat ini masih sama dengan hasil perubahan
+     * kita; perubahan profil konkuren lain tidak boleh ikut tertimpa.
+     */
+    suspend fun restoreIfCurrent(
+        expected: List<VoiceProfile>,
+        fallback: List<VoiceProfile>
+    ): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (!ensureLoadedLocked()) return@withLock false
+            if (_profiles.value != expected) return@withLock false
+            val before = _profiles.value
+            _profiles.value = fallback
+            if (!persistLocked()) {
+                _profiles.value = before
+                false
+            } else true
+        }
+    }
+
     /** Pulihkan snapshot profil (dipakai rollback bila simpan riwayat gagal). */
     suspend fun restore(profiles: List<VoiceProfile>) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            ensureLoadedLocked()
+            if (!ensureLoadedLocked()) return@withLock
             val before = _profiles.value
             _profiles.value = profiles
             if (!persistLocked()) _profiles.value = before
@@ -422,7 +493,7 @@ class VoiceStore(context: Context) {
         val clean = name.trim().take(40)
         if (clean.isBlank()) return@withContext
         mutex.withLock {
-            ensureLoadedLocked()
+            if (!ensureLoadedLocked()) return@withLock
             val source = byId(id) ?: return@withLock
             val beforeRename = _profiles.value
             val target = byName(clean)
@@ -471,7 +542,7 @@ class VoiceStore(context: Context) {
 
     suspend fun delete(id: String): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
-            ensureLoadedLocked()
+            if (!ensureLoadedLocked()) return@withLock false
             val beforeDelete = _profiles.value
             _profiles.value = beforeDelete.filterNot { it.id == id }
             if (!persistLocked()) {
@@ -490,6 +561,7 @@ class VoiceStore(context: Context) {
             synchronized(this@VoiceStore) {
                 loaded = true
                 preserveCorrupt = false
+                mainUsable = false
                 legacyPlaintext = false
                 _profiles.value = emptyList()
                 ClusterNames.clear()
@@ -506,7 +578,6 @@ class VoiceStore(context: Context) {
     /** Harus dipanggil sambil memegang [mutex]. Tulis atomik + .bak. */
     private fun persistLocked(): Boolean {
         try {
-            preserveCorruptLocked()
             val arr = JSONArray()
             _profiles.value.forEach { p ->
                 arr.put(
@@ -520,36 +591,43 @@ class VoiceStore(context: Context) {
             }
             val encrypted = KeystoreCrypto.encryptText(arr.toString())
                 ?: error("enkripsi voice_profiles gagal")
+            // Enkripsi payload baru dulu, baru salin berkas rusak; jangan
+            // pernah menghapus/menimpa .bak sehat dengan berkas utama rusak.
+            if (!preserveCorruptLocked()) error("gagal mengamankan berkas rusak")
             FileOutputStream(tmpFile).use { out ->
                 out.write((PREFIX + encrypted).toByteArray(Charsets.UTF_8))
                 out.flush()
                 out.fd.sync()
             }
             if (file.exists()) {
-                if (!looksEncrypted(file)) {
+                if (mainUsable && looksEncrypted(file)) {
+                    try {
+                        val bakTmp = File(file.parentFile, bakFile.name + ".tmp")
+                        file.inputStream().use { input ->
+                            FileOutputStream(bakTmp).use { out ->
+                                input.copyTo(out)
+                                out.flush()
+                                runCatching { out.fd.sync() }
+                            }
+                        }
+                        if (!replaceModelFile(bakTmp, bakFile)) {
+                            runCatching { bakTmp.delete() }
+                            debugLog("VoiceStore") { "replace .bak gagal" }
+                        }
+                    } catch (e: Exception) {
+                        runCatching { File(file.parentFile, bakFile.name + ".tmp").delete() }
+                        debugLog("VoiceStore") { "salin .bak gagal: ${e.message}" }
+                    }
+                } else if (!looksEncrypted(file)) {
                     // File lama plaintext: jangan pernah menyalinnya ke .bak.
                     runCatching { bakFile.delete() }
-                } else try {
-                    val bakTmp = File(file.parentFile, bakFile.name + ".tmp")
-                    file.inputStream().use { input ->
-                        FileOutputStream(bakTmp).use { out ->
-                            input.copyTo(out)
-                            out.flush()
-                            runCatching { out.fd.sync() }
-                        }
-                    }
-                    if (!replaceModelFile(bakTmp, bakFile)) {
-                        runCatching { bakTmp.delete() }
-                        debugLog("VoiceStore") { "replace .bak gagal" }
-                    }
-                } catch (e: Exception) {
-                    runCatching { File(file.parentFile, bakFile.name + ".tmp").delete() }
-                    debugLog("VoiceStore") { "salin .bak gagal: ${e.message}" }
                 }
+                // main tidak usable (rusak/header palsu) -> biarkan .bak sehat.
             }
             if (!replaceModelFile(tmpFile, file)) {
                 error("replace voice_profiles gagal")
             }
+            mainUsable = true
             legacyPlaintext = false
             return true
         } catch (e: Exception) {

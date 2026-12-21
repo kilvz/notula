@@ -50,31 +50,51 @@ object SpeakerActions {
             val clean = name.trim().take(40)
             if (clean.isBlank()) return@withContext null
             History.voices.load()
-            val beforeProfiles = History.voices.profiles.value
-            try {
-                History.store.updateIfPresent(sessionId) { session ->
-                    val line = session.lines.firstOrNull { it.id == lineId }
-                        ?: return@updateIfPresent null
-                    val emb = VoiceStore.decodeEmb(line.speakerEmb)
-                    val resolved = kotlinx.coroutines.runBlocking {
-                        resolveProfile(line, clean, emb)
-                    } ?: return@updateIfPresent null
-                    val profile = resolved.profile
-                    val display = profile.name
-                    // Sengaja TIDAK menyentuh ClusterNames: menyunting riwayat
-                    // lama tidak boleh mencemari pemetaan nama sesi live.
-                    val (lines, _) = remap(
-                        session.lines, line, emb, profile, display,
-                        resolved.reassignOther
-                    )
-                    session.copy(lines = lines)
+            repeat(3) {
+                val snap = History.store.snapshotSession(sessionId)
+                val session = snap.session ?: return@withContext null
+                val line = session.lines.firstOrNull { it.id == lineId }
+                    ?: return@withContext null
+                val emb = VoiceStore.decodeEmb(line.speakerEmb)
+                val beforeProfiles = History.voices.profiles.value
+                val resolved = resolveProfile(line, clean, emb)
+                    ?: return@withContext null
+                val afterProfiles = History.voices.profiles.value
+                val outcome = try {
+                    History.store.updateIfRevision(sessionId, snap.revision) { current ->
+                        val curLine = current.lines.firstOrNull { it.id == lineId }
+                            ?: return@updateIfRevision null
+                        // Sengaja TIDAK menyentuh ClusterNames: menyunting
+                        // riwayat lama tidak mencemari sesi live.
+                        val (lines, _) = remap(
+                            current.lines, curLine, emb, resolved.profile,
+                            resolved.profile.name, resolved.reassignOther
+                        )
+                        current.copy(lines = lines)
+                    }
+                } catch (t: Throwable) {
+                    runCatching {
+                        History.voices.restoreIfCurrent(afterProfiles, beforeProfiles)
+                    }
+                    throw t
                 }
-            } catch (t: Throwable) {
-                // Rollback perubahan profil bila riwayat gagal disimpan agar
-                // keduanya tidak desinkron.
-                runCatching { History.voices.restore(beforeProfiles) }
-                throw t
+                when (outcome) {
+                    is id.notula.app.core.SessionStore.UpdateOutcome.Updated ->
+                        return@withContext outcome.session
+                    is id.notula.app.core.SessionStore.UpdateOutcome.Missing -> {
+                        runCatching {
+                            History.voices.restoreIfCurrent(afterProfiles, beforeProfiles)
+                        }
+                        return@withContext null
+                    }
+                    is id.notula.app.core.SessionStore.UpdateOutcome.Conflict -> {
+                        runCatching {
+                            History.voices.restoreIfCurrent(afterProfiles, beforeProfiles)
+                        }
+                    }
+                }
             }
+            null
         }
 
     private suspend fun resolveProfile(

@@ -162,6 +162,12 @@ fun SettingsScreen(
     var customUrlDraft by rememberSaveable(prefs.engine) {
         mutableStateOf(if (prefs.engine == Engine.CUSTOM) prefs.customBaseUrl else "")
     }
+    var customUrlFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(prefs.engine, prefs.customBaseUrl) {
+        if (!customUrlFocused && prefs.customBaseUrl != customUrlDraft) {
+            customUrlDraft = prefs.customBaseUrl
+        }
+    }
     LaunchedEffect(prefs.engine) { showModelPicker = false }
     var showSpeakers by rememberSaveable { mutableStateOf(false) }
     var showLicenses by rememberSaveable { mutableStateOf(false) }
@@ -345,7 +351,8 @@ fun SettingsScreen(
                     if (engine == Engine.CUSTOM) {
                         val urlError = customBaseUrlError(customUrlDraft)
                         fun commitUrlDraft() {
-                            val draft = customUrlDraft
+                            if (urlError != null) return
+                            val draft = customUrlDraft.trim { it == ' ' }
                             val old = History.prefs.prefs.customBaseUrl
                             if (draft == old) return
                             scope.launch {
@@ -371,7 +378,10 @@ fun SettingsScreen(
                             }),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .onFocusChanged { if (!it.isFocused) commitUrlDraft() }
+                                .onFocusChanged {
+                                    customUrlFocused = it.isFocused
+                                    if (!it.isFocused) commitUrlDraft()
+                                }
                         )
                         if (urlError != null) {
                             Spacer(Modifier.height(4.dp))
@@ -393,13 +403,21 @@ fun SettingsScreen(
                                 .clickable(role = Role.Button) {
                                     // Flush Base URL + API key sebelum request katalog
                                     // agar key lama tidak terkirim ke host baru.
+                                    if (engine == Engine.CUSTOM &&
+                                        customBaseUrlError(customUrlDraft) != null
+                                    ) {
+                                        Toast.makeText(
+                                            ctx, UiText.customUrlInvalid, Toast.LENGTH_SHORT
+                                        ).show()
+                                        return@clickable
+                                    }
                                     focusManager.clearFocus()
                                     scope.launch {
                                         var clearedKey = false
                                         if (engine == Engine.CUSTOM) {
                                             val old = History.prefs.prefs.customBaseUrl
                                             val (ok, cleared) = commitCustomBaseUrl(
-                                                engine, customUrlDraft, old
+                                                engine, customUrlDraft.trim { it == ' ' }, old
                                             )
                                             if (!ok) {
                                                 Toast.makeText(
@@ -780,16 +798,19 @@ fun SettingsScreen(
                             )
                             .clickable(role = Role.Button) {
                                 // Nudge pendaftaran daftar Usage Access hanya
-                                // saat pengguna membuka halaman tersebut.
-                                UsageTracker.hasAccess(ctx)
-                                runCatching {
-                                    ctx.startActivity(
-                                        Intent(AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS)
-                                    )
-                                }.onFailure {
-                                    Toast.makeText(
-                                        ctx, UiStrings.s122, Toast.LENGTH_SHORT
-                                    ).show()
+                                // saat pengguna membuka halaman tersebut (off-main).
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { UsageTracker.hasAccess(ctx) }
+                                    runCatching {
+                                        ctx.startActivity(
+                                            Intent(AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS)
+                                        )
+                                    }.onFailure {
+                                        Toast.makeText(
+                                            ctx, UiText.settingsOpenFailed,
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 }
                             }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -892,11 +913,17 @@ fun SettingsScreen(
                     title = UiStrings.s065,
                     granted = usageOk,
                     onAction = {
-                        UsageTracker.hasAccess(ctx)
-                        runCatching {
-                            ctx.startActivity(Intent(AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS))
-                        }.onFailure {
-                            Toast.makeText(ctx, UiStrings.s122, Toast.LENGTH_SHORT).show()
+                        scope.launch {
+                            withContext(Dispatchers.IO) { UsageTracker.hasAccess(ctx) }
+                            runCatching {
+                                ctx.startActivity(
+                                    Intent(AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS)
+                                )
+                            }.onFailure {
+                                Toast.makeText(
+                                    ctx, UiText.settingsOpenFailed, Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
                     }
                 )
@@ -1701,6 +1728,7 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (id.notula.app.core.SessionGuard.isBusy()) {
+                        confirmReset = false
                         Toast.makeText(
                             ctx, UiText.stopTranscriptionToDeleteHistory, Toast.LENGTH_SHORT
                         ).show()
@@ -1784,7 +1812,10 @@ private suspend fun commitCustomBaseUrl(
     old: String
 ): Pair<Boolean, Boolean> {
     if (draft == old) return true to false
-    val clearKey = old.trim().isNotEmpty() && customUrlOrigin(old) != customUrlOrigin(draft)
+    val oldOrigin = customUrlOrigin(old)
+    val newOrigin = customUrlOrigin(draft)
+    val clearKey = old.trim().isNotEmpty() && oldOrigin != null &&
+        newOrigin != null && oldOrigin != newOrigin
     val ok = withContext(Dispatchers.IO) {
         History.prefs.updateChecked { cur ->
             if (clearKey) cur.copy(

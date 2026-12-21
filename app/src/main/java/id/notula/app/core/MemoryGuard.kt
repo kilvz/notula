@@ -83,13 +83,21 @@ object MemoryGuard {
 
         if (preferredIndex >= 0) {
             if (ok(preferred)) return LocalChoice(preferred, null)
+            val ramLimited = prefs.rejectedModels.contains(preferred) ||
+                prefs.corruptModels.contains(preferred) ||
+                !LocalModels.isInstalled(context, preferred) ||
+                !canLoad(context, preferred)
             // hanya boleh turun
             for (i in (preferredIndex + 1) until ORDER.size) {
                 val id = ORDER[i]
                 if (ok(id)) {
                     val name = LocalModels.byId(id)?.title ?: id
                     val old = LocalModels.byId(preferred)?.title ?: preferred
-                    return LocalChoice(id, UiText.ramLimitedChoice(name, old))
+                    return LocalChoice(
+                        id,
+                        if (ramLimited) UiText.ramLimitedChoice(name, old)
+                        else UiText.modelUnavailableUsing(name)
+                    )
                 }
             }
             return null

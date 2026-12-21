@@ -42,11 +42,13 @@ Please don't include API keys or personal data in reports.
   - **Qwen3-ASR 0.6B (experimental)** via sherpa-onnx: 30+ languages including Indonesian, 0.6B int8 decoder (±940 MB, arm64, RAM ≥6 GB). 2026 benchmarks show Indonesian WER ±5.0% vs Whisper large-v3-turbo ±8.8%, but it is slower and heavier. Marked **Experimental** in the UI; manual download, not part of auto-tuning.
   - **Device recommendation**: picks a starting model from device RAM/SoC/performance class — no long synthetic benchmark is required.
   - Android on-device (`SpeechRecognizer`) — instant, free, microphone only; uses the device's offline on-device recognizer (Android 12+ capable devices only).
-  - Cloud APIs with **your own key**: Groq, **Gemini 3 Flash** (limited free tier), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, and any OpenAI-compatible endpoint.
+  - Cloud APIs with **your own key**: Groq, **Gemini 3 Flash** (limited free tier), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, and any OpenAI-compatible endpoint (HTTPS required; localhost/127.0.0.1/::1 may use HTTP).
   - **Automatic model picker**: after you paste an API key, the model list is fetched directly from the provider (labelled Free/Recommended) — no manual typing needed.
 - **Sound detection (on-device)** — YAMNet sound events (rain, doorbell, applause, dog barking, …) appear in the transcript as small sound markers with timing instead of confusing words. Toggleable, with a sensitivity slider.
+- **Noise reduction / voice isolation (experimental, optional)** — on-device GTCRN, DPDFNet, or VoxLock models can clean speech before recognition; downloads are verified and cancelled safely.
+- **Microphone sensitivity (50–300%)** and speech-hallucination filtering (e.g. stray "system" on silence/noise).
 - **Speaker recognition** — Notula labels voices as Male/Female from pitch, groups unknown speakers (Man 1, Woman 2, …), and lets you name recurring voices; named profiles are recognized in later sessions. Embeddings stay on-device.
-- **Output language (translation)** — Indonesian/English/Malay, separate from the app display language (Indonesian/English). Transcripts can be translated with **Local model (ML Kit)** fully on-device (the language model downloads once over Wi-Fi) or **Google (online)** (transcript text, never audio, is sent to Google Translate; local ML Kit is the fallback). With Always translate off, only non-Latin text (Chinese, Russian, Arabic, Thai) is translated into the Latin-script output language. If you choose the optional Gemini cloud engine, Gemini translates inside that same cloud request instead.
+- **Output language (translation)** — Indonesian/English/Malay, separate from the app display language (Indonesian/English). Transcripts can be translated with **Local model (ML Kit)** fully on-device (the language model downloads once over Wi-Fi) or **Google (online)** (transcript text, never audio, is sent to Google Translate; local ML Kit is the fallback). With Always translate off, only non-Latin text (Chinese, Russian, Arabic, Thai) is translated into the Latin-script output language. If you choose the optional Gemini cloud engine, Gemini translates inside that same cloud request when translation is enabled.
 - **Audio file import** (wav/mp3/m4a/ogg/opus) for voice notes that cannot be captured directly.
 - **Transcript typography**: 14 font choices (Inter, Poppins, Plus Jakarta, Space Grotesk, Lexend, Rubik, Nunito, Quicksand, JetBrains Mono, Lora, Merriweather, Playfair, Caveat + system) with size, weight, letter-spacing, and line-height controls.
 - Automatic session history, copy/share, edge-to-edge dark mode, waveform animation, and a foreground-service notification.
@@ -98,14 +100,14 @@ Can be turned off with the **Automatically download the best model** switch.
 
 - Models are stored in the app's internal storage by default, in the app-specific folder on the SD card (`Android/data/id.notula.app/files`), or in a folder you pick yourself with the system folder picker (SAF). The Google Play build requests no All-files-access permission; the GitHub/non-Play APK declares `MANAGE_EXTERNAL_STORAGE` only to read the optional public `/sdcard/Notula/models` folder (you can still use internal, app-specific, or SAF storage).
 - Internal/app-specific files survive app updates but are removed on uninstall; files in a folder you picked via SAF remain in that folder until you delete them.
-- Downloads are staged internally first and copied to the chosen location with size + SHA-256 verification.
+- Downloads are staged internally first and copied to the chosen location with size + SHA-256 verification. For SAF storage, the verified internal staging copy is retained and used when supported (it also consumes internal space).
 
 ## Background model downloads
 
-- Whisper/Qwen downloads run in a **`dataSync` foreground service** with a **progress notification** (percent, MB, file name, Cancel button). Switching apps or locking the screen does not stop the download.
+- Whisper/Qwen/speaker/noise-reduction model downloads run with progress notifications (Whisper/Qwen in a **`dataSync` foreground service**; percent, MB, file name, Cancel button). Switching apps or locking the screen does not stop the foreground-service downloads.
 - Downloads use **HTTP Range** so they can be resumed (`Resume`) after a network drop; `.part` files are kept.
 - Every file is verified with **SHA-256** against the official checksum after completion. On mismatch the file is deleted and the status becomes “Checksum mismatch — download again”.
-- The **Check model checksums** button re-verifies all installed models (Whisper + Qwen).
+- The **Check model checksums** button re-verifies installed Whisper and Qwen models; speaker and noise-reduction models are verified when opened/downloaded.
 - Storage space is checked before downloading.
 
 ## Local model protection (anti-hang)
@@ -134,7 +136,7 @@ Prerequisites: JDK 17, Android SDK 36 (`compileSdk = 36`), NDK 27.3, CMake 3.22.
 ```
 
 Signing settings are read from an optional local `keystore.properties`
-(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) — never commit keystores (`*.jks` is git-ignored). CI release tag signing requires both repository secrets `CI_KEYSTORE_B64` and `CI_KEYSTORE_PASSWORD`.
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`); Play bundle builds use optional `keystore-play.properties` — never commit keystores (`*.jks` is git-ignored). CI release tag signing requires both repository secrets `CI_KEYSTORE_B64` and `CI_KEYSTORE_PASSWORD`. Privacy policy: https://kilvz.github.io/notula/privacy-policy.html
 
 Build output APK: `app/build/outputs/apk/release/app-release.apk` when signed by `keystore.properties`, otherwise `app-release-unsigned.apk`; CI tags rename it to `notula-<tag>-arm64-v8a.apk` after optional signing.
 

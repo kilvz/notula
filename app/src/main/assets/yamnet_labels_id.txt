@@ -4,7 +4,7 @@ percakapan
 narasi, monolog
 mengoceh
 suara sintetis
-teriakan
+Sorakan
 raungan
 Sorakan
 Berteriak
@@ -16,7 +16,7 @@ Tawa bayi
 Terkikik
 Terkekeh
 Tertawa terbahak
-Terkikih
+Terkekeh
 Menangis, terisak
 Tangisan bayi
 Merengek
@@ -55,7 +55,7 @@ Bersendawa
 Cegukan
 kentut
 Tangan
-Menjentikan jari
+Menjentikkan jari
 Bertepuk tangan
 Bunyi jantung, detak jantung
 Gumaman jantung
@@ -71,23 +71,23 @@ Anjing
 Menggonggong
 Yap
 Melolong
-Bow-wow
+Anjing menggonggong
 Menggeram
 Merengek (anjing)
 Kucing
 Dengkuran kucing
 mengeong
 Desisan
-Caterwaul
+Pekik kucing
 Ternak, hewan ternak, hewan pekerja
 Kuda
 Klip-klop
 Meringkik
 Sapi
-Moo
+Lenguhan sapi
 lonceng sapi
 Babi
-Oink
+Dengus babi
 Kambing
 Mengembik
 Domba
@@ -123,7 +123,7 @@ serangga
 Jangkrik
 Nyamuk
 Lalat
-Buzz
+Dengung
 Lebah, tawon, dll.
 Katak
 Kuak katak
@@ -160,7 +160,7 @@ mesin drum
 gendang
 Snare drum
 rimshot
-gulungan drum
+Rol drum
 Bass drum
 Timpani
 Tabla
@@ -208,7 +208,7 @@ Didgeridoo
 Shofar
 Theremin
 Mangkuk bernyanyi
-Menggaruk (teknik pertunjukan)
+Suara menggaruk
 Musik pop
 Musik hip hop
 Beatbox
@@ -220,7 +220,7 @@ Rock progresif
 Rock and roll
 Rock psikedelik
 Irama dan blues
-Musik jiwa
+Musik soul
 Reggae
 Musik country
 Musik swing
@@ -233,20 +233,20 @@ Disko
 Musik klasik
 Opera
 Musik elektronik
-Musik rumah
+Musik house
 Tekno
 dubstep
 Drum dan bass
 Elektronika
 Musik dansa elektronik
-Musik sekitar
+Musik ambient
 Musik trance
 Musik Amerika Latin
 musik salsa
 Flamenco
 Blues
 Musik untuk anak-anak
-Musik zaman baru
+Musik new-age
 Musik vokal
 a cappella
 Musik Afrika
@@ -311,9 +311,9 @@ Mobil balap, balap mobil
 Truk
 Rem udara
 Klakson udara, klakson truk
-Membalikkan bunyi bip
+Bip mundur
 Truk es krim, van es krim
-Bis
+Bus
 Kendaraan darurat
 Mobil polisi (sirene)
 Ambulans (sirene)
@@ -330,7 +330,7 @@ Kereta bawah tanah, metro, bawah tanah
 Pesawat terbang
 Mesin pesawat
 mesin jet
-Baling-baling, sekrup udara
+Baling-baling
 Helikopter
 Pesawat sayap tetap, pesawat terbang
 Sepeda
@@ -412,7 +412,7 @@ Kamera
 Kamera refleks lensa tunggal
 Alat
 Palu
-Jackhammer
+Bor palu
 Menggergaji
 Mengikir
 Pengamplasan
@@ -421,7 +421,7 @@ Bor
 Ledakan
 Tembakan
 Senapan mesin
-Fusilade
+Tembakan beruntun
 Tembakan artileri
 Pistol mainan
 Kembang api
@@ -434,7 +434,7 @@ Memotong
 serpihan
 Retak
 Kaca
-Celah, denting
+Denting logam
 Hancur
 Cair
 Percikan air
@@ -455,10 +455,10 @@ Desiran
 Duk, dentum
 Duk
 Penyetel elektronik
-Satuan efek
-Efek paduan suara
+Unit efek
+Efek chorus
 Bola basket memantul
-Bang
+Ledakan
 Tampar, pukul
 Pukulan
 Hancuran
@@ -480,7 +480,7 @@ Dentang
 Cicitan
 Berderit
 gemerisik
-desiran
+Dengung berputar
 Gemerincing
 Desis
 Mengklik
@@ -497,7 +497,7 @@ Gelombang sinus
 Harmonis
 Nada kicauan
 Efek suara
-Denyut nadi
+Pulsa
 Di dalam, ruangan kecil
 Di dalam, ruangan atau aula besar
 Di dalam, ruang publik
@@ -510,10 +510,10 @@ Kebisingan lingkungan
 Statis
 Dengung listrik
 Distorsi
-Nada samping
+Nada umpan balik
 hiruk-pikuk
-Kebisingan putih
-Kebisingan merah muda
+Derau putih
+Derau merah muda
 Berdenyut
 Getaran
 Televisi

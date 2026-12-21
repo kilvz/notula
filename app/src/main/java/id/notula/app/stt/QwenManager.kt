@@ -236,7 +236,9 @@ object QwenManager {
                             verifiedModels = it.verifiedModels - "qwen"
                         )
                     }
+                    // Model dinyatakan korup: verify HARUS false, bukan hasil hapus marker.
                     markerRemoved
+                    false
                 }
                 Check.MISSING -> {
                     if (ModelPaths.isSafMode()) {
@@ -445,6 +447,16 @@ object QwenManager {
         busyEvents.tryEmit(UiText.downloadBusy)
     }
 
+    fun reportStartFailure() {
+        if (_progress.value.active) return
+        _progress.value = Progress(
+            active = false,
+            error = if (UiStrings.isEnglish)
+                "Could not start background download — try again from the app"
+            else "Tidak bisa memulai unduhan latar — coba lagi dari aplikasi"
+        )
+    }
+
     fun download(context: Context) {
         if (!DownloadService.startQwen(context)) {
             _progress.value = Progress(
@@ -482,7 +494,7 @@ object QwenManager {
         _progress.value = Progress(active = true)
         return try {
             val corrupt = History.prefs.prefs.corruptModels.contains("qwen")
-            val root = dir(context)
+            val root = ModelPaths.target(context, "qwen3-asr")
             if (corrupt) {
                 // Hapus hanya salinan yang tidak cocok ukuran+SHA-256; staging
                 // lokal/SAF yang sudah terverifikasi dipertahankan untuk retry copyToSaf.
