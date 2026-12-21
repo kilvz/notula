@@ -23,6 +23,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -168,6 +169,8 @@ class CaptureService : Service() {
     /** START yang datang saat STOPPING: dijalankan sesudah pembongkaran. */
     private var pendingStart: Intent? = null
     @Volatile private var startedAt = 0L
+    @Volatile private var startedElapsed = 0L
+    @Volatile private var activeToken = 0L
     private val saved = java.util.concurrent.atomic.AtomicBoolean(false)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -329,6 +332,8 @@ class CaptureService : Service() {
             return
         }
         startedAt = System.currentTimeMillis()
+        startedElapsed = SystemClock.elapsedRealtime()
+        activeToken = sessionToken
         saved.set(false)
 
         val pm = getSystemService(POWER_SERVICE) as PowerManager
@@ -339,7 +344,7 @@ class CaptureService : Service() {
 
         timerJob = scope.launch {
             while (isActive && running) {
-                SessionBus.setElapsed(System.currentTimeMillis() - startedAt)
+                SessionBus.setElapsed(SystemClock.elapsedRealtime() - startedElapsed, token = sessionToken)
                 delay(500)
             }
         }
@@ -350,7 +355,7 @@ class CaptureService : Service() {
                 delay(4_000)
                 val mem = MemoryGuard.info(this@CaptureService)
                 if (mem.availMb < 200) {
-                    SessionBus.fail(UiText.lowRamStop(mem.availMb))
+                    SessionBus.fail(UiText.lowRamStop(mem.availMb), token = sessionToken)
                     shutdown("RAM menipis")
                     break
                 }
@@ -362,14 +367,14 @@ class CaptureService : Service() {
             val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = runCatching { mgr.getMediaProjection(projectionCode, data) }.getOrNull()
             if (projection == null) {
-                SessionBus.fail(UiText.appAudioStartFailed)
+                SessionBus.fail(UiText.appAudioStartFailed, token = sessionToken)
                 scope.launch { shutdown(UiText.appAudioStartFailed) }
                 return
             }
             val cb = object : MediaProjection.Callback() {
                 override fun onStop() {
                     if (running) {
-                        SessionBus.fail(UiText.appAudioStoppedBySystem)
+                        SessionBus.fail(UiText.appAudioStoppedBySystem, token = sessionToken)
                         scope.launch { shutdown(UiText.appAudioStoppedBySystem) }
                     }
                 }
@@ -396,7 +401,7 @@ class CaptureService : Service() {
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 if (running) {
-                    SessionBus.fail(t.message ?: UiText.unexpectedError)
+                    SessionBus.fail(t.message ?: UiText.unexpectedError, token = sessionToken)
                     shutdown(t.message ?: UiText.unexpectedError)
                 }
             }
@@ -416,7 +421,7 @@ class CaptureService : Service() {
         val pcm: ShortArray,
         val source: SourceApp?,
         val fromDevice: Boolean,
-        val capturedAtMs: Long = System.currentTimeMillis()
+        val capturedAtMs: Long = SystemClock.elapsedRealtime()
     )
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -570,7 +575,7 @@ class CaptureService : Service() {
             val warmupError = warmup?.let { runCatching { it.await() }.getOrNull() }
             if (warmupError != null) {
                 if (running) {
-                    SessionBus.fail(warmupError)
+                    SessionBus.fail(warmupError, token = token)
                     shutdown(warmupError)
                 }
                 return@launch
@@ -624,7 +629,7 @@ class CaptureService : Service() {
                 }
 
                 if (MemoryGuard.info(this@CaptureService).availMb < 120) {
-                    SessionBus.fail(UiText.lowRamStopped)
+                    SessionBus.fail(UiText.lowRamStopped, token = token)
                     shutdown("RAM menipis")
                     break
                 }
@@ -657,13 +662,16 @@ class CaptureService : Service() {
                             text = out,
                             source = first.source,
                             engine = local.label,
-                            audioOffsetMs = (first.capturedAtMs - startedAt).coerceAtLeast(0),
+                            audioOffsetMs = (first.capturedAtMs - startedElapsed).coerceAtLeast(0),
                             speaker = if (prefs.speakerId) turn?.name ?: guess?.name else turn?.name,
                             speakerGender = if (prefs.speakerId) turn?.gender ?: guess?.gender else turn?.gender,
                             speakerEmb = if (prefs.speakerId || prefs.diarize)
                                 turn?.emb?.let { VoiceStore.encodeEmb(it) } ?: guess?.embB64 else null,
-                            speakerProfileId = if (prefs.speakerId)
-                                turn?.profileId ?: guess?.profile?.id else null,
+                            speakerProfileId = when {
+                                prefs.speakerId -> turn?.profileId ?: guess?.profile?.id
+                                prefs.diarize -> turn?.profileId
+                                else -> null
+                            },
                             token = token
                         )
                         failures[0] = 0
@@ -686,7 +694,7 @@ class CaptureService : Service() {
                     }
                     SessionBus.status(msg)
                     if (failures[0] >= 2) {
-                        SessionBus.fail(msg)
+                        SessionBus.fail(msg, token = token)
                         shutdown(msg)
                         break
                     }
@@ -736,14 +744,14 @@ class CaptureService : Service() {
                         offer(
                             Segment(
                                 pcm, SourceApp("", UiText.microphone), false,
-                                capturedAtMs = System.currentTimeMillis() -
+                                capturedAtMs = SystemClock.elapsedRealtime() -
                                     pcm.size * 1000L / 16000L
                             )
                         )
                     }
                 } catch (t: Throwable) {
                     if (running) {
-                        SessionBus.fail(t.message ?: UiText.micFailed)
+                        SessionBus.fail(t.message ?: UiText.micFailed, token = token)
                         shutdown(t.message ?: UiText.micFailed)
                     }
                 }
@@ -769,7 +777,7 @@ class CaptureService : Service() {
                             offer(
                                 Segment(
                                     pcm, src, true,
-                                    capturedAtMs = System.currentTimeMillis() -
+                                    capturedAtMs = SystemClock.elapsedRealtime() -
                                         pcm.size * 1000L / 16000L
                                 )
                             )
@@ -777,7 +785,7 @@ class CaptureService : Service() {
                     }
                 } catch (t: Throwable) {
                     if (running) {
-                        SessionBus.fail(t.message ?: UiText.appAudioCaptureFailed)
+                        SessionBus.fail(t.message ?: UiText.appAudioCaptureFailed, token = token)
                         shutdown(t.message ?: UiText.appAudioCaptureFailed)
                     }
                 }
@@ -921,7 +929,7 @@ class CaptureService : Service() {
                     continue
                 }
                 sound?.let { det ->
-                    val offset = (System.currentTimeMillis() - startedAt).coerceAtLeast(0)
+                    val offset = (SystemClock.elapsedRealtime() - startedElapsed).coerceAtLeast(0)
                     runCatching {
                         synchronized(detectorLock) { det.feed(pcm16, offset) }
                             .forEach { (label, at) -> SessionBus.addSound(label, at, token) }
@@ -972,7 +980,7 @@ class CaptureService : Service() {
                 }
                 SessionBus.addLine(
                     out, SourceApp("", UiText.microphone), "Android STT",
-                    audioOffsetMs = (capturedAt - startedAt).coerceAtLeast(0),
+                    audioOffsetMs = (capturedAt - startedElapsed).coerceAtLeast(0),
                     token = token
                 )
             }
@@ -996,14 +1004,14 @@ class CaptureService : Service() {
         }
         fun failLanguage(msg: String) {
             handler.removeCallbacks(listenRunnable)
-            SessionBus.fail(msg)
+            SessionBus.fail(msg, token = token)
             scope.launch { shutdown(msg) }
         }
         fun retryOrFail(msg: String, baseDelayMs: Long) {
             consecutiveErrors++
             if (consecutiveErrors > 5) {
                 handler.removeCallbacks(listenRunnable)
-                SessionBus.fail(msg)
+                SessionBus.fail(msg, token = token)
                 scope.launch { shutdown(msg) }
             } else {
                 val backoff = minOf(baseDelayMs shl (consecutiveErrors - 1), 5_000L)
@@ -1056,7 +1064,7 @@ class CaptureService : Service() {
                 when (error) {
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                         val msg = UiText.micDenied
-                        SessionBus.fail(msg)
+                        SessionBus.fail(msg, token = token)
                         scope.launch { shutdown(msg) }
                     }
                     // Hening biasa bukan error persisten: dengarkan lagi.
@@ -1102,7 +1110,7 @@ class CaptureService : Service() {
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty()
                 if (text.isNotBlank()) {
-                    val capturedAt = System.currentTimeMillis()
+                    val capturedAt = SystemClock.elapsedRealtime()
                     // Urutan terjaga: satu consumer berurutan untuk semua hasil.
                     // Channel.trySend() TIDAK melempar saat penuh; periksa hasilnya.
                     val queued = textChannel.trySend(text to capturedAt).isSuccess
@@ -1275,8 +1283,13 @@ class CaptureService : Service() {
         val critical = level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
             level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
         if (critical && MemoryGuard.info(this).availMb < 200) {
+            val token = activeToken
+            if (token == 0L) return
             scope.launch {
-                SessionBus.fail(UiText.ramNeededStop)
+                if (!running || activeToken != token ||
+                    SessionBus.currentEpoch() != token
+                ) return@launch
+                SessionBus.fail(UiText.ramNeededStop, token = token)
                 shutdown("RAM menipis")
             }
         }
@@ -1375,6 +1388,9 @@ class CaptureService : Service() {
     private suspend fun shutdown(reason: String) {
         if (!claimStop()) return
         SessionBus.stopping()
+        // Hentikan inferensi native (Whisper) lebih awal agar join tidak
+        // menunggu whisper_full selesai penuh (bisa belasan detik).
+        runCatching { engine?.abort() }
 
         // Hentikan perekaman dulu, lalu tunggu worker/pipeline selesai
         // (kecuali bila shutdown dipanggil dari job itu sendiri) SEBELUM
@@ -1440,7 +1456,10 @@ class CaptureService : Service() {
             state = State.IDLE
             running = false
         }
-        SessionBus.stop(keepError = SessionBus.status.value == CaptureStatus.ERROR)
+        SessionBus.stop(
+            keepError = SessionBus.status.value == CaptureStatus.ERROR,
+            token = activeToken
+        )
         if (pending != null) {
             startSession(pending)
         } else {
@@ -1469,7 +1488,7 @@ class CaptureService : Service() {
         }.getOrDefault(false)
         if (!ok) {
             saved.set(false)
-            SessionBus.fail(UiText.historySaveFailed)
+            SessionBus.fail(UiText.historySaveFailed, token = activeToken)
         }
         return ok
     }
@@ -1481,7 +1500,9 @@ class CaptureService : Service() {
         // yang langsung mulai tidak menimpa baris yang akan disimpan.
         var linesSnapshot: List<TranscriptLine> = emptyList()
         var startSnapshot = 0L
+        var tokenSnapshot = 0L
         val wasActive = synchronized(stateLock) {
+            tokenSnapshot = activeToken
             val active = state != State.IDLE
             if (active) {
                 linesSnapshot = SessionBus.lines.value
@@ -1499,7 +1520,8 @@ class CaptureService : Service() {
         scope.cancel()
         if (wasActive) {
             SessionBus.stop(
-                keepError = SessionBus.status.value == CaptureStatus.ERROR
+                keepError = SessionBus.status.value == CaptureStatus.ERROR,
+                token = tokenSnapshot
             )
         }
         NotulaApp.appScope.launch {

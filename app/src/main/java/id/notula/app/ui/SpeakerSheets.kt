@@ -222,6 +222,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
         sessionStatus == CaptureStatus.STOPPING || fileBusy.active
     var installed by remember { mutableStateOf<Boolean?>(null) }
     var recording by remember { mutableStateOf(false) }
+    var starting by remember { mutableStateOf(false) }
     var analyzing by remember { mutableStateOf(false) }
     var pendingEmb by remember { mutableStateOf<FloatArray?>(null) }
     var pendingGender by remember { mutableStateOf<String?>(null) }
@@ -276,10 +277,12 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
             ).show()
             return
         }
-        if (recording || analyzing) return
+        if (recording || analyzing || starting) return
+        starting = true
         pendingEmb = null
         scope.launch {
             if (!id.notula.app.core.SessionGuard.tryEnterLocal()) {
+                starting = false
                 Toast.makeText(ctx, UiStrings.s110, Toast.LENGTH_SHORT).show()
                 return@launch
             }
@@ -341,6 +344,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                 throw e
             } finally {
                 recording = false
+                starting = false
                 analyzing = false
                 id.notula.app.core.SessionGuard.exitLocal()
             }

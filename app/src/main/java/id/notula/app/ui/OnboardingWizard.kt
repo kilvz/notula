@@ -201,11 +201,18 @@ fun OnboardingWizard(
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(9.dp))
                         .clickable(role = Role.Button) {
-                            History.prefs.update {
-                                it.copy(
-                                    onboardingDone = true,
-                                    translateTo = translateToFor(it.outputLanguage)
-                                )
+                            if (!finishing) {
+                                finishing = true
+                                try {
+                                    History.prefs.update {
+                                        it.copy(
+                                            onboardingDone = true,
+                                            translateTo = translateToFor(it.outputLanguage)
+                                        )
+                                    }
+                                } finally {
+                                    finishing = false
+                                }
                             }
                         }
                         .padding(horizontal = 10.dp, vertical = 12.dp)
@@ -735,11 +742,12 @@ private fun SummaryStep(prefs: Prefs, permTick: Int) {
     val localReady by produceState<Boolean?>(
         initialValue = null,
         prefs.localModelId, prefs.autoModel, prefs.bestModelId, prefs.customModelPath,
+        prefs.storageChoice, prefs.storageTreeUri,
         modelProgress.done, modelProgress.active
     ) {
         value = withContext(Dispatchers.IO) {
             if (prefs.localModelId == "custom") {
-                prefs.customModelPath?.let { File(it).exists() } == true
+                prefs.customModelPath?.let { File(it).let { f -> f.isFile && f.length() > 0L } } == true
             } else {
                 val effective = if (prefs.autoModel) {
                     prefs.bestModelId?.takeIf { it.isNotBlank() } ?: prefs.localModelId
@@ -750,40 +758,43 @@ private fun SummaryStep(prefs: Prefs, permTick: Int) {
     }
     val qwenInstalled by produceState<Boolean?>(
         initialValue = null,
-        prefs.engine, qwenProgress.done, qwenProgress.active
+        prefs.engine, prefs.storageChoice, prefs.storageTreeUri,
+        qwenProgress.done, qwenProgress.active
     ) {
         value = withContext(Dispatchers.IO) { QwenManager.isInstalled(ctx) }
     }
     SectionCard(title = UiStrings.s233, accent = Mint) {
         val overlayPerm = remember(permTick) { Settings.canDrawOverlays(ctx) }
-        val rows = listOf(
-            UiStrings.s021 to languageLabel(prefs.language),
-            UiStrings.s023 to when (prefs.outputLanguage) {
+        val rows = buildList {
+            add(UiStrings.s021 to languageLabel(prefs.language))
+            add(UiStrings.s023 to when (prefs.outputLanguage) {
                 "same" -> UiStrings.s258
                 "en" -> "English"
                 "ms" -> "Melayu"
                 else -> "Indonesia"
-            },
-            UiStrings.s179 to UiText.engineTitle(prefs.engine),
-            UiStrings.s196 to if (prefs.engine == Engine.LOCAL || prefs.engine == Engine.QWEN) {
+            })
+            add(UiStrings.s179 to UiText.engineTitle(prefs.engine))
+            add(UiStrings.s196 to if (prefs.engine == Engine.LOCAL || prefs.engine == Engine.QWEN) {
                 if (prefs.engine == Engine.QWEN) "Qwen3-ASR" else prefs.localModelLabel
-            } else "—",
-            UiStrings.s287 to prefs.mode.label,
-            UiText.filterAppsLabel to if (prefs.filterApps) {
+            } else "—")
+            add(UiStrings.s287 to prefs.mode.label)
+            add(UiText.filterAppsLabel to if (prefs.filterApps) {
                 if (prefs.selectedApps.isEmpty()) UiText.onAllApps else UiText.onApps(prefs.selectedApps.size)
-            } else UiText.off,
-            UiStrings.s068 to if (prefs.soundDetection) UiText.on else UiText.off,
-            UiStrings.s139 to if (prefs.speakerId) UiText.on else UiText.off,
-            UiStrings.s058 to if (prefs.overlayEnabled && overlayPerm) {
+            } else UiText.off)
+            add(UiStrings.s068 to if (prefs.soundDetection) UiText.on else UiText.off)
+            add(UiStrings.s139 to if (prefs.speakerId) UiText.on else UiText.off)
+            add(UiStrings.s058 to if (prefs.overlayEnabled && overlayPerm) {
                 UiText.on
-            } else UiText.off,
-            UiStrings.s265 to if (prefs.outputLanguage != "same" && prefs.translateAlways) {
+            } else UiText.off)
+            add(UiStrings.s265 to if (prefs.outputLanguage != "same" && prefs.translateAlways) {
                 UiText.on
-            } else UiText.off,
-            UiStrings.s183 to if (prefs.translationEngine == "google") {
-                UiText.translationEngineGoogle
-            } else UiText.translationEngineLocal
-        )
+            } else UiText.off)
+            if (prefs.outputLanguage != "same" || prefs.language != "auto") {
+                add(UiStrings.s183 to if (prefs.translationEngine == "google") {
+                    UiText.translationEngineGoogle
+                } else UiText.translationEngineLocal)
+            }
+        }
         rows.forEach { (label, value) ->
             Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                 Text(label, color = TextLow, fontSize = 12.sp, modifier = Modifier.weight(1f))

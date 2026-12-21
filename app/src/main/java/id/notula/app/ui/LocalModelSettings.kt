@@ -117,7 +117,12 @@ fun LocalModelsCard(
     // engine native crash (berkas dipakai/diganti). Minta berhenti dulu.
     fun guarded(action: () -> Unit) {
         if (id.notula.app.core.SessionGuard.isBusy()) {
-            Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                ctx,
+                if (id.notula.app.core.SessionGuard.isLocalTaskActive())
+                    UiText.modelTaskBusy else UiStrings.s108,
+                Toast.LENGTH_SHORT
+            ).show()
         } else {
             action()
         }
@@ -493,14 +498,14 @@ fun LocalModelsCard(
                                 val recInstalled = withContext(Dispatchers.IO) {
                                     ModelManager.isInstalled(ctx, target.id)
                                 }
-                                History.prefs.update {
-                                    it.copy(engine = Engine.LOCAL, localModelId = target.id, autoModel = false)
-                                }
                                 if (!recInstalled &&
                                     !(ModelManager.progress.value.active &&
                                         ModelManager.progress.value.modelId == target.id)
                                 ) {
                                     onDownloadModel(target.id)
+                                }
+                                History.prefs.update {
+                                    it.copy(engine = Engine.LOCAL, localModelId = target.id, autoModel = false)
                                 }
                             }
                         }
@@ -534,9 +539,9 @@ fun LocalModelsCard(
             val effectiveLocalId = if (prefs.autoModel) {
                 prefs.bestModelId?.takeIf { it.isNotBlank() } ?: prefs.localModelId
             } else prefs.localModelId
-            val selected = installed && prefs.engine == Engine.LOCAL &&
-                effectiveLocalId == m.id
             val corrupt = prefs.corruptModels.contains(m.id)
+            val selected = installed && !corrupt && prefs.engine == Engine.LOCAL &&
+                effectiveLocalId == m.id
             val verified = prefs.verifiedModels.contains(m.id)
             val partial = modelState.partial && !downloading
 
@@ -550,13 +555,13 @@ fun LocalModelsCard(
                     RadioButton(
                         selected = selected,
                         onClick = {
-                            guarded {
+                            if (!corrupt) guarded {
                                 History.prefs.update {
                                     it.copy(engine = Engine.LOCAL, localModelId = m.id, autoModel = false)
                                 }
                             }
                         },
-                        enabled = installed && !downloading,
+                        enabled = installed && !downloading && !corrupt,
                         colors = RadioButtonDefaults.colors(
                             selectedColor = Violet,
                             unselectedColor = TextLow
@@ -574,7 +579,7 @@ fun LocalModelsCard(
                         .combinedClickable(
                             enabled = (installed || corrupt) && !downloading,
                             onClick = {
-                                if (installed) guarded {
+                                if (installed && !corrupt) guarded {
                                     History.prefs.update {
                                         it.copy(engine = Engine.LOCAL, localModelId = m.id, autoModel = false)
                                     }
@@ -1006,7 +1011,14 @@ fun LocalModelsCard(
                                     val oldPath = History.prefs.prefs.customModelPath
                                     val deleted = withContext(Dispatchers.IO) {
                                         val f = oldPath?.let { java.io.File(it) }
-                                        f == null || !f.exists() || f.delete()
+                                        if (f == null || !f.exists()) true
+                                        else {
+                                            val allowed = runCatching {
+                                                f.canonicalFile.parentFile ==
+                                                    id.notula.app.core.ModelPaths.root(ctx).canonicalFile
+                                            }.getOrDefault(false)
+                                            allowed && f.delete()
+                                        }
                                     }
                                     if (deleted) {
                                         val next = withContext(Dispatchers.IO) {
@@ -1078,8 +1090,8 @@ fun LocalModelsCard(
                         scope.launch {
                             withContext(NonCancellable) {
                                 val deleted = withContext(Dispatchers.IO) {
-                                    ModelManager.delete(ctx, target.id)
-                                    !ModelManager.isInstalled(ctx, target.id)
+                                    ModelManager.delete(ctx, target.id) &&
+                                        !ModelManager.isInstalled(ctx, target.id)
                                 }
                                 if (deleted) {
                                     val next = withContext(Dispatchers.IO) {
@@ -1138,8 +1150,7 @@ fun LocalModelsCard(
                         scope.launch {
                             withContext(NonCancellable) {
                                 val deleted = withContext(Dispatchers.IO) {
-                                    QwenManager.delete(ctx)
-                                    !QwenManager.isInstalled(ctx)
+                                    QwenManager.delete(ctx) && !QwenManager.isInstalled(ctx)
                                 }
                                 if (deleted) {
                                     History.prefs.update {

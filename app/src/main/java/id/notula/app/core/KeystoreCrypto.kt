@@ -69,11 +69,11 @@ object KeystoreCrypto {
 
     private fun isUnusableKey(t: Throwable): Boolean =
         t is KeyPermanentlyInvalidatedException ||
-            t is InvalidKeyException ||
             t is UnrecoverableKeyException ||
             t is InvalidKeyEntryException ||
             t is MissingKeyException
 
+    @Synchronized
     private fun deleteAlias(alias: String) {
         runCatching {
             val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -89,6 +89,7 @@ object KeystoreCrypto {
         return Base64.encodeToString(payload, Base64.NO_WRAP)
     }
 
+    @Synchronized
     private fun encryptWith(alias: String, plain: ByteArray): String {
         return try {
             encryptOnce(alias, plain)

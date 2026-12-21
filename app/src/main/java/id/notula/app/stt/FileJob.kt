@@ -38,7 +38,8 @@ object FileJob {
         val total: Int = 0,
         val fileName: String = "",
         val finished: Boolean = false,
-        val error: String? = null
+        val error: String? = null,
+        val warning: String? = null
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -50,6 +51,7 @@ object FileJob {
 
     @Volatile private var cancelled = false
     @Volatile private var job: Job? = null
+    @Volatile private var activeEngine: SttEngine? = null
     private val stateLock = Any()
 
     /** Penanda pembatalan oleh pengguna di tahap pra-pemrosesan mana pun. */
@@ -63,6 +65,7 @@ object FileJob {
         synchronized(stateLock) {
             if (running.get()) {
                 cancelled = true
+                runCatching { activeEngine?.abort() }
                 job?.cancel()
             }
         }
@@ -148,6 +151,7 @@ object FileJob {
                 }
                 val engine = EngineFactory.create(prefs, modelPath)
                 engineRef = engine
+                activeEngine = engine
                 checkCancelled()
                 warmup = if (prefs.engine == id.notula.app.core.Engine.LOCAL ||
                     prefs.engine == id.notula.app.core.Engine.QWEN
@@ -280,8 +284,11 @@ object FileJob {
                             speakerGender = if (prefs.speakerId) turn?.gender ?: guess?.gender else turn?.gender,
                             speakerEmb = if (prefs.speakerId || prefs.diarize)
                                 turn?.emb?.let { VoiceStore.encodeEmb(it) } ?: guess?.embB64 else null,
-                            speakerProfileId = if (prefs.speakerId)
-                                turn?.profileId ?: guess?.profile?.id else null,
+                            speakerProfileId = when {
+                                prefs.speakerId -> turn?.profileId ?: guess?.profile?.id
+                                prefs.diarize -> turn?.profileId
+                                else -> null
+                            },
                             token = sessionToken
                         )
                         producedLines++
@@ -304,8 +311,16 @@ object FileJob {
                     if (!savedOk) error(UiText.historySaveFailed)
                 }
                 finishedOk = true
-                SessionBus.status(UiText.fileDone(lines.size))
-                _state.value = _state.value.copy(active = false, finished = true)
+                if (failedSegments > 0) {
+                    val warning = UiText.fileDonePartial(lines.size, failedSegments)
+                    SessionBus.status(warning)
+                    _state.value = _state.value.copy(
+                        active = false, finished = true, warning = warning
+                    )
+                } else {
+                    SessionBus.status(UiText.fileDone(lines.size))
+                    _state.value = _state.value.copy(active = false, finished = true)
+                }
             } catch (e: JobCancelled) {
                 SessionBus.status(UiText.cancelled)
                 _state.value = _state.value.copy(active = false, error = UiText.cancelledByUser)
@@ -316,7 +331,7 @@ object FileJob {
                 } else {
                     val msg = if (t is OutOfMemoryError) UiText.modelTooBig
                     else t.message ?: UiStrings.s085
-                    SessionBus.fail(msg)
+                    SessionBus.fail(msg, token = sessionToken)
                     _state.value = _state.value.copy(active = false, error = msg)
                 }
             } finally {
@@ -329,10 +344,12 @@ object FileJob {
                     runCatching { warmup?.join() }
                     runCatching { speakerRef?.close() }
                     runCatching { engineRef?.closeAndJoin() }
+                    if (activeEngine === engineRef) activeEngine = null
                 }
                 SessionBus.stop(
                     keepError = !finishedOk &&
-                        SessionBus.status.value == id.notula.app.core.CaptureStatus.ERROR
+                        SessionBus.status.value == id.notula.app.core.CaptureStatus.ERROR,
+                    token = sessionToken
                 )
                 synchronized(stateLock) {
                     running.set(false)

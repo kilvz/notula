@@ -38,4 +38,5 @@ object SessionGuard {
     }
 
     internal fun localCount(): Int = localTasks.get()
+    fun isLocalTaskActive(): Boolean = synchronized(gate) { localTasks.get() > 0 }
 }

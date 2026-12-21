@@ -20,8 +20,13 @@ val playKeystoreProps = Properties().apply {
     val f = rootProject.file("keystore-play.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
-val releaseTaskRequested = gradle.startParameter.taskNames.any {
-    it.contains("Release", ignoreCase = true)
+val releaseTaskRequested = gradle.startParameter.taskNames.any { task ->
+    // Hanya task packaging/signing yang benar-benar butuh signing config;
+    // testReleaseUnitTest/lintRelease -Pplay=true harus bisa jalan tanpa
+    // keystore Play (dipakai CI & developer).
+    val name = task.substringAfterLast(':').lowercase()
+    name.startsWith("assemble") || name.startsWith("bundle") ||
+        name.startsWith("package") || name.startsWith("sign")
 }
 
 android {
@@ -86,7 +91,9 @@ android {
         buildConfigField("boolean", "PLAY", playBuild.toString())
         buildConfigField("String", "GITHUB_OWNER", "\"$ghOwner\"")
         buildConfigField("String", "GITHUB_REPO", "\"$ghRepo\"")
-        resourceConfigurations += listOf("in", "en")
+        // "in" adalah kode legacy Android untuk Indonesia; sertakan "id" juga
+        // agar folder values-id/ tidak tersaring oleh resourceConfigurations.
+        resourceConfigurations += listOf("in", "id", "en")
 
         externalNativeBuild {
             cmake {
@@ -102,7 +109,8 @@ android {
             }
         }
         ndk {
-            // Build arm64-only untuk rilis agar ukuran APK di bawah 50 MB.
+            // Filter ABI: -Pabi=arm64-v8a dipakai CI/rilis agar APK kecil;
+            // default build lokal menyertakan ABI utama untuk pengujian.
             val override = (project.findProperty("abi") as String?)
                 ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
             abiFilters += (override ?: if (playBuild) {

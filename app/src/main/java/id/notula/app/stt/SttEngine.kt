@@ -11,6 +11,8 @@ interface SttEngine {
     /** Muat model lebih awal (opsional) agar ucapan pertama tidak menunggu. */
     suspend fun warmUp() {}
     fun close() {}
+    /** Minta inferensi native yang sedang berjalan berhenti lebih awal. */
+    fun abort() {}
     /** Tutup dan tunggu pekerjaan native yang sedang berjalan selesai. */
     suspend fun closeAndJoin() { close() }
     /** true jika engine memakai jaringan */

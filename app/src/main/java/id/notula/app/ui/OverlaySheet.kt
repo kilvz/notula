@@ -173,11 +173,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
             ) {
                 Fonts.choices.forEach { font ->
                     val active = prefs.overlayFontId == font.id
-                    Text(
-                        font.title,
-                        color = if (active) VioletSoft else TextMid,
-                        fontSize = 11.5.sp,
-                        fontFamily = Fonts.family(font.id),
+                    Box(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(9.dp))
@@ -190,8 +186,16 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                             .selectable(selected = active, role = Role.RadioButton) {
                                 History.prefs.update { it.copy(overlayFontId = font.id) }
                             }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            font.title,
+                            color = if (active) VioletSoft else TextMid,
+                            fontSize = 11.5.sp,
+                            fontFamily = Fonts.family(font.id)
+                        )
+                    }
                 }
             }
 
@@ -201,19 +205,31 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                 value = prefs.overlayFontSize,
                 range = 10f..40f,
                 valueText = "${prefs.overlayFontSize.roundToInt()} sp"
-            ) { v -> History.prefs.update { it.copy(overlayFontSize = v.roundToInt().toFloat()) } }
+            ) { v ->
+                if (v.isFinite()) History.prefs.update {
+                    it.copy(overlayFontSize = v.roundToInt().coerceIn(10, 40).toFloat())
+                }
+            }
             SliderRow(
                 label = UiStrings.s143,
                 value = prefs.overlayFontWeight.toFloat(),
                 range = 300f..700f,
                 valueText = "${prefs.overlayFontWeight}"
-            ) { v -> History.prefs.update { it.copy(overlayFontWeight = ((v / 100f).roundToInt() * 100).coerceIn(300, 700)) } }
+            ) { v ->
+                if (v.isFinite()) History.prefs.update {
+                    it.copy(overlayFontWeight = ((v / 100f).roundToInt() * 100).coerceIn(300, 700))
+                }
+            }
             SliderRow(
                 label = UiStrings.s028,
                 value = prefs.overlayLines.toFloat(),
                 range = 1f..4f,
                 valueText = UiText.overlayLines(prefs.overlayLines)
-            ) { v -> History.prefs.update { it.copy(overlayLines = v.roundToInt().coerceIn(1, 4)) } }
+            ) { v ->
+                if (v.isFinite()) History.prefs.update {
+                    it.copy(overlayLines = v.roundToInt().coerceIn(1, 4))
+                }
+            }
             SliderRow(
                 label = UiStrings.s312,
                 value = prefs.overlayBubbleAlpha,

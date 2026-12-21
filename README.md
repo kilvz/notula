@@ -46,7 +46,7 @@ Please don't include API keys or personal data in reports.
   - **Automatic model picker**: after you paste an API key, the model list is fetched directly from the provider (labelled Free/Recommended) — no manual typing needed.
 - **Sound detection (on-device)** — YAMNet sound events (rain, doorbell, applause, dog barking, …) appear in the transcript as small sound markers with timing instead of confusing words. Toggleable, with a sensitivity slider.
 - **Speaker recognition** — Notula labels voices as Male/Female from pitch, groups unknown speakers (Man 1, Woman 2, …), and lets you name recurring voices; named profiles are recognized in later sessions. Embeddings stay on-device.
-- **App language (output)** — transcripts can be translated into your display language (Indonesian/English/Malay) with **Local model (ML Kit)** fully on-device (the language model downloads once over Wi-Fi) or **Google (online)** (transcript text, never audio, is sent to Google Translate; local ML Kit is the fallback). With Always translate off, only non-Latin text (Chinese, Russian, Arabic, Thai) is converted to Latin script. If you choose the optional Gemini cloud engine, Gemini translates inside that same cloud request instead.
+- **Output language (translation)** — Indonesian/English/Malay, separate from the app display language (Indonesian/English). Transcripts can be translated with **Local model (ML Kit)** fully on-device (the language model downloads once over Wi-Fi) or **Google (online)** (transcript text, never audio, is sent to Google Translate; local ML Kit is the fallback). With Always translate off, only non-Latin text (Chinese, Russian, Arabic, Thai) is translated into the Latin-script output language. If you choose the optional Gemini cloud engine, Gemini translates inside that same cloud request instead.
 - **Audio file import** (wav/mp3/m4a/ogg/opus) for voice notes that cannot be captured directly.
 - **Transcript typography**: 14 font choices (Inter, Poppins, Plus Jakarta, Space Grotesk, Lexend, Rubik, Nunito, Quicksand, JetBrains Mono, Lora, Merriweather, Playfair, Caveat + system) with size, weight, letter-spacing, and line-height controls.
 - Automatic session history, copy/share, edge-to-edge dark mode, waveform animation, and a foreground-service notification.
@@ -96,7 +96,7 @@ Can be turned off with the **Automatically download the best model** switch.
 
 ## Model storage location (survives updates)
 
-- Models are stored in the app's internal storage by default, in the app-specific folder on the SD card (`Android/data/id.notula.app/files`), or in a folder you pick yourself with the system folder picker (SAF). No All-files-access permission is requested.
+- Models are stored in the app's internal storage by default, in the app-specific folder on the SD card (`Android/data/id.notula.app/files`), or in a folder you pick yourself with the system folder picker (SAF). The Google Play build requests no All-files-access permission; the GitHub/non-Play APK declares `MANAGE_EXTERNAL_STORAGE` only to read the optional public `/sdcard/Notula/models` folder (you can still use internal, app-specific, or SAF storage).
 - Internal/app-specific files survive app updates but are removed on uninstall; files in a folder you picked via SAF remain in that folder until you delete them.
 - Downloads are staged internally first and copied to the chosen location with size + SHA-256 verification.
 
@@ -121,7 +121,7 @@ Can be turned off with the **Automatically download the best model** switch.
 - Source apps **may refuse** to share their audio (`allowAudioPlaybackCapture=false`). WhatsApp and some DRM players do this. The workaround: export/save the voice note as a file, then use **File → import audio**.
 - **Voice calls** cannot be recorded directly by third-party apps. Use **Microphone** mode with the loudspeaker.
 - Local transcription runs on-device: speed ±1–3× realtime depending on the phone's CPU. API mode is faster and more accurate for mixed languages.
-- API mode sends audio chunks to the chosen provider. Local mode sends nothing.
+- API mode sends audio chunks to the chosen provider. Local mode sends no audio; transcript text is only sent to Google Translate if **Google (online)** translation is selected (model/language downloads still use the network).
 
 ## Build
 
@@ -136,7 +136,7 @@ Prerequisites: JDK 17, Android SDK 36 (`compileSdk = 36`), NDK 27.3, CMake 3.22.
 Signing settings are read from an optional local `keystore.properties`
 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) — never commit keystores (`*.jks` is git-ignored). CI release tag signing requires both repository secrets `CI_KEYSTORE_B64` and `CI_KEYSTORE_PASSWORD`.
 
-Build output APK: `app/build/outputs/apk/release/app-release.apk`.
+Build output APK: `app/build/outputs/apk/release/app-release.apk` when signed by `keystore.properties`, otherwise `app-release-unsigned.apk`; CI tags rename it to `notula-<tag>-arm64-v8a.apk` after optional signing.
 
 ## Structure
 
@@ -144,12 +144,16 @@ Build output APK: `app/build/outputs/apk/release/app-release.apk`.
 app/src/main/
   cpp/                     whisper.cpp + JNI (whisper_jni.cpp)
   java/id/notula/app/
+    assets/                bundled YAMNet labels, license text, benchmark wav
     capture/               App detection (Usage Access; no Accessibility Service)
     core/                  models, preferences, state bus, session storage
-    service/               recording & transcription foreground service
-    stt/                   STT engines (local Whisper, APIs, VAD, file decoder)
+    overlay/               floating caption overlay service
+    service/               recording, transcription & download foreground services
+    stt/                   STT engines (local Whisper/Qwen, APIs, VAD, file decoder)
     ui/                    Compose: Live, History, Settings, sheets
-    util/                  WAV, resampler, time formatting
+    update/                GitHub release/update checker
+    util/                  WAV, resampler, time formatting, hash, drawables
+  java/com/k2fsa/sherpa/onnx/  vendored sherpa-onnx Kotlin bindings
 ```
 
 ## ⭐ Star this repo

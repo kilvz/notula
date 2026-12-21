@@ -422,10 +422,11 @@ fun LiveScreen(
                 )
             }
             if (fileJob.finished && !fileJob.active) {
+                val partial = fileJob.warning
                 InfoBanner(
                     title = UiStrings.s077,
-                    body = UiText.linesSaved(lines.size),
-                    tone = Mint,
+                    body = partial ?: UiText.linesSaved(lines.size),
+                    tone = if (partial != null) Amber else Mint,
                     actionLabel = UiStrings.s315,
                     onAction = { id.notula.app.stt.FileJob.clear() }
                 )
@@ -637,9 +638,25 @@ fun LiveScreen(
                         confirmClear = false
                         scope.launch {
                             withContext(kotlinx.coroutines.NonCancellable) {
-                                withContext(Dispatchers.IO) { History.store.clearAllSync() }
-                                SessionBus.clearLines()
-                                id.notula.app.stt.FileJob.clear()
+                                if (id.notula.app.core.SessionGuard.isBusy()) {
+                                    Toast.makeText(
+                                        ctx,
+                                        UiText.stopTranscriptionToDeleteHistory,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    return@withContext
+                                }
+                                val ok = withContext(Dispatchers.IO) { History.store.clearAllSync() }
+                                if (ok) {
+                                    SessionBus.clearLines()
+                                    id.notula.app.stt.FileJob.clear()
+                                } else {
+                                    Toast.makeText(
+                                        ctx,
+                                        UiText.historySaveFailed,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             }
                         }
                     }

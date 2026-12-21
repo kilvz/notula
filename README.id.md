@@ -46,7 +46,7 @@ Jangan sertakan API key atau data pribadi dalam laporan.
   - **Pemilih model otomatis**: setelah API key ditempel, daftar model diambil langsung dari penyedia (dengan label Gratis/Rekomendasi) — tidak perlu mengetik manual.
 - **Deteksi bunyi (on-device)** — peristiwa bunyi dari YAMNet (hujan, bel pintu, tepuk tangan, gonggongan anjing, …) tampil di transkrip sebagai penanda bunyi kecil dengan timing, bukan sebagai kata yang membingungkan. Bisa dimatikan, lengkap dengan slider sensitivitas.
 - **Pengenalan pembicara** — Notula memberi label suara Pria/Wanita dari pitch, mengelompokkan pembicara tak dikenal (Pria 1, Wanita 2, …), dan bisa memberi nama pada suara yang berulang; profil bernama dikenali pada sesi berikutnya. Embedding tersimpan di perangkat.
-- **Bahasa aplikasi (output)** — transkrip bisa diterjemahkan ke bahasa tampilan (Indonesia/English/Melayu) dengan **Model lokal (ML Kit)** sepenuhnya on-device (model bahasa diunduh sekali lewat Wi-Fi) atau **Google (online)** (teks transkrip, bukan audio, dikirim ke Google Translate; fallback ke ML Kit lokal). Jika Selalu terjemahkan mati, hanya teks non-Latin (Cina, Rusia, Arab, Thailand) yang diubah ke huruf Latin. Jika memilih mesin cloud Gemini opsional, Gemini menerjemahkan di dalam permintaan cloud yang sama.
+- **Bahasa output (terjemahan)** — Indonesia/English/Melayu, terpisah dari bahasa tampilan aplikasi (Indonesia/English). Transkrip bisa diterjemahkan dengan **Model lokal (ML Kit)** sepenuhnya on-device (model bahasa diunduh sekali lewat Wi-Fi) atau **Google (online)** (teks transkrip, bukan audio, dikirim ke Google Translate; fallback ke ML Kit lokal). Jika Selalu terjemahkan mati, hanya teks non-Latin (Cina, Rusia, Arab, Thailand) yang diterjemahkan ke huruf Latin bahasa output. Jika memilih mesin cloud Gemini opsional, Gemini menerjemahkan di dalam permintaan cloud yang sama.
 - **Impor file audio** (wav/mp3/m4a/ogg/opus) untuk voice note yang tidak bisa ditangkap langsung.
 - **Tipografi transkrip**: 14 pilihan huruf (Inter, Poppins, Plus Jakarta, Space Grotesk, Lexend, Rubik, Nunito, Quicksand, JetBrains Mono, Lora, Merriweather, Playfair, Caveat + sistem) dengan pengatur ukuran, ketebalan, jarak huruf, dan tinggi baris.
 - Riwayat sesi otomatis, salin/bagikan, mode gelap edge-to-edge, animasi waveform, dan notifikasi foreground service.
@@ -96,7 +96,7 @@ Bisa dimatikan di sakelar **Unduh otomatis model terbaik**.
 
 ## Lokasi penyimpanan model (tahan update)
 
-- Model disimpan di penyimpanan internal aplikasi secara default, di folder khusus aplikasi pada kartu SD (`Android/data/id.notula.app/files`), atau di folder yang kamu pilih sendiri lewat pemilih folder sistem (SAF). Tidak ada permintaan izin All files access.
+- Model disimpan di penyimpanan internal aplikasi secara default, di folder khusus aplikasi pada kartu SD (`Android/data/id.notula.app/files`), atau di folder yang kamu pilih sendiri lewat pemilih folder sistem (SAF). Build Google Play tidak meminta izin All files access; APK GitHub/non-Play mendeklarasikan `MANAGE_EXTERNAL_STORAGE` hanya untuk membaca folder publik opsional `/sdcard/Notula/models` (penyimpanan internal, khusus aplikasi, atau SAF tetap bisa dipakai).
 - Berkas internal/khusus aplikasi bertahan saat update tetapi terhapus saat uninstall; berkas di folder SAF pilihanmu tetap ada di folder itu sampai kamu hapus sendiri.
 - Unduhan di-staging internal dulu lalu disalin ke lokasi pilihan dengan verifikasi ukuran + SHA-256.
 
@@ -121,7 +121,7 @@ Bisa dimatikan di sakelar **Unduh otomatis model terbaik**.
 - Aplikasi sumber **boleh menolak** dibagikan audionya (`allowAudioPlaybackCapture=false`). WhatsApp dan sebagian pemutar DRM melakukannya. Solusinya: ekspor/simpan voice note sebagai file, lalu pakai **File → impor audio**.
 - **Panggilan suara** tidak dapat direkam langsung oleh aplikasi pihak ketiga. Gunakan mode **Mikrofon** dengan pengeras suara.
 - Transkripsi lokal berjalan di perangkat: kecepatan ±1–3× realtime tergantung CPU HP. Mode API lebih cepat dan lebih akurat untuk bahasa campuran.
-- Mode API mengirim potongan audio ke penyedia yang dipilih. Mode lokal tidak mengirim apa pun.
+- Mode API mengirim potongan audio ke penyedia yang dipilih. Mode lokal tidak mengirim audio; teks transkrip hanya dikirim ke Google Translate bila terjemahan **Google (online)** dipilih (unduhan model/bahasa tetap memakai jaringan).
 
 ## Build
 
@@ -136,7 +136,7 @@ Prasyarat: JDK 17, Android SDK 36 (`compileSdk = 36`), NDK 27.3, CMake 3.22.
 Konfigurasi tanda tangan dibaca dari `keystore.properties` lokal opsional
 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) — jangan pernah commit keystore (`*.jks` di-gitignore). CI untuk tag rilis membutuhkan kedua secret `CI_KEYSTORE_B64` dan `CI_KEYSTORE_PASSWORD`.
 
-APK hasil build: `app/build/outputs/apk/release/app-release.apk` (CI mengunggah/menandatanganinya sebagai aset rilis saat tag).
+APK hasil build: `app/build/outputs/apk/release/app-release.apk` bila ditandatangani `keystore.properties`, selain itu `app-release-unsigned.apk`; CI tag mengganti namanya menjadi `notula-<tag>-arm64-v8a.apk` setelah signing opsional.
 
 ## Struktur
 
@@ -163,6 +163,6 @@ Jika Notula membantu Anda — mengikuti percakapan, panggilan, kelas, atau video
 - ONNX Runtime — MIT.
 - Google ML Kit — Google Terms of Service.
 - TensorFlow Lite / LiteRT (deteksi bunyi YAMNet) — Apache-2.0.
-- Fonta Google Fonts — SIL Open Font License 1.1.
+- Font Google Fonts — SIL Open Font License 1.1.
 - Kode aplikasi ini dibuat khusus untuk proyek Notula.
 - Library native: whisper.cpp disertakan dari sumber di `app/src/main/cpp/whisper.cpp`; sherpa-onnx dan ONNX Runtime disertakan sebagai binary siap pakai di `app/src/main/jniLibs/` (lihat rilis upstream masing-masing untuk asal-usulnya).

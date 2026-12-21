@@ -11,6 +11,8 @@ import id.notula.app.overlay.OverlayState
 import id.notula.app.ui.AppRoot
 import id.notula.app.ui.NotulaBackground
 import id.notula.app.ui.theme.NotulaTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -24,6 +26,10 @@ class MainActivity : ComponentActivity() {
         OverlayState.appVisible.value = true
         // Bahasa perangkat bisa berubah saat aplikasi di latar belakang.
         id.notula.app.core.UiStrings.refreshLocale()
+        // Coba lagi dekripsi kunci API bila startup sebelumnya transient gagal.
+        NotulaApp.appScope.launch(Dispatchers.IO) {
+            runCatching { id.notula.app.core.History.prefs.retryKeysIfNeeded() }
+        }
     }
 
     // onStop, bukan onPause: saat multi-window/dialog izin, activity paused

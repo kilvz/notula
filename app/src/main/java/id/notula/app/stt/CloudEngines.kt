@@ -1,7 +1,6 @@
 package id.notula.app.stt
 
 import id.notula.app.core.UiText
-import id.notula.app.core.SessionBus
 import id.notula.app.util.AudioUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -45,6 +44,8 @@ internal object Http {
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
             .writeTimeout(90, TimeUnit.SECONDS)
+            // Izinkan HTTPS->HTTPS (CDN/model), tolak downgrade HTTPS->HTTP.
+            .followSslRedirects(false)
             .build()
     }
 
@@ -68,7 +69,9 @@ internal object Http {
     fun isAllowedBaseUrl(baseUrl: String): Boolean {
         val trimmed = baseUrl.trim()
         if (trimmed.isEmpty()) return false
+        if (trimmed.any { it.code < 0x20 || it.code == 0x7F }) return false
         val url = trimmed.toHttpUrlOrNull() ?: return false
+        if (url.username.isNotEmpty() || url.password.isNotEmpty()) return false
         if (url.scheme == "https") return true
         return url.scheme == "http" &&
             (url.host == "localhost" || url.host == "127.0.0.1" || url.host == "::1")
@@ -94,8 +97,18 @@ internal object Http {
         throw IOException(UiText.cloudBadResponse)
     }
 
+    fun requireModel(raw: String): String {
+        val m = raw.trim()
+        if (m.isEmpty() || m.length > 160 || m.any { it.isWhitespace() || it.code < 0x21 }) {
+            throw IOException(UiText.modelNameInvalid)
+        }
+        return m
+    }
+
     fun errorBody(code: Int, body: String): String {
-        val snippet = body.take(220).replace("\n", " ")
+        val snippet = id.notula.app.core.Diagnostics.redactSecrets(
+            body.replace(Regex("[\u0000-\u001F\u007F]+"), " ").take(220)
+        )
         return when (code) {
             401, 403 -> UiText.apiKeyRejected(code)
             402 -> UiText.quotaExhausted(code)
@@ -134,7 +147,7 @@ class OpenAiCompatibleEngine(
         withContext(Dispatchers.IO) {
             val trimmedBase = baseUrl.trim().trimEnd('/')
             val key = Http.apiKeyHeader(apiKey)
-            val mdl = model.trim()
+            val mdl = Http.requireModel(model)
             if (!Http.isAllowedBaseUrl(trimmedBase)) throw IOException(UiText.customUrlNeedsHttps)
             val endpoint = trimmedBase.toHttpUrlOrNull()?.newBuilder()
                 ?.addPathSegment("audio")?.addPathSegment("transcriptions")?.build()
@@ -154,7 +167,7 @@ class OpenAiCompatibleEngine(
 
             val req = Request.Builder()
                 .url(endpoint)
-                .header("Authorization", "Bearer $key")
+                .apply { if (key.isNotEmpty()) header("Authorization", "Bearer $key") }
                 .post(body)
                 .build()
 
@@ -166,7 +179,7 @@ class OpenAiCompatibleEngine(
         }
 }
 
-/** Endpoint native /audio/transcriptions milik OpenAI memakai model chat untuk transkripsi. */
+/** Model chat Gemini untuk transkripsi audio (+ terjemahan opsional). */
 class GeminiEngine(
     private val apiKey: String,
     private val model: String,
@@ -179,21 +192,27 @@ class GeminiEngine(
 
     override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
         withContext(Dispatchers.IO) {
+            val key = Http.apiKeyHeader(apiKey)
+            if (key.isEmpty()) throw IOException(UiText.fillApiKeyFirst("Gemini"))
+            val mdl = Http.requireModel(model)
             val wav = AudioUtil.encodeWav(samples, sampleRate)
             val b64 = Base64.encodeToString(wav, Base64.NO_WRAP)
 
-            val wantsTranslation = translateTo.isNotBlank() && translateTo != "none"
+            val safeTranslate = translateTo.trim()
+                .replace(Regex("[\r\n\u0000-\u001F]+"), " ").take(40)
+            val wantsTranslation = safeTranslate.isNotBlank() && safeTranslate != "none"
+            val safeLang = if (language != "auto") {
+                (id.notula.app.core.LangCodes.qwenName(language) ?: language)
+                    .replace(Regex("[\r\n\u0000-\u001F]+"), " ").take(40)
+            } else null
             val instruction = buildString {
                 append("Transcribe the speech in this audio word for word. ")
                 append("Return ONLY the transcript text, without explanation, without quotes, without speaker labels. ")
-                if (!wantsTranslation) {
-                    append("Keep the original language. If there is no clear speech, return an empty string.")
-                } else {
-                    append("If there is no clear speech, return an empty string.")
-                }
-                if (language != "auto") append(" Audio kemungkinan dalam bahasa: ${id.notula.app.core.LangCodes.qwenName(language) ?: language}.")
+                append("If there is no clear speech, return an empty string.")
+                if (!wantsTranslation) append(" Keep the original language.")
+                if (safeLang != null) append(" The audio is likely in this language: $safeLang.")
                 if (wantsTranslation) {
-                    append(" Setelah ditranskrip, terjemahkan hasilnya ke bahasa: ${translateTo.trim()}.")
+                    append(" After transcribing, translate the result into: $safeTranslate.")
                 }
             }
 
@@ -218,11 +237,11 @@ class GeminiEngine(
 
             val url = "https://generativelanguage.googleapis.com/v1beta/models/".toHttpUrlOrNull()!!
                 .newBuilder()
-                .addPathSegment("${model.trim()}:generateContent")
+                .addPathSegment("$mdl:generateContent")
                 .build()
             val req = Request.Builder()
                 .url(url)
-                .header("x-goog-api-key", Http.apiKeyHeader(apiKey))
+                .header("x-goog-api-key", key)
                 .post(payload.toString().toRequestBody("application/json".toMediaType()))
                 .build()
 
@@ -230,9 +249,20 @@ class GeminiEngine(
                 val text = res.readBodyBounded()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 val root = Http.parseJsonObject(text)
+                val blocked = root.optJSONObject("promptFeedback")
+                    ?.optString("blockReason")?.takeIf { it.isNotBlank() }
+                if (blocked != null) throw IOException(UiText.geminiBlocked(blocked))
                 val candidates = root.optJSONArray("candidates") ?: return@use ""
                 if (candidates.length() == 0) return@use ""
-                val parts = candidates.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+                val candidate = candidates.optJSONObject(0)
+                val finish = candidate?.optString("finishReason").orEmpty()
+                if (finish.isNotBlank() && finish != "STOP") {
+                    debugLog("GeminiEngine") { "finishReason=$finish" }
+                    if (finish in setOf("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT")) {
+                        throw IOException(UiText.geminiBlocked(finish))
+                    }
+                }
+                val parts = candidate?.optJSONObject("content")?.optJSONArray("parts")
                     ?: return@use ""
                 val sb = StringBuilder()
                 for (i in 0 until parts.length()) {
@@ -256,11 +286,14 @@ class ElevenLabsEngine(
 
     override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
         withContext(Dispatchers.IO) {
+            val key = Http.apiKeyHeader(apiKey)
+            if (key.isEmpty()) throw IOException(UiText.fillApiKeyFirst(label))
+            val mdl = Http.requireModel(model)
             val wav = AudioUtil.encodeWav(samples, sampleRate)
             val body = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("file", "chunk.wav", wav.toRequestBody("audio/wav".toMediaType()))
-                .addFormDataPart("model_id", model.trim())
+                .addFormDataPart("model_id", mdl)
                 .apply {
                     id.notula.app.core.LangCodes.cloudCode(language)?.let {
                         addFormDataPart("language_code", it)
@@ -270,7 +303,7 @@ class ElevenLabsEngine(
 
             val req = Request.Builder()
                 .url("https://api.elevenlabs.io/v1/speech-to-text")
-                .header("xi-api-key", Http.apiKeyHeader(apiKey))
+                .header("xi-api-key", key)
                 .post(body)
                 .build()
 
@@ -293,11 +326,14 @@ class DeepgramEngine(
 
     override suspend fun transcribe(samples: ShortArray, sampleRate: Int): String =
         withContext(Dispatchers.IO) {
+            val key = Http.apiKeyHeader(apiKey)
+            if (key.isEmpty()) throw IOException(UiText.fillApiKeyFirst(label))
+            val mdl = Http.requireModel(model)
             val wav = AudioUtil.encodeWav(samples, sampleRate)
             val lang = id.notula.app.core.LangCodes.cloudCode(language) ?: "multi"
             val url = "https://api.deepgram.com/v1/listen".toHttpUrlOrNull()!!
                 .newBuilder()
-                .addQueryParameter("model", model.trim())
+                .addQueryParameter("model", mdl)
                 .addQueryParameter("smart_format", "true")
                 .addQueryParameter("punctuate", "true")
                 .addQueryParameter("language", lang)
@@ -305,7 +341,7 @@ class DeepgramEngine(
 
             val req = Request.Builder()
                 .url(url)
-                .header("Authorization", "Token ${Http.apiKeyHeader(apiKey)}")
+                .header("Authorization", "Token $key")
                 .post(wav.toRequestBody("audio/wav".toMediaType()))
                 .build()
 

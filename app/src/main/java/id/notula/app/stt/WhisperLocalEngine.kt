@@ -137,6 +137,11 @@ class WhisperLocalEngine(
 
     private fun clean(raw: String): String = TranscriptCleaner.clean(raw)
 
+    override fun abort() {
+        val current = ctx
+        if (current != 0L) runCatching { WhisperLib.nativeAbort(current) }
+    }
+
     override fun close() {
         synchronized(this) {
             if (closed) return
@@ -145,8 +150,7 @@ class WhisperLocalEngine(
         // Minta whisper_full yang sedang berjalan berhenti lebih awal walau
         // mutex sedang dipegang transcribe() (tryLock akan gagal); pembebasan
         // native tetap dilakukan transcribe/finally setelah lock dilepas.
-        val current = ctx
-        if (current != 0L) runCatching { WhisperLib.nativeAbort(current) }
+        abort()
         if (mutex.tryLock()) {
             try {
                 freeLocked()
@@ -158,8 +162,7 @@ class WhisperLocalEngine(
 
     override suspend fun closeAndJoin() {
         synchronized(this) { closed = true }
-        val current = ctx
-        if (current != 0L) runCatching { WhisperLib.nativeAbort(current) }
+        abort()
         withContext(NonCancellable) { mutex.withLock { freeLocked() } }
     }
 

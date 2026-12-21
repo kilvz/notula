@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.os.StatFs
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
@@ -131,25 +132,38 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     var pendingStart by rememberSaveable { mutableStateOf(false) }
     var pendingOverlayAutoStart by rememberSaveable { mutableStateOf(false) }
     var starting by remember { mutableStateOf(false) }
+    var lastStartAttempt by remember { mutableStateOf(0L) }
     val overlayActive by OverlayState.active.collectAsStateWithLifecycle()
     var overlayPermitted by remember { mutableStateOf(Settings.canDrawOverlays(ctx)) }
     var permTick by remember { mutableStateOf(0) }
     var lastPermRequest by remember { mutableStateOf(0L) }
     var networkTick by remember { mutableStateOf(0) }
     var autoErrorTick by remember { mutableStateOf(-1) }
+    var lastSafToastKey by remember { mutableStateOf<String?>(null) }
     DisposableEffect(ctx) {
         val cm = runCatching {
             ctx.getSystemService(android.net.ConnectivityManager::class.java)
         }.getOrNull()
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        val netLock = Any()
+        var lastUnmetered = isUnmetered(ctx)
+        fun bumpIfChanged(now: Boolean) {
+            val changed = synchronized(netLock) {
+                if (lastUnmetered == now) false else { lastUnmetered = now; true }
+            }
+            if (changed) handler.post { networkTick++ }
+        }
         val cb = object : android.net.ConnectivityManager.NetworkCallback() {
-            private fun bump() { handler.post { networkTick++ } }
-            override fun onAvailable(network: android.net.Network) = bump()
             override fun onCapabilitiesChanged(
                 network: android.net.Network,
                 caps: android.net.NetworkCapabilities
-            ) = bump()
-            override fun onLost(network: android.net.Network) = bump()
+            ) {
+                bumpIfChanged(
+                    caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                )
+            }
+            override fun onLost(network: android.net.Network) = bumpIfChanged(false)
         }
         if (cm != null) runCatching { cm.registerDefaultNetworkCallback(cb) }
         onDispose {
@@ -310,6 +324,9 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         if (localCount > 0 || modelProgress.active || qwenProgress.active ||
             speakerProgress.active || denoiseProgress.active
         ) return@LaunchedEffect
+        if (SystemClock.elapsedRealtime() < id.notula.app.stt.ModelManager.manualStartGuardUntil) {
+            return@LaunchedEffect
+        }
         // Adopsi model yang sudah ada di folder pilihan sebelum memutuskan
         // untuk mengunduh (mis. setelah reinstall atau setelah folder dipilih).
         if (id.notula.app.core.ModelPaths.isSafMode()) {
@@ -319,8 +336,14 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             }
             if (!accessOk) {
                 // Izin folder hilang: jangan unduh diam-diam ke internal.
-                toast(UiStrings.s081)
+                val key = prefs.storageTreeUri
+                if (lastSafToastKey != key) {
+                    lastSafToastKey = key
+                    toast(UiStrings.s081)
+                }
                 return@LaunchedEffect
+            } else {
+                lastSafToastKey = null
             }
         }
         val targetId = withContext(Dispatchers.IO) {
@@ -464,7 +487,10 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         val micOk = grants[Manifest.permission.RECORD_AUDIO] == true ||
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
-        if (micOk) launchCapture()
+        if (micOk) {
+            FileJob.clear()
+            launchCapture()
+        }
         else if (isPermPermanentlyDenied(Manifest.permission.RECORD_AUDIO)) {
             toast(UiText.permissionOpenSettings)
             openAppSettings()
@@ -472,7 +498,9 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     }
 
     fun start() {
-        if (starting) return
+        val now = SystemClock.elapsedRealtime()
+        if (starting || now - lastStartAttempt < 1500L) return
+        lastStartAttempt = now
         if (customModelImporting.get()) {
             toast(UiText.busyWaiting)
             return
@@ -486,8 +514,8 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             return
         }
         starting = true
-        val prefsSnapshot = prefs
-        FileJob.clear()
+        runCatching { History.prefs.retryKeysIfNeeded() }
+        val prefsSnapshot = History.prefs.prefs
         scope.launch {
             try {
                 // Fallback: online → lokal → Android built-in. Hanya berhenti bila
@@ -505,21 +533,9 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                         !id.notula.app.core.ModelPaths.hasPublicAccess()
                     if (missingStorageAccess) {
+                        // Arahkan ke Settings; jangan paksa keluar aplikasi saat
+                        // model memang belum diunduh / izin sengaja ditolak.
                         toast(UiText.storageAccessNeeded)
-                        runCatching {
-                            ctx.startActivity(
-                                Intent(
-                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                    Uri.parse("package:" + ctx.packageName)
-                                )
-                            )
-                        }.onFailure {
-                            runCatching {
-                                ctx.startActivity(
-                                    Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                                )
-                            }
-                        }
                     } else toast(
                         choice.message ?: when (prefsSnapshot.engine) {
                             Engine.LOCAL -> UiStrings.s323
@@ -566,6 +582,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                     toAsk += Manifest.permission.POST_NOTIFICATIONS
                 }
                 if (toAsk.isEmpty()) {
+                    FileJob.clear()
                     launchCapture()
                 } else {
                     markPermRequested(toAsk)
@@ -674,7 +691,11 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                                 } ?: -1L
                             }.getOrDefault(-1L)
                             val free = StatFs(dir.absolutePath).availableBytes
-                            if (sourceSize > 0 && free < sourceSize) {
+                            val reserve = 16L * 1024L * 1024L
+                            val maxBytes = minOf(4L * 1024L * 1024L * 1024L, free - reserve)
+                            if (free <= reserve + 1_000_000L ||
+                                (sourceSize > 0 && sourceSize > maxBytes)
+                            ) {
                                 error(
                                     if (UiStrings.isEnglish) "Not enough free storage for this model"
                                     else "Ruang penyimpanan tidak cukup untuk model ini"
@@ -708,7 +729,27 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                                 }
                                 tmp.outputStream().use { out ->
                                     out.write(header)
-                                    stream.copyTo(out, 256 * 1024)
+                                    val buf = ByteArray(256 * 1024)
+                                    var total = 4L
+                                    var zeroReads2 = 0
+                                    while (true) {
+                                        val n = stream.read(buf)
+                                        if (n < 0) break
+                                        if (n == 0) {
+                                            if (++zeroReads2 >= 100) error(UiStrings.s087)
+                                            continue
+                                        }
+                                        zeroReads2 = 0
+                                        total += n
+                                        if (total > maxBytes) {
+                                            error(
+                                                if (UiStrings.isEnglish)
+                                                    "Model file is too large to import"
+                                                else "Berkas model terlalu besar untuk diimpor"
+                                            )
+                                        }
+                                        out.write(buf, 0, n)
+                                    }
                                 }
                             }
                             if (tmp.length() < 1_000_000) error(UiStrings.s045)
@@ -730,10 +771,10 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                                     engine = Engine.LOCAL
                                 )
                             }
-                        } catch (e: Exception) {
-                            tmp.delete()
-                            if (!committed) target.delete()
-                            throw e
+                        } catch (t: Throwable) {
+                            runCatching { tmp.delete() }
+                            if (!committed) runCatching { target.delete() }
+                            throw t
                         }
                     }
                     } finally {
@@ -745,10 +786,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             }
             withContext(Dispatchers.Main) {
                 result.onSuccess { toast(UiStrings.s195) }
-                    .onFailure { e ->
-                        val detail = e.message?.takeIf { it.isNotBlank() }
-                        toast(if (detail == null) UiStrings.s087 else "${UiStrings.s087}: $detail")
-                    }
+                    .onFailure { toast(UiStrings.s087) }
             }
         }
     }

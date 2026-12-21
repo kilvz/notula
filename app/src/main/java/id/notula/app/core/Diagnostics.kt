@@ -49,7 +49,9 @@ object Diagnostics {
             if (!crashLog.isNullOrBlank()) {
                 appendLine()
                 appendLine(UiText.diagLastException)
-                appendLine(crashLog.take(6000))
+                val shown = if (crashLog.length <= 6000) crashLog
+                else crashLog.take(3500) + "\n…[truncated]…\n" + crashLog.takeLast(2400)
+                appendLine(shown)
             }
         }
     }
@@ -71,8 +73,13 @@ object Diagnostics {
                 runCatching {
                     mine.traceInputStream?.bufferedReader()?.use { r ->
                         val buf = CharArray(8192)
-                        val n = r.read(buf)
-                        if (n > 0) String(buf, 0, n) else ""
+                        var total = 0
+                        while (total < buf.size) {
+                            val n = r.read(buf, total, buf.size - total)
+                            if (n <= 0) break
+                            total += n
+                        }
+                        if (total > 0) String(buf, 0, total) else ""
                     } ?: ""
                 }.getOrNull().orEmpty()
             )
@@ -95,18 +102,23 @@ object Diagnostics {
 
     private val secretRegexes = listOf(
         Regex("""(?i)((?:Bearer|Token)\s+)[A-Za-z0-9._~+/=-]{8,}"""),
-        Regex("""(?i)((?:x-goog-api-key|xi-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|authorization)\s*[=:]\s*)[^\s&,"']{6,}"""),
+        Regex("""(?i)["']?(?:x-goog-api-key|xi-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|authorization)["']?\s*[=:]\s*["']?([^\s&,"'\}]{6,})"""),
         Regex("""\b(sk[-_][A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{10,}|gsk_[A-Za-z0-9_-]{8,}|xai-[A-Za-z0-9_-]{8,})""")
     )
 
-    private fun redactSecrets(text: String): String {
+    internal fun redactSecrets(text: String): String {
         var out = text
         out = secretRegexes[0].replace(out) { "${it.groupValues[1]}[redacted]" }
-        out = secretRegexes[1].replace(out) { "${it.groupValues[1]}[redacted]" }
+        out = secretRegexes[1].replace(out) { m ->
+            val v = m.groupValues[1]
+            val idx = m.value.lastIndexOf(v)
+            if (idx >= 0) m.value.substring(0, idx) + "[redacted]" else "[redacted]"
+        }
         out = secretRegexes[2].replace(out, "[redacted]")
         return out
     }
 
+    @Synchronized
     fun writeCrash(context: Context, t: Throwable) {
         runCatching {
             val text = buildString {
@@ -117,10 +129,17 @@ object Diagnostics {
             val safe = redactSecrets(text)
             val clipped = if (safe.length <= 20000) safe
                 else safe.take(14000) + "\n…[truncated]…\n" + safe.takeLast(5500)
-            crashFile(context).writeText(clipped)
+            val file = crashFile(context)
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(clipped)
+            if (!tmp.renameTo(file)) {
+                runCatching { file.delete() }
+                if (!tmp.renameTo(file)) runCatching { tmp.delete() }
+            }
         }
     }
 
+    @Synchronized
     private fun readCrashLog(context: Context): String? {
         val f = crashFile(context)
         if (!f.exists()) return null
@@ -131,7 +150,12 @@ object Diagnostics {
             runCatching { f.delete() }
             return null
         }
-        return runCatching { f.readText() }.getOrNull()
+        return runCatching {
+            val max = 64 * 1024
+            val bytes = ByteArray(max)
+            val n = java.io.FileInputStream(f).use { it.read(bytes) }
+            if (n > 0) String(bytes, 0, n, Charsets.UTF_8) else ""
+        }.getOrNull()
     }
 
     private fun stamp(ms: Long): String =

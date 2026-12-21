@@ -47,6 +47,9 @@ class DownloadService : Service() {
         private const val EXTRA_MANUAL = "manual"
         private const val KIND_WHISPER = "whisper"
         private const val KIND_QWEN = "qwen"
+        /** Job unduhan terakhir (termasuk yang baru dibatalkan) untuk di-join
+         *  sebelum unduhan baru masuk SessionGuard; mencegah busy palsu. */
+        @Volatile private var previousJob: Job? = null
 
         fun startWhisper(context: Context, id: String, manual: Boolean = false): Boolean {
             val i = Intent(context, DownloadService::class.java).apply {
@@ -180,7 +183,11 @@ class DownloadService : Service() {
             generation++
             val gen = generation
             val kind = reqKind
-            job = scope.launch {
+            val prevJob = previousJob
+            val started = scope.launch {
+                // Tunggu job lama (biasanya baru dibatalkan) benar-benar selesai
+                // melepas SessionGuard/file sebelum mulai unduhan baru.
+                if (prevJob != null && prevJob !== job) runCatching { prevJob.join() }
                 val ticker = launch {
                     while (isActive && generation == gen) {
                         val q = QwenManager.progress.value
@@ -237,6 +244,8 @@ class DownloadService : Service() {
                     stopSelf(latestStartId)
                 }
             }
+            job = started
+            previousJob = started
         }
         return START_NOT_STICKY
     }

@@ -65,10 +65,10 @@ object ModelManager {
      * Hash penuh tidak dihitung di sini karena dipanggil dari komposisi UI;
      * verifikasi SHA-256 dilakukan di downloadNow()/verify()/openNative().
      */
-    fun isInstalled(ctx: Context, id: String): Boolean {
+    fun isInstalled(ctx: Context, id: String, ignoreCorrupt: Boolean = false): Boolean {
         val model = LocalModels.byId(id) ?: return false
         if (model.sha256.isBlank()) return false
-        if (History.prefs.prefs.corruptModels.contains(id)) return false
+        if (!ignoreCorrupt && History.prefs.prefs.corruptModels.contains(id)) return false
         if (ModelPaths.isSafMode()) {
             val len = ModelPaths.safLength(ctx, model.file, model.bytes)
             return if (model.bytes > 0) len == model.bytes else len > 5_000_000
@@ -89,12 +89,16 @@ object ModelManager {
 
     /** Event sesaat saat permintaan unduhan ditolak karena unduhan lain aktif
      *  (jangan menimpa progres unduhan yang sedang berjalan). */
+    /** Waktu monoton hingga auto-download harus menunggu unduhan manual. */
+    @Volatile var manualStartGuardUntil = 0L
+
     val busyEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
     fun notifyBusy() {
         busyEvents.tryEmit(UiText.downloadBusy)
     }
 
     fun download(ctx: Context, id: String, manual: Boolean = false) {
+        if (manual) manualStartGuardUntil = android.os.SystemClock.elapsedRealtime() + 5_000L
         if (!DownloadService.startWhisper(ctx, id, manual)) {
             _progress.value = Progress(
                 active = false, modelId = id, manual = manual,
@@ -283,11 +287,16 @@ object ModelManager {
                 if (hash == null) error(UiText.downloadFailed)
                 if (!hash.equals(model.sha256, ignoreCase = true)) {
                     runCatching { part.delete() }
-                    History.prefs.update {
-                        it.copy(
-                            corruptModels = it.corruptModels + id,
-                            verifiedModels = it.verifiedModels - id
-                        )
+                    // Hanya tandai korup bila berkas target memang ada; hasil
+                    // unduhan baru yang gagal checksum tidak perlu memblokir
+                    // penempatan manual model yang valid.
+                    if (target.isFile) {
+                        History.prefs.update {
+                            it.copy(
+                                corruptModels = it.corruptModels + id,
+                                verifiedModels = it.verifiedModels - id
+                            )
+                        }
                     }
                     error(UiText.checksumMismatch)
                 }
@@ -390,7 +399,9 @@ object ModelManager {
 
     /** Periksa semua model Whisper yang terpasang. */
     suspend fun verifyInstalled(ctx: Context): String {
-        val installed = LocalModels.ALL.filter { isInstalled(ctx, it.id) }
+        // Ikut sertakan model yang ditandai korup agar bisa dipulihkan bila
+        // berkasnya sudah diperbaiki/diganti pengguna.
+        val installed = LocalModels.ALL.filter { isInstalled(ctx, it.id, ignoreCorrupt = true) }
         if (installed.isEmpty()) return UiText.noModelsInstalled
         var ok = 0
         var bad = 0
@@ -410,10 +421,10 @@ object ModelManager {
         }
     }
 
-    suspend fun delete(ctx: Context, id: String, alreadyGuarded: Boolean = false) =
+    suspend fun delete(ctx: Context, id: String, alreadyGuarded: Boolean = false): Boolean =
         withContext(Dispatchers.IO) {
             // Jangan hapus berkas model saat sesi memakainya (crash native).
-            if (!alreadyGuarded && !SessionGuard.tryEnterLocal()) return@withContext
+            if (!alreadyGuarded && !SessionGuard.tryEnterLocal()) return@withContext false
             try {
                 val appCtx = ctx.applicationContext
                 // Hanya batalkan unduhan bila yang aktif adalah model ini.
@@ -425,6 +436,7 @@ object ModelManager {
                         deleteLocked(appCtx, id)
                     }
                 }
+                true
             } finally {
                 if (!alreadyGuarded) SessionGuard.exitLocal()
             }

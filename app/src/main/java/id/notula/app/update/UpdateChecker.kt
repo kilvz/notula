@@ -19,6 +19,7 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class UpdateInfo(
     val version: String,
@@ -48,21 +49,31 @@ object UpdateChecker {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
+        .followSslRedirects(false)
         .build()
 
     private val repoPath = "/" +
         BuildConfig.GITHUB_OWNER.lowercase(Locale.ROOT) + "/" +
         BuildConfig.GITHUB_REPO.lowercase(Locale.ROOT) + "/"
+    private val checkGuard = AtomicBoolean(false)
 
-    /** Hanya izinkan URL https ke host GitHub resmi (dan repo resmi di github.com/raw). */
+    /** Hanya izinkan URL https port 443 ke host GitHub resmi (dan repo resmi di github.com/raw). */
     fun isSafeUrl(url: String?): Boolean {
         val u = url?.trim().orEmpty().toHttpUrlOrNull() ?: return false
-        if (u.scheme != "https") return false
+        if (u.scheme != "https" || u.port != 443) return false
         if (u.username.isNotEmpty() || u.password.isNotEmpty()) return false
         val host = u.host.lowercase(Locale.ROOT)
         if (!ALLOWED_HOSTS.contains(host)) return false
-        if (host == "github.com" || host == "raw.githubusercontent.com") {
-            return u.encodedPath.lowercase(Locale.ROOT).startsWith(repoPath)
+        val enc = u.encodedPath.lowercase(Locale.ROOT)
+        if ("%2e" in enc || "%2f" in enc || "%5c" in enc || "\\" in enc || ".." in enc) {
+            return false
+        }
+        if (host == "github.com") {
+            val rest = enc.removePrefix(repoPath)
+            return enc.startsWith(repoPath) && rest.startsWith("releases/")
+        }
+        if (host == "raw.githubusercontent.com") {
+            return enc.startsWith(repoPath)
         }
         return true
     }
@@ -88,25 +99,33 @@ object UpdateChecker {
     }
 
     suspend fun check(currentVersion: String): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
+        // Hanya satu pengecekan berjalan; panggilan kedua memakai hasil yang ada.
+        if (!checkGuard.compareAndSet(false, true)) {
+            return@withContext Result.success(UpdateState.available.value)
+        }
+        UpdateState.checking.value = true
+        UpdateState.message.value = null
         try {
-            runCatching {
-                checkInner(currentVersion)
-            }.onFailure { e ->
-                if (e is CancellationException) throw e
-                UpdateState.message.value = e.message ?: UiText.updateCheckFailed
-            }.also {
-                UpdateState.checking.value = false
-            }
+            Result.success(checkInner(currentVersion))
         } catch (e: CancellationException) {
-            UpdateState.checking.value = false
             throw e
+        } catch (t: Throwable) {
+            UpdateState.message.value = t.message ?: UiText.updateCheckFailed
+            Result.failure(t)
+        } finally {
+            UpdateState.checking.value = false
+            checkGuard.set(false)
         }
     }
 
     private suspend fun checkInner(currentVersion: String): UpdateInfo? {
-            UpdateState.checking.value = true
-            UpdateState.message.value = null
-            val url = "https://api.github.com/repos/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest"
+            val url = "https://api.github.com".toHttpUrlOrNull()!!.newBuilder()
+                .addPathSegment("repos")
+                .addPathSegment(BuildConfig.GITHUB_OWNER)
+                .addPathSegment(BuildConfig.GITHUB_REPO)
+                .addPathSegment("releases")
+                .addPathSegment("latest")
+                .build()
             val req = Request.Builder()
                 .url(url)
                 .header("Accept", "application/vnd.github+json")
@@ -140,6 +159,8 @@ object UpdateChecker {
                         val candidate = a.optString("browser_download_url")
                         if (!isSafeUrl(candidate)) continue
                         val lower = name.lowercase(Locale.ROOT)
+                        // Lewati artefak non-rilis / varian yang salah.
+                        if ("play" in lower || "debug" in lower || "unsigned" in lower) continue
                         // Cocokkan token ABI berbatas delimiter (x86 tidak
                         // boleh cocok dengan x86_64). ABI yang tidak didukung
                         // mendapat skor 0 dan tidak pernah dipilih.
@@ -174,30 +195,63 @@ object UpdateChecker {
             }
     }
 
+    private data class Ver(val core: List<Long>, val pre: List<String>?)
+
     fun isNewer(latest: String, current: String): Boolean {
         if (latest.isBlank()) return false
-        val a = parseVersion(latest)
-        val b = parseVersion(current)
-        for (i in 0 until maxOf(a.size, b.size)) {
-            val x = a.getOrElse(i) { 0 }
-            val y = b.getOrElse(i) { 0 }
+        val a = parseVer(latest)
+        val b = parseVer(current)
+        for (i in 0 until maxOf(a.core.size, b.core.size)) {
+            val x = a.core.getOrElse(i) { 0L }
+            val y = b.core.getOrElse(i) { 0L }
             if (x != y) return x > y
         }
-        // Versi inti sama: rilis stabil lebih baru daripada pre-release.
-        return !isPrerelease(latest) && isPrerelease(current)
+        val ap = a.pre
+        val bp = b.pre
+        // Versi inti sama: stabil > pre-release; pre-release dibanding semver.
+        if (ap == null && bp == null) return false
+        if (ap == null) return true
+        if (bp == null) return false
+        return comparePre(ap, bp) > 0
     }
 
-    private fun isPrerelease(v: String): Boolean =
-        v.trim().substringBefore('+').contains('-')
+    private fun parseVer(v: String): Ver {
+        val s = v.trim()
+        val m = Regex("""\d+(?:\.\d+)*""").find(s)
+        val core = m?.value?.split('.')?.map { it.toLongOrNull() ?: Long.MAX_VALUE }
+            ?: listOf(0L)
+        val rest = if (m != null) s.substring(m.range.last + 1) else ""
+        val preRaw = rest.substringBefore('+')
+            .takeIf { it.startsWith("-") }?.drop(1)?.takeIf { it.isNotBlank() }
+        val pre = preRaw?.split('.', '-')?.map { it.lowercase(Locale.ROOT) }
+        return Ver(core, pre)
+    }
 
-    /** "1.58-beta1" / "v1.58.2+abc" -> [1, 58] / [1, 58, 2]. */
-    private fun parseVersion(v: String): List<Int> {
-        val core = v.trim()
-            .removePrefix("v").removePrefix("V")
-            .substringBefore('-')
-            .substringBefore('+')
-        return core.split('.').map { part ->
-            part.takeWhile { it.isDigit() }.toIntOrNull() ?: 0
+    private fun comparePre(a: List<String>, b: List<String>): Int {
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrNull(i) ?: return -1
+            val y = b.getOrNull(i) ?: return 1
+            val c = comparePreToken(x, y)
+            if (c != 0) return c
         }
+        return 0
+    }
+
+    /** Bandingkan token prerelease: angka vs angka numerik (beta10 > beta2). */
+    private fun comparePreToken(a: String, b: String): Int {
+        val xa = Regex("""\d+|\D+""").findAll(a).map { it.value }.toList()
+        val xb = Regex("""\d+|\D+""").findAll(b).map { it.value }.toList()
+        for (i in 0 until maxOf(xa.size, xb.size)) {
+            val x = xa.getOrNull(i) ?: return -1
+            val y = xb.getOrNull(i) ?: return 1
+            val xn = x.toLongOrNull()
+            val yn = y.toLongOrNull()
+            if (xn != null && yn != null) {
+                if (xn != yn) return if (xn > yn) 1 else -1
+            } else if (xn != null) return -1
+            else if (yn != null) return 1
+            else if (x != y) return if (x > y) 1 else -1
+        }
+        return 0
     }
 }

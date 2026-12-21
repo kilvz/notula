@@ -56,6 +56,10 @@ import id.notula.app.ui.theme.VioletSoft
  * autocorrect/saran, dan hanya menyimpan (enkripsi keystore) saat fokus
  * lepas / field ditutup, bukan tiap ketukan huruf di main thread.
  */
+private val KEY_COMMIT_LOCKS = java.util.concurrent.ConcurrentHashMap<Engine, Mutex>()
+private val KEY_COMMIT_SEQS = java.util.concurrent.ConcurrentHashMap<Engine, java.util.concurrent.atomic.AtomicLong>()
+private val KEY_COMMITTED_SEQS = java.util.concurrent.ConcurrentHashMap<Engine, java.util.concurrent.atomic.AtomicLong>()
+
 @Composable
 fun ApiKeyField(
     engine: Engine,
@@ -71,9 +75,13 @@ fun ApiKeyField(
     val textState = remember(engine) { mutableStateOf(prefs.keyOf(engine)) }
     var visible by remember(engine) { mutableStateOf(false) }
     var focused by remember(engine) { mutableStateOf(false) }
-    val commitMutex = remember(engine) { Mutex() }
-    val commitSeq = remember(engine) { java.util.concurrent.atomic.AtomicLong(0) }
-    val committedSeq = remember(engine) { java.util.concurrent.atomic.AtomicLong(0) }
+    val commitMutex = KEY_COMMIT_LOCKS.computeIfAbsent(engine) { Mutex() }
+    val commitSeq = KEY_COMMIT_SEQS.computeIfAbsent(engine) {
+        java.util.concurrent.atomic.AtomicLong(0)
+    }
+    val committedSeq = KEY_COMMITTED_SEQS.computeIfAbsent(engine) {
+        java.util.concurrent.atomic.AtomicLong(0)
+    }
 
     fun commit(raw: String = textState.value) {
         val target = engine

@@ -15,6 +15,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -365,7 +366,9 @@ fun ModeChips(selected: CaptureMode, enabled: Boolean = true, onSelect: (Capture
                         RoundedCornerShape(13.dp)
                     )
                     .heightIn(min = 48.dp)
-                    .clickable(enabled = enabled, role = Role.Button) { onSelect(mode) }
+                    .selectable(selected = active, enabled = enabled, role = Role.RadioButton) {
+                        onSelect(mode)
+                    }
                     .padding(vertical = 9.dp),
                 contentAlignment = Alignment.Center
             ) {

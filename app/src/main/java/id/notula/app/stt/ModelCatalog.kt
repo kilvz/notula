@@ -165,14 +165,12 @@ object ModelCatalog {
 
     private fun elevenModels(): List<ApiModel> = listOf(
         ApiModel("scribe_v3", recommended = true, note = UiText.noteScribeV3),
-        ApiModel("scribe_v3_live", note = UiText.noteRealtimeAudio),
         ApiModel("scribe_v2", note = UiText.notePrevGen)
     )
 
     fun fallback(engine: Engine): List<ApiModel> = when (engine) {
         Engine.OPENAI -> listOf(
             ApiModel("gpt-transcribe", recommended = true, note = UiText.noteLatestPrice),
-            ApiModel("gpt-live-transcribe", note = UiText.noteRealtimeStream),
             ApiModel("gpt-4o-transcribe", note = UiText.noteGen2025),
             ApiModel("gpt-4o-mini-transcribe", note = UiText.noteCheaper)
         )

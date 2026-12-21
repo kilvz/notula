@@ -669,14 +669,15 @@ object QwenManager {
         }
     }
 
-    suspend fun delete(context: Context) = withContext(Dispatchers.IO) {
-        if (!SessionGuard.tryEnterLocal()) return@withContext
+    suspend fun delete(context: Context): Boolean = withContext(Dispatchers.IO) {
+        if (!SessionGuard.tryEnterLocal()) return@withContext false
         try {
             val appCtx = context.applicationContext
             // Unduhan/verifikasi sedang berjalan: batalkan, lalu hapus
             // setelah mutex bebas agar tidak balapan dengan penulis berkas.
             if (_progress.value.active) cancel()
             downloadMutex.withLock { deleteLocked(appCtx) }
+            true
         } finally {
             SessionGuard.exitLocal()
         }

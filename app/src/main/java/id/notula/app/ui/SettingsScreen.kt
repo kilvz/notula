@@ -749,7 +749,9 @@ fun SettingsScreen(
                 val storageOk by produceState(
                     initialValue = false, permRev, permTick
                 ) {
-                    value = withContext(Dispatchers.IO) { ModelPaths.isPublicActive() }
+                    value = if (!BuildConfig.PLAY &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ) withContext(Dispatchers.IO) { ModelPaths.isPublicActive() } else false
                 }
                 val usageOk = remember(permRev, permTick) { UsageTracker.hasAccess(ctx) }
 
@@ -1170,7 +1172,7 @@ fun SettingsScreen(
                     Column(Modifier.weight(1f)) {
                         Text(UiStrings.s015, color = TextHigh, fontSize = 12.5.sp)
                         Text(
-                            "${Fonts.choices.firstOrNull { it.id == prefs.overlayFontId }?.title ?: "Inter"} · " +
+                            "${Fonts.titleOf(prefs.overlayFontId)} · " +
                                 "${prefs.overlayFontSize.roundToInt()} sp · " +
                                 UiText.overlayLines(prefs.overlayLines),
                             color = TextLow, fontSize = 10.5.sp
@@ -1201,7 +1203,7 @@ fun SettingsScreen(
                     Column(Modifier.weight(1f)) {
                         Text(UiStrings.s130, color = TextHigh, fontSize = 13.sp)
                         Text(
-                            Fonts.choices.firstOrNull { it.id == prefs.fontId }?.title ?: "Inter",
+                            Fonts.titleOf(prefs.fontId),
                             color = TextLow, fontSize = 11.sp
                         )
                     }
@@ -1570,11 +1572,19 @@ fun SettingsScreen(
                         confirmReset = false
                         scope.launch {
                             withContext(kotlinx.coroutines.NonCancellable) {
+                                if (id.notula.app.core.SessionGuard.isBusy()) {
+                                    Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+                                    return@withContext
+                                }
                                 // Hanya hapus riwayat transkrip; JANGAN sentuh
                                 // API key, pengaturan mesin/model, atau onboarding.
-                                withContext(Dispatchers.IO) { History.store.clearAllSync() }
-                                SessionBus.clearLines()
-                                id.notula.app.stt.FileJob.clear()
+                                val ok = withContext(Dispatchers.IO) { History.store.clearAllSync() }
+                                if (ok) {
+                                    SessionBus.clearLines()
+                                    id.notula.app.stt.FileJob.clear()
+                                } else {
+                                    Toast.makeText(ctx, UiText.historySaveFailed, Toast.LENGTH_SHORT).show()
+                                }
                             }
                         }
                     }

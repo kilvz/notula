@@ -101,7 +101,9 @@ object DeviceDetect {
 
     private fun readMaxFreqMhz(cores: Int): Int {
         var maxKhz = 0
-        for (i in 0 until cores.coerceAtMost(16)) {
+        // Pindai semua kemungkinan CPU (big.LITTLE bisa punya core offline
+        // atau prime core di indeks > availableProcessors saat startup).
+        for (i in 0 until 16) {
             val f = File("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq")
             val v = runCatching { f.readText().trim().toInt() }.getOrNull() ?: continue
             if (v > maxKhz) maxKhz = v
@@ -115,7 +117,7 @@ object DeviceDetect {
 
     private fun readCpuFeatures(): String = runCatching {
         File("/proc/cpuinfo").useLines { lines ->
-            lines.firstOrNull { it.startsWith("Features", true) } ?: ""
+            lines.filter { it.startsWith("Features", true) }.joinToString(" ")
         }
     }.getOrDefault("").lowercase(Locale.ROOT)
 

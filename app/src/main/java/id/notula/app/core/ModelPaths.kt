@@ -337,12 +337,15 @@ object ModelPaths {
                 var ambiguous = false
                 for (doc in docs) {
                     val len = documentSize(context, doc)
-                    if (len <= 0) continue
-                    if (model.bytes > 0 && len != model.bytes) {
+                    if (len > 0 && model.bytes > 0 && len != model.bytes) {
                         corruptOne = true
                         continue
                     }
                     if (model.sha256.isBlank()) {
+                        if (len <= 0) {
+                            ambiguous = true
+                            continue
+                        }
                         verifiedOne = true
                         break
                     }
@@ -680,7 +683,10 @@ object ModelPaths {
             if (wantSize > 0L && source.length() != wantSize) return null
             val dir = staged.parentFile ?: internalRoot(context)
             dir.mkdirs()
-            if (wantSize > 0L && dir.exists() && dir.usableSpace < wantSize) return null
+            if (wantSize > 0L && dir.exists() && dir.usableSpace < wantSize) {
+                val needMb = (wantSize + 1048575L) / 1048576L
+                throw IOException(UiText.stagingSpaceShort(needMb))
+            }
             val tmp = File(staged.absolutePath + ".tmp-" + System.nanoTime())
             val copied = runCatching {
                 source.inputStream().use { inp ->
@@ -723,16 +729,24 @@ object ModelPaths {
         // sebelum berkas diserahkan ke parser native. Penyimpanan bersama
         // disalin dulu ke staging internal agar tidak ada jendela TOCTOU.
         val internalBase = internalRoot(context).absolutePath + File.separator
-        for (candidate in candidates(context).asSequence()
+        // Coba salinan internal lebih dulu: bila staging terverifikasi sudah
+        // ada, tidak perlu membaca/menghitung hash ulang file di penyimpanan
+        // bersama (bisa >1 GB) pada setiap sesi.
+        val ordered = candidates(context).asSequence()
             .map { File(it, relative) }
             .filter { it.isFile && it.canRead() }
-        ) {
+            .sortedBy { if (it.absolutePath.startsWith(internalBase)) 0 else 1 }
+        for (candidate in ordered) {
             if (wantSize > 0 && candidate.length() != wantSize) continue
             val trustedInternal = candidate.absolutePath.startsWith(internalBase)
-            // Penyimpanan bersama (publik/kartu SD) bisa diubah aplikasi
-            // lain dengan ukuran+mtime sama; selalu hash ulang tanpa cache.
-            if (!fileMatchesSha(candidate, sha, useCache = trustedInternal)) continue
-            if (trustedInternal) return NativeHandle(candidate.absolutePath)
+            if (trustedInternal) {
+                if (fileMatchesSha(candidate, sha, useCache = true)) {
+                    return NativeHandle(candidate.absolutePath)
+                }
+                continue
+            }
+            // verifiedPrivateCopy menyalin + menghitung SHA-256 sekali jalan;
+            // salinan private itulah yang diserahkan ke native (anti-TOCTOU).
             val staged = verifiedPrivateCopy(context, relative, candidate, sha, wantSize)
                 ?: continue
             return NativeHandle(staged.absolutePath)

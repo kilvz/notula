@@ -1,7 +1,9 @@
 package id.notula.app.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LangCodesTest {
@@ -54,5 +56,32 @@ class LangCodesTest {
         assertEquals("ms-MY", LangCodes.androidLocaleTag("ms"))
         assertEquals("jv-ID", LangCodes.androidLocaleTag("Javanese"))
         assertEquals("fil-PH", LangCodes.androidLocaleTag("fil"))
+        assertEquals("zh-CN", LangCodes.androidLocaleTag("zh"))
+        assertEquals("ar-SA", LangCodes.androidLocaleTag("ar"))
+        assertEquals("ja-JP", LangCodes.androidLocaleTag("ja"))
+        assertEquals("ko-KR", LangCodes.androidLocaleTag("ko"))
+        assertEquals("su-ID", LangCodes.androidLocaleTag("su"))
+        assertEquals("id-ID", LangCodes.androidLocaleTag("in"))
+        assertEquals("id-ID", LangCodes.androidLocaleTag("ind"))
+        assertEquals("en-US", LangCodes.androidLocaleTag("en_US"))
+        assertTrue(LangCodes.androidLocaleTag("same").isNotBlank())
+    }
+    @Test fun extra_edge_cases() {
+        assertNull(LangCodes.qwenName(""))
+        assertNull(LangCodes.qwenName(null))
+        assertEquals("Malay", LangCodes.qwenName("ms"))
+        assertEquals("Sundanese", LangCodes.qwenName("su"))
+        assertEquals("Filipino", LangCodes.qwenName("fil"))
+        assertNull(LangCodes.cloudCode("same"))
+        assertNull(LangCodes.cloudCode(""))
+        assertNull(LangCodes.cloudCode(null))
+        assertEquals("id", LangCodes.cloudCode("in"))
+        assertEquals("en", LangCodes.cloudCode("en_US"))
+        assertNull(LangCodes.cloudCode("not a language"))
+        assertTrue(LangCodes.isAuto(null))
+        assertTrue(LangCodes.isAuto(""))
+        assertTrue(LangCodes.isAuto(" auto "))
+        assertTrue(LangCodes.isAuto("same"))
+        assertFalse(LangCodes.isAuto("ID"))
     }
 }

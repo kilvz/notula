@@ -70,6 +70,8 @@ import id.notula.app.ui.theme.TextMid
 import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
 import id.notula.app.util.Fmt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -146,6 +148,7 @@ fun HistoryScreen(onBack: () -> Unit) {
         SessionDetail(
             session = session,
             onDismiss = { selectedId = null },
+            scope = deleteScope,
             onUpdated = { },
             onDelete = { id ->
                 // NonCancellable: delete tetap selesai walau sheet/layar ditutup.
@@ -159,6 +162,12 @@ fun HistoryScreen(onBack: () -> Unit) {
             }
         )
     }
+}
+
+private fun safeTake(text: String, max: Int): String {
+    if (text.length <= max) return text
+    val end = if (max > 0 && Character.isHighSurrogate(text[max - 1])) max - 1 else max
+    return text.take(end)
 }
 
 @Composable
@@ -203,13 +212,13 @@ private fun SessionCard(session: Session, onClick: () -> Unit) {
 private fun SessionDetail(
     session: Session,
     onDismiss: () -> Unit,
+    scope: CoroutineScope,
     onUpdated: (Session) -> Unit = {},
     onDelete: (String) -> Unit = {}
 ) {
     val prefs by History.prefs.state.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var renameLine by remember { mutableStateOf<TranscriptLine?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -230,54 +239,58 @@ private fun SessionDetail(
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ActionPill(UiStrings.s256, Icons.Rounded.ContentCopy, VioletSoft) {
-                    val full = session.plainText
-                    val clipped = full.length > 100_000
-                    val text = if (clipped) full.take(100_000) + "\u2026" else full
-                    runCatching { clipboard.setText(AnnotatedString(text)) }
-                        .onSuccess {
-                            if (Build.VERSION.SDK_INT < 33 || clipped) {
-                                val msg = if (clipped) {
-                                    if (UiStrings.isEnglish) "Copied (truncated)" else "Disalin (dipotong)"
-                                } else {
-                                    if (UiStrings.isEnglish) "Copied" else "Disalin"
+                    scope.launch {
+                        val full = withContext(Dispatchers.Default) { session.plainText }
+                        val clipped = full.length > 100_000
+                        val text = if (clipped) safeTake(full, 100_000) + "\u2026" else full
+                        runCatching { clipboard.setText(AnnotatedString(text)) }
+                            .onSuccess {
+                                if (Build.VERSION.SDK_INT < 33 || clipped) {
+                                    val msg = if (clipped) {
+                                        if (UiStrings.isEnglish) "Copied (truncated)" else "Disalin (dipotong)"
+                                    } else {
+                                        if (UiStrings.isEnglish) "Copied" else "Disalin"
+                                    }
+                                    Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
                                 }
-                                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
                             }
-                        }
-                        .onFailure {
-                            Toast.makeText(ctx, if (UiStrings.isEnglish) "Copy failed" else "Gagal menyalin", Toast.LENGTH_SHORT).show()
-                        }
+                            .onFailure {
+                                Toast.makeText(ctx, if (UiStrings.isEnglish) "Copy failed" else "Gagal menyalin", Toast.LENGTH_SHORT).show()
+                            }
+                    }
                 }
                 ActionPill(UiStrings.s018, Icons.Rounded.Share, Mint) {
-                    val full = session.plainText
-                    val truncated = full.length > 100_000
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, UiText.transcriptSubject(Fmt.fullStamp(session.startedAt)))
-                        // Batas aman Binder: teks sangat besar dipotong agar tidak
-                        // TransactionTooLargeException (belum ada FileProvider di app).
-                        putExtra(
-                            Intent.EXTRA_TEXT,
-                            if (truncated) full.take(100_000) + "\u2026" else full
-                        )
-                    }
-                    runCatching { ctx.startActivity(Intent.createChooser(send, UiStrings.s019)) }
-                        .onSuccess {
-                            if (truncated) {
+                    scope.launch {
+                        val full = withContext(Dispatchers.Default) { session.plainText }
+                        val truncated = full.length > 100_000
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, UiText.transcriptSubject(Fmt.fullStamp(session.startedAt)))
+                            // Batas aman Binder: teks sangat besar dipotong agar tidak
+                            // TransactionTooLargeException (belum ada FileProvider di app).
+                            putExtra(
+                                Intent.EXTRA_TEXT,
+                                if (truncated) safeTake(full, 100_000) + "\u2026" else full
+                            )
+                        }
+                        runCatching { ctx.startActivity(Intent.createChooser(send, UiStrings.s019)) }
+                            .onSuccess {
+                                if (truncated) {
+                                    Toast.makeText(
+                                        ctx,
+                                        if (UiStrings.isEnglish) "Shared (truncated)" else "Dibagikan (dipotong)",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                            .onFailure {
                                 Toast.makeText(
                                     ctx,
-                                    if (UiStrings.isEnglish) "Shared (truncated)" else "Dibagikan (dipotong)",
+                                    if (UiStrings.isEnglish) "Share failed" else "Gagal membagikan",
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
-                        }
-                        .onFailure {
-                            Toast.makeText(
-                                ctx,
-                                if (UiStrings.isEnglish) "Share failed" else "Gagal membagikan",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
+                    }
                 }
                 ActionPill(UiStrings.s099, Icons.Rounded.Delete, Coral) {
                     confirmDelete = true

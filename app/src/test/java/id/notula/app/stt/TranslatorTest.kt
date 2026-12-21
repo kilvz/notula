@@ -29,9 +29,36 @@ class TranslatorTest {
         assertNull(Translator.targetFor(p.copy(language = "auto")))
     }
 
+    @Test fun sameModeDoesNotTranslateNonLatinTargetLanguage() {
+        val arabic = Prefs(outputLanguage = "same", language = "ar", translateAlways = false)
+        assertFalse(Translator.needsTranslation("مرحبا بكم", arabic))
+        assertFalse(Translator.needsTranslation("你好世界", arabic.copy(translateAlways = true)))
+        val japanese = Prefs(outputLanguage = "same", language = "ja", translateAlways = false)
+        assertFalse(Translator.needsTranslation("こんにちは", japanese))
+    }
+
+    @Test fun explicitOutputStillTranslatesEvenIfTargetNonLatin() {
+        val p = Prefs(outputLanguage = "en", language = "auto", translateAlways = false)
+        assertTrue(Translator.needsTranslation("你好世界", p))
+    }
+
     @Test fun targetForOutputLanguage() {
         val p = Prefs(outputLanguage = "en", language = "auto")
         assertEquals("en", Translator.targetFor(p))
         assertTrue(Translator.needsTranslation("你好", p.copy(translateAlways = false)))
+        assertFalse(Translator.needsTranslation("café déjà vu", p.copy(translateAlways = false)))
+        assertFalse(Translator.needsTranslation("   ", p))
+    }
+
+    @Test fun crossScriptLanguagesDetectedWhenAlwaysOff() {
+        val p = Prefs(outputLanguage = "id", translateAlways = false)
+        assertTrue(Translator.needsTranslation("Привет мир", p))
+        assertTrue(Translator.needsTranslation("สวัสดี", p))
+        assertTrue(Translator.needsTranslation("こんにちは", p))
+        assertTrue(Translator.needsTranslation("안녕하세요", p))
+        // Output "same" tanpa bahasa audio eksplisit tidak menerjemahkan.
+        val sameAuto = Prefs(outputLanguage = "same", language = "auto", translateAlways = true)
+        assertFalse(Translator.needsTranslation("你好世界", sameAuto))
+        assertTrue(Translator.needsTranslation("你好世界", sameAuto.copy(language = "en")))
     }
 }

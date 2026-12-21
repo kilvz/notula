@@ -27,6 +27,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.WindowInsets
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -256,8 +257,26 @@ class OverlayService : Service() {
         val h = dp(44) + if (expanded) {
             (if (panelHeightPx > 0) panelHeightPx else dp(120)) + dp(6)
         } else 0
-        p.x = p.x.coerceIn(0, maxOf(0, metrics.widthPixels - w))
-        p.y = p.y.coerceIn(0, maxOf(0, metrics.heightPixels - h))
+        val safe = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val insets = wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.statusBars() or
+                    WindowInsets.Type.displayCutout() or
+                    WindowInsets.Type.navigationBars()
+            )
+            intArrayOf(insets.left, insets.top, insets.right, insets.bottom)
+        } else {
+            val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+            val top = if (resId > 0) resources.getDimensionPixelSize(resId) else dp(24)
+            intArrayOf(0, top, 0, 0)
+        }
+        p.x = p.x.coerceIn(
+            safe[0],
+            maxOf(safe[0], metrics.widthPixels - w - safe[2])
+        )
+        p.y = p.y.coerceIn(
+            safe[1],
+            maxOf(safe[1], metrics.heightPixels - h - safe[3])
+        )
     }
 
     // ------------------------------------------------------------------ build

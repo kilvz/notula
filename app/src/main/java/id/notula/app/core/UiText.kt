@@ -237,6 +237,12 @@ object UiText {
         "Google (online) sends transcript text (not audio) to Google Translate, then falls back to ML Kit if unavailable. Local model (ML Kit) runs fully on-device after a one-time model download. If Always translate is off, only non-Latin script (Chinese, Arabic, etc.) is converted to Latin letters.",
         "Google (online) mengirim teks transkrip (bukan audio) ke Google Translate, lalu fallback ke ML Kit bila gagal. Model lokal (ML Kit) berjalan sepenuhnya on-device setelah unduh model sekali. Jika Selalu terjemahkan mati, hanya aksara non-Latin (Cina, Arab, dll.) yang diubah ke huruf Latin."
     )
+    val modelNameInvalid: String get() = t(
+        "Invalid model name — check Settings.", "Nama model tidak valid — periksa Pengaturan."
+    )
+    fun geminiBlocked(reason: String): String = t(
+        "Gemini blocked the request ($reason).", "Gemini memblokir permintaan ($reason)."
+    )
     val translationUnavailable: String get() = t(
         "Translation unavailable — showing the original text.",
         "Terjemahan tidak tersedia — menampilkan teks asli."
@@ -708,8 +714,16 @@ object UiText {
         if (lines == 1) "Done · 1 line" else "Done · $lines lines",
         "Selesai · $lines baris"
     )
+    fun fileDonePartial(lines: Int, failed: Int): String = t(
+        "Partially done · $lines lines · $failed segments failed",
+        "Selesai sebagian · $lines baris · $failed segmen gagal"
+    )
 
     val notEnoughStorage: String get() = t("Not enough storage.", "Penyimpanan tidak cukup.")
+    fun stagingSpaceShort(needMb: Long): String = t(
+        "Not enough free internal storage to verify this model from shared storage (need $needMb MB). Free up space or move the model to internal storage.",
+        "Ruang internal tidak cukup untuk memverifikasi model dari penyimpanan bersama (butuh $needMb MB). Kosongkan ruang atau pindahkan model ke penyimpanan internal."
+    )
     fun notEnoughStorageMb(needMb: Long): String =
         t("Not enough storage (need $needMb MB).", "Penyimpanan tidak cukup (butuh $needMb MB).")
     fun httpDownloadFailed(code: Int): String =

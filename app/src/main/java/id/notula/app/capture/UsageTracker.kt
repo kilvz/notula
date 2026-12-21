@@ -85,6 +85,14 @@ object UsageTracker {
             Tracker.clear()
             return null
         }
+        val pm = context.getSystemService(android.os.PowerManager::class.java)
+        if (pm != null && !pm.isInteractive) {
+            // Layar mati: jangan pertahankan paket foreground terakhir.
+            lastSeenPkg.set(null)
+            cached.set(null)
+            Tracker.clear()
+            return null
+        }
         // Throttle pakai jam monoton; perubahan jam dinding mundur tidak
         // boleh membekukan deteksi.
         val elapsed = SystemClock.elapsedRealtime()

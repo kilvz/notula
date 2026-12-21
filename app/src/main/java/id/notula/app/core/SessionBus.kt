@@ -246,8 +246,14 @@ object SessionBus {
         if (clamped < oldest) return 0f
         return waveRing[(clamped % waveRing.size).toInt()]
     }
-    fun setElapsed(ms: Long) { _elapsedMs.value = ms }
-    fun setSource(app: SourceApp?) { _sourceApp.value = app }
+    fun setElapsed(ms: Long, token: Long? = null) = synchronized(startLock) {
+        if (token != null && token != sessionEpoch) return@synchronized
+        _elapsedMs.value = ms
+    }
+    fun setSource(app: SourceApp?, token: Long? = null) = synchronized(startLock) {
+        if (token != null && token != sessionEpoch) return@synchronized
+        _sourceApp.value = app
+    }
     fun setInterim(text: String, token: Long) {
         synchronized(startLock) {
             if (token == 0L || token != sessionEpoch) return

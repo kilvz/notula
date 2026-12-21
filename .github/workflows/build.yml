@@ -37,6 +37,9 @@ jobs:
       - name: Unit tests
         run: ./gradlew :app:testReleaseUnitTest
 
+      - name: Play variant unit tests & lint
+        run: ./gradlew -Pplay=true :app:testReleaseUnitTest :app:lintRelease
+
       - name: Build public APK
         run: ./gradlew :app:assembleRelease -Pabi=arm64-v8a
 
@@ -51,7 +54,7 @@ jobs:
             echo "::error::Release tag build tanpa secret CI_KEYSTORE_B64 + CI_KEYSTORE_PASSWORD. Aborting."
             exit 1
           fi
-          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -n1)
+          APK=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n1)
           if [ -z "$APK" ]; then
             echo "::error::APK release tidak ditemukan."
             exit 1

@@ -19,6 +19,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import org.json.JSONArray
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
@@ -53,10 +54,34 @@ object Translator {
     private const val CACHE_LIMIT = 6
 
     /** Klien khusus Google Translate online; timeout singkat agar UI tidak tertahan. */
-    private val googleHttp = Http.client.newBuilder()
+    private val googleHttp = Http.apiClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .build()
+
+    /** Bahasa target beraksara non-Latin: jangan "konversi" teks aslinya. */
+    private val NON_LATIN_TARGET_LANGS = setOf(
+        "ar", "zh", "ja", "ko", "ru", "hi", "th", "he", "iw", "uk", "el", "bg",
+        "sr", "fa", "ur", "bn", "ta", "te", "ml", "kn", "gu", "pa", "mr", "ne",
+        "si", "my", "km", "lo", "ka", "hy", "am", "ti", "mn", "bo", "dz", "dv",
+        "ps", "yi", "ji", "ug", "ks", "sd", "or", "as", "mai", "sat"
+    )
+
+    private fun isLatinScriptTarget(code: String?): Boolean {
+        val base = code?.trim()?.lowercase(Locale.ROOT)?.substringBefore('-') ?: return false
+        return base !in NON_LATIN_TARGET_LANGS
+    }
+
+    private fun mlkitTag(tag: String): String {
+        val v = tag.trim().lowercase(Locale.ROOT)
+        return when (v) {
+            "fil", "tl" -> "tl"
+            "in", "ind" -> "id"
+            "iw" -> "he"
+            "jw", "jv" -> "jv"
+            else -> v
+        }
+    }
 
     private val NON_LATIN = Regex(
         "[\\u0400-\\u04FF\\u4E00-\\u9FFF\\u3400-\\u4DBF\\u3040-\\u30FF\\uAC00-\\uD7AF" +
@@ -143,13 +168,16 @@ object Translator {
     fun needsTranslation(text: String, prefs: Prefs): Boolean {
         if (text.isBlank()) return false
         val nonLatin = NON_LATIN.containsMatchIn(text)
+        val target = targetFor(prefs)
+        // Konversi otomatis ke huruf Latin hanya bila target beraksara Latin.
+        val convertNonLatin = nonLatin && isLatinScriptTarget(target)
         if (prefs.outputLanguage == "same") {
-            // "Sama" tetap harus mengubah aksara non-Latin (salah deteksi
-            // Cina/Arab) menjadi huruf Latin bahasa audio yang dipilih.
-            return nonLatin && targetFor(prefs) != null
+            // "Sama" tetap mengubah salah deteksi non-Latin hanya bila bahasa
+            // audio eksplisit memakai aksara Latin (mis. Indonesia/English).
+            return convertNonLatin
         }
-        if (prefs.translateAlways) return true
-        return nonLatin
+        if (prefs.translateAlways) return target != null
+        return convertNonLatin
     }
 
     /** Kembalikan terjemahan, atau teks asli bila gagal/tidak perlu. */
@@ -159,7 +187,14 @@ object Translator {
         return withContext(Dispatchers.Default) {
             var result: String? = null
             if (prefs.translationEngine == "google") {
-                result = googleTranslate(text, target)?.takeIf { it.isNotBlank() }
+                result = try {
+                    withTimeoutOrNull(20_000) { googleTranslate(text, target) }
+                        ?.takeIf { it.isNotBlank() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    null
+                }
             }
             if (result == null) {
                 result = try {
@@ -267,7 +302,7 @@ object Translator {
         }
 
     private suspend fun translateOnDevice(text: String, targetCode: String): String? {
-        val target = TranslateLanguage.fromLanguageTag(targetCode) ?: return null
+        val target = TranslateLanguage.fromLanguageTag(mlkitTag(targetCode)) ?: return null
         // Prioritaskan aksara yang khas (kana/hangul/thai/ibrani); untuk
         // aksara bersama (Cyrillic/Arabic/Devanagari/Han) pakai ML Kit ID,
         // dengan heuristik aksara hanya sebagai cadangan bila ML Kit gagal.
@@ -283,7 +318,7 @@ object Translator {
             null
         }
         val sourceTag = scriptTag ?: detected ?: fallbackScriptLanguage(text) ?: return null
-        val source = TranslateLanguage.fromLanguageTag(sourceTag) ?: return null
+        val source = TranslateLanguage.fromLanguageTag(mlkitTag(sourceTag)) ?: return null
         if (source == target) return text
 
         val key = "$source>$target"

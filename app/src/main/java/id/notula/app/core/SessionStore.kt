@@ -128,13 +128,14 @@ class SessionStore(private val context: Context) {
         }
     }
 
-    fun clearAllSync() = synchronized(lock) {
+    fun clearAllSync(): Boolean = synchronized(lock) {
         loaded = true
         quarantinePending = false
         _sessions.value = emptyList()
-        runCatching { file.delete() }
-        runCatching { backup.delete() }
-        runCatching { tmp.delete() }
+        var ok = true
+        if (file.exists() && !runCatching { file.delete() }.getOrDefault(false)) ok = false
+        if (backup.exists() && !runCatching { backup.delete() }.getOrDefault(false)) ok = false
+        if (tmp.exists() && !runCatching { tmp.delete() }.getOrDefault(false)) ok = false
         // Hapus juga salinan karantina .corrupt-* (bisa berisi transkrip
         // plaintext lama / embedding biometrik) agar tidak tertinggal.
         runCatching {
@@ -142,10 +143,11 @@ class SessionStore(private val context: Context) {
                 if (f.name.startsWith("sessions.json.corrupt-") ||
                     f.name.startsWith("sessions.json.bak.corrupt-")
                 ) {
-                    runCatching { f.delete() }
+                    if (f.exists() && !runCatching { f.delete() }.getOrDefault(false)) ok = false
                 }
             }
         }
+        ok
     }
 
     private fun looksEncrypted(f: File): Boolean = runCatching {

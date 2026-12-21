@@ -167,6 +167,20 @@ class PrefsStore(context: Context) {
         }
     }
 
+    /**
+     * Pulihkan kunci API yang gagal didekripsi sementara saat startup
+     * (mis. Keystore IPC sedang sibuk) setelah provider kembali normal.
+     */
+    fun retryKeysIfNeeded() {
+        synchronized(writeLock) {
+            if (!keysLoadFailed) return
+            val old = retryKeysLoadLocked() ?: return
+            val cur = _state.value
+            val merged = old + cur.keys
+            if (merged != cur.keys) _state.value = cur.copy(keys = merged)
+        }
+    }
+
     fun update(block: (Prefs) -> Prefs) {
         applyUpdate(block)
     }
@@ -306,7 +320,9 @@ class PrefsStore(context: Context) {
         updateChecked { it.copy(keys = it.keys + (engine.name to key.trim())) }
     fun setModel(engine: Engine, model: String) = update { it.copy(models = it.models + (engine.name to model.trim())) }
 
-    fun isConfigured(engine: Engine): Boolean = when {
+    fun isConfigured(engine: Engine): Boolean {
+        retryKeysIfNeeded()
+        return when {
         engine == Engine.LOCAL -> modelPath(engine) != null
         engine == Engine.QWEN -> QwenManager.isInstalled(AppCtx.get())
         engine == Engine.ANDROID -> EngineResolver.isAndroidOnDeviceAvailable(AppCtx.get())
@@ -314,6 +330,7 @@ class PrefsStore(context: Context) {
             id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl) &&
                 prefs.keyOf(engine).isNotBlank()
         else -> prefs.keyOf(engine).isNotBlank()
+        }
     }
 
     fun modelPath(engine: Engine): String? {
@@ -396,8 +413,19 @@ object LocalModels {
         val model = byId(id) ?: return false
         if (ModelPaths.isSafMode()) {
             val len = ModelPaths.safLength(ctx, model.file, model.bytes)
+            if (model.bytes > 0) {
+                if (len > 0) return len == model.bytes
+                // Provider SAF yang melaporkan ukuran 0: percayai hasil adopsi
+                // terverifikasi lalu verifikasi isi (SHA-256).
+                if (History.prefs.prefs.verifiedModels.contains(id)) {
+                    return ModelPaths.safValidDocument(
+                        ctx, model.file, model.bytes, model.sha256
+                    ) != null
+                }
+                return false
+            }
             if (len <= 0) return false
-            return if (model.bytes > 0) len == model.bytes else len > 5_000_000
+            return len > 5_000_000
         }
         return isComplete(fileFor(ctx, id), id)
     }

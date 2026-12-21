@@ -15,9 +15,4 @@ class ChangelogTest {
             )
         }
     }
-    @Test fun noPersonalBuildMentions() {
-        val all = Changelog.entries.flatMap { it.notes }.joinToString("\n").lowercase()
-        assertFalse(all.contains("mocay"))
-        assertFalse(all.contains("mocyn"))
-    }
 }

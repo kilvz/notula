@@ -51,6 +51,7 @@ object LocalAutoTuner {
     @Volatile private var cancelled = false
     @Volatile private var job: Job? = null
     @Volatile private var restartCtx: android.content.Context? = null
+    @Volatile private var activeEngine: SttEngine? = null
     private val lock = Any()
 
     /** Guard atomik check-then-act: hanya satu tuning yang boleh jalan. */
@@ -68,6 +69,7 @@ object LocalAutoTuner {
     fun cancel() {
         synchronized(lock) {
             cancelled = true
+            runCatching { activeEngine?.abort() }
             if (active.get()) ModelManager.cancel()
             job?.cancel()
             if (_state.value.running) {
@@ -84,6 +86,7 @@ object LocalAutoTuner {
         synchronized(lock) {
             if (active.get()) {
                 cancelled = true
+                runCatching { activeEngine?.abort() }
                 ModelManager.cancel()
                 job?.cancel()
             }
@@ -108,18 +111,8 @@ object LocalAutoTuner {
                 _state.value = State(error = UiText.busyWaiting)
                 return
             }
-            // Cek SAF SEBELUM running=true: benchmark memakai path berkas
-            // langsung, dan state running tidak boleh terkunci selamanya.
-            if (id.notula.app.core.ModelPaths.isSafMode()) {
-                SessionGuard.exitLocal()
-                active.set(false)
-                _state.value = State(
-                    error = if (UiStrings.isEnglish)
-                        "Model testing is not available for a picked folder (SAF)."
-                    else "Uji model tidak tersedia untuk folder pilihan (SAF)."
-                )
-                return
-            }
+            // Benchmark membuka model via ModelPaths.openNativeModel() yang
+            // mendukung staging SAF, jadi tidak perlu menolak mode SAF.
             cancelled = false
             _state.value = State(running = true, message = UiText.preparingModelTest)
             job = scope.launch { run(appCtx) }
@@ -150,10 +143,18 @@ object LocalAutoTuner {
             var chosenId: String? = null
             var chosenMs = Long.MAX_VALUE
             var chosenWasAuto = false
+            // Bila varian -q5 sudah diukur lebih lambat dari target, varian
+            // full (lebih besar & lebih lambat) tidak perlu diunduh/diuji.
+            val slowIds = HashSet<String>()
+            val fullToQ5 = mapOf(
+                "turbo" to "turbo-q5", "small" to "small-q5", "base" to "base-q5"
+            )
 
             for (id in candidates) {
                 checkCancelled()
                 val model = LocalModels.byId(id) ?: continue
+                val slowSibling = fullToQ5[id]
+                if (slowSibling != null && slowSibling in slowIds) continue
 
                 // Model yang ditolak pengguna tidak diunduh ulang, dan RAM
                 // dicek SEBELUM mengunduh ratusan MB yang tidak akan muat.
@@ -221,6 +222,7 @@ object LocalAutoTuner {
                 )
 
                 if (ms <= TARGET_MS) break
+                slowIds += id
                 _state.value = _state.value.copy(
                     message = UiText.modelTooSlow(model.title, seconds(ms)),
                     modelId = id,
@@ -306,6 +308,7 @@ object LocalAutoTuner {
                 runCatching { handle.close() }
                 throw t
             }
+            activeEngine = engine
             try {
                 engine.transcribe(sample, 16000) // pemanasan + muat model
                 checkCancelled()
@@ -323,6 +326,7 @@ object LocalAutoTuner {
                 }
                 null
             } finally {
+                if (activeEngine === engine) activeEngine = null
                 engine.close()
             }
         }

@@ -66,12 +66,14 @@ object LocalBench {
     private val active = AtomicBoolean(false)
     @Volatile private var job: Job? = null
     @Volatile private var cancelled = false
+    @Volatile private var activeEngine: SttEngine? = null
     private val stateLock = Any()
 
     fun isRunning(): Boolean = active.get()
 
     fun cancel() {
         cancelled = true
+        runCatching { activeEngine?.abort() }
         job?.cancel()
     }
 
@@ -83,16 +85,7 @@ object LocalBench {
             _state.value = BenchState(error = id.notula.app.core.UiText.busyWaiting)
             return
         }
-        if (id.notula.app.core.ModelPaths.isSafMode()) {
-            SessionGuard.exitLocal()
-            active.set(false)
-            _state.value = BenchState(
-                error = if (UiStrings.isEnglish)
-                    "Benchmark is not available for a picked folder (SAF)."
-                else "Benchmark tidak tersedia untuk folder pilihan (SAF)."
-            )
-            return
-        }
+        // Benchmark memakai ModelPaths.openNativeModel() yang mendukung SAF.
         cancelled = false
         _state.value = BenchState(
             running = true,
@@ -144,6 +137,7 @@ object LocalBench {
                             runCatching { handle.close() }
                             throw t
                         }
+                        activeEngine = engine
                         try {
                             // Pemanasan dulu: muat model/nativeInit tidak
                             // boleh ikut terukur sebagai waktu inferensi.
@@ -192,6 +186,7 @@ object LocalBench {
                                 )
                             }
                         } finally {
+                            if (activeEngine === engine) activeEngine = null
                             engine.close()
                         }
                     }

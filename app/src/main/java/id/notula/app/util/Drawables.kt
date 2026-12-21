@@ -58,17 +58,20 @@ fun Drawable.toImageBitmap(size: Int = 128): ImageBitmap {
     val iw = intrinsicWidth
     val ih = intrinsicHeight
     val (width, height) = if (iw > 0 && ih > 0) {
-        val scale = target.toFloat() / maxOf(iw, ih)
+        val maxDim = maxOf(iw, ih)
+        val scale = if (maxDim > target) target.toFloat() / maxDim else 1f
         (iw * scale).toInt().coerceAtLeast(1) to (ih * scale).toInt().coerceAtLeast(1)
     } else target to target
     val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
-    val oldBounds = Rect(bounds)
+    // Jangan ubah bounds drawable bersama/cache: gambar salinan mutate bila bisa.
+    val d = constantState?.newDrawable()?.mutate() ?: this
+    val oldBounds = Rect(d.bounds)
     try {
-        setBounds(0, 0, width, height)
-        draw(canvas)
+        d.setBounds(0, 0, width, height)
+        d.draw(canvas)
     } finally {
-        bounds = oldBounds
+        d.bounds = oldBounds
     }
     return bmp.asImageBitmap()
 }
