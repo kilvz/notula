@@ -122,8 +122,8 @@ object QwenManager {
             val target = File(root, f.path)
             val part = File(target.absolutePath + ".part")
             val local = maxOf(
-                if (target.isFile) target.length() else 0L,
-                if (part.isFile) part.length() else 0L
+                if (target.isFile && target.canRead()) target.length() else 0L,
+                if (part.isFile && part.canRead()) part.length() else 0L
             )
             val have = if (ModelPaths.isSafMode()) {
                 maxOf(
@@ -266,7 +266,7 @@ object QwenManager {
         val root = dir(context)
         return FILES.all { f ->
             val file = File(root, f.path)
-            file.isFile && file.length() == f.bytes
+            file.isFile && file.canRead() && file.length() == f.bytes
         }
     }
 
@@ -277,7 +277,9 @@ object QwenManager {
             }
         }
         val root = dir(context)
-        return FILES.sumOf { f -> File(root, f.path).takeIf { it.isFile }?.length() ?: 0L }
+        return FILES.sumOf { f ->
+            File(root, f.path).takeIf { it.isFile && it.canRead() }?.length() ?: 0L
+        }
     }
 
     data class OpenNative(

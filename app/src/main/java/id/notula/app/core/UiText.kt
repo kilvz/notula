@@ -642,6 +642,10 @@ object UiText {
         "Wait for the current model task to finish first.",
         "Tunggu tugas model yang sedang berjalan selesai dulu."
     )
+    val storageAccessNeeded: String get() = t(
+        "Allow All files access so models in /sdcard/Notula/models can be read.",
+        "Izinkan Akses semua file agar model di /sdcard/Notula/models bisa dibaca."
+    )
     val langUnsupportedFallback: String get() = t(
         "Language not supported by the device, using the device language…",
         "Bahasa tidak didukung perangkat, memakai bahasa perangkat…"

@@ -499,7 +499,28 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 }
                 if (!ready) {
                     tab = TAB_SETTINGS
-                    toast(
+                    val localOrQwen = prefsSnapshot.engine == Engine.LOCAL ||
+                        prefsSnapshot.engine == Engine.QWEN
+                    val missingStorageAccess = localOrQwen && !id.notula.app.BuildConfig.PLAY &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                        !id.notula.app.core.ModelPaths.hasPublicAccess()
+                    if (missingStorageAccess) {
+                        toast(UiText.storageAccessNeeded)
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:" + ctx.packageName)
+                                )
+                            )
+                        }.onFailure {
+                            runCatching {
+                                ctx.startActivity(
+                                    Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                                )
+                            }
+                        }
+                    } else toast(
                         choice.message ?: when (prefsSnapshot.engine) {
                             Engine.LOCAL -> UiStrings.s323
                             Engine.QWEN -> UiStrings.s322

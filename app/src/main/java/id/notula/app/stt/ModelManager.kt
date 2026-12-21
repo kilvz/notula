@@ -74,7 +74,7 @@ object ModelManager {
             return if (model.bytes > 0) len == model.bytes else len > 5_000_000
         }
         val file = LocalModels.fileFor(ctx, id) ?: return false
-        if (!file.isFile) return false
+        if (!file.isFile || !file.canRead()) return false
         return if (model.bytes > 0) file.length() == model.bytes
         else file.length() > 5_000_000
     }
@@ -84,7 +84,7 @@ object ModelManager {
         if (ModelPaths.isSafMode()) {
             return ModelPaths.safLength(ctx, model.file, model.bytes).coerceAtLeast(0L)
         }
-        return LocalModels.fileFor(ctx, id)?.takeIf { it.isFile }?.length() ?: 0L
+        return LocalModels.fileFor(ctx, id)?.takeIf { it.isFile && it.canRead() }?.length() ?: 0L
     }
 
     /** Event sesaat saat permintaan unduhan ditolak karena unduhan lain aktif
@@ -129,7 +129,7 @@ object ModelManager {
             return if (ioError) Check.IO_ERROR else Check.BAD
         }
         val file = LocalModels.fileFor(ctx, model.id) ?: return Check.MISSING
-        if (!file.isFile) return Check.MISSING
+        if (!file.isFile || !file.canRead()) return Check.MISSING
         if (model.bytes > 0 && file.length() != model.bytes) return Check.BAD
         val hash = Hash.sha256(file) ?: return Check.IO_ERROR
         return if (hash.equals(model.sha256, ignoreCase = true)) Check.OK else Check.BAD

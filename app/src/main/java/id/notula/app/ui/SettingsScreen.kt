@@ -753,6 +753,12 @@ fun SettingsScreen(
                                     Uri.parse("package:" + ctx.packageName)
                                 )
                             )
+                        }.onFailure {
+                            runCatching {
+                                ctx.startActivity(
+                                    Intent(AndroidSettings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                                )
+                            }
                         }
                     }
                 )

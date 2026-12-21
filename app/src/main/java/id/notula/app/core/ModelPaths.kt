@@ -725,7 +725,7 @@ object ModelPaths {
         val internalBase = internalRoot(context).absolutePath + File.separator
         for (candidate in candidates(context).asSequence()
             .map { File(it, relative) }
-            .filter { it.isFile }
+            .filter { it.isFile && it.canRead() }
         ) {
             if (wantSize > 0 && candidate.length() != wantSize) continue
             val trustedInternal = candidate.absolutePath.startsWith(internalBase)
@@ -777,15 +777,18 @@ object ModelPaths {
         if (safeParts(relative) == null) return null
         return candidates(context).asSequence()
             .map { File(it, relative) }
-            .firstOrNull { it.exists() }
+            .firstOrNull { it.exists() && it.canRead() }
     }
 
-    /** Cari berkas yang ada DAN berukuran persis [expectedSize] di semua lokasi kandidat. */
+    /** Cari berkas yang ada, terbaca, DAN berukuran persis [expectedSize] di semua lokasi kandidat. */
     fun findExact(context: Context, relative: String, expectedSize: Long): File? {
         if (safeParts(relative) == null) return null
         return candidates(context).asSequence()
             .map { File(it, relative) }
-            .firstOrNull { it.isFile && (expectedSize <= 0L || it.length() == expectedSize) }
+            .firstOrNull {
+                it.isFile && it.canRead() &&
+                    (expectedSize <= 0L || it.length() == expectedSize)
+            }
     }
 
     fun target(context: Context, relative: String): File = File(root(context), relative)

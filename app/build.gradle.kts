@@ -153,6 +153,16 @@ android {
         // libsherpa-onnx + libonnxruntime ikut dikompres agar APK tetap < 50 MB
         jniLibs.useLegacyPackaging = !playBuild
     }
+
+    sourceSets {
+        // Varian non-Play boleh memakai folder model publik /sdcard/Notula/models
+        // (butuh MANAGE_EXTERNAL_STORAGE); varian Play tidak pernah mendeklarasikannya.
+        val manifestOverlay =
+            if (playBuild) "src/play/AndroidManifest.xml"
+            else "src/nonplay/AndroidManifest.xml"
+        getByName("debug").manifest.srcFile(manifestOverlay)
+        getByName("release").manifest.srcFile(manifestOverlay)
+    }
 }
 
 dependencies {

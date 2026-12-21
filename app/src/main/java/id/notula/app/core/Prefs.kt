@@ -373,7 +373,7 @@ object LocalModels {
      * jadi harus ditolak sebelum dimuat.
      */
     fun isComplete(file: java.io.File?, id: String): Boolean {
-        if (file == null || !file.exists()) return false
+        if (file == null || !file.isFile || !file.canRead()) return false
         val model = byId(id) ?: return file.length() > 5_000_000
         if (model.bytes <= 0) return file.length() > 5_000_000
         return file.length() == model.bytes
