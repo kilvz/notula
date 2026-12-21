@@ -123,7 +123,8 @@ object EngineFactory {
         Engine.GEMINI -> GeminiEngine(
             apiKey = prefs.keyOf(Engine.GEMINI),
             model = prefs.modelOf(Engine.GEMINI),
-            language = prefs.language
+            language = prefs.language,
+            translateTo = prefs.translateTo
         )
 
         Engine.ELEVEN -> ElevenLabsEngine(

@@ -232,8 +232,8 @@ object UiText {
     )
 
     val translationEngineNote: String get() = t(
-        "Translation runs on-device with ML Kit (downloads the language model once, then works offline). Transcript text never leaves the device for translation.",
-        "Terjemahan berjalan on-device dengan ML Kit (unduh model bahasa sekali, lalu offline). Teks transkrip tidak pernah meninggalkan perangkat untuk diterjemahkan."
+        "Translation runs on-device with ML Kit (downloads the language model once, then works offline). If you pick the Gemini cloud engine, Gemini translates inside that same cloud request instead.",
+        "Terjemahan berjalan on-device dengan ML Kit (unduh model bahasa sekali, lalu offline). Jika memilih mesin cloud Gemini, Gemini menerjemahkan di dalam permintaan cloud yang sama."
     )
     val translationUnavailable: String get() = t(
         "Translation unavailable — showing the original text.",
@@ -325,9 +325,9 @@ object UiText {
     // ------------------------------------------------------------ settings
     val translationEngineNoteLong: String get() = t(
         "Translation runs on-device with ML Kit (downloads the language model once over Wi-Fi, then works offline). " +
-            "Only text on your device is translated; it is never sent to a cloud translation service.",
+            "If you pick the Gemini cloud engine, Gemini translates the transcript inside the same cloud request instead.",
         "Terjemahan berjalan on-device dengan ML Kit (unduh model bahasa sekali lewat Wi-Fi, lalu offline). " +
-            "Hanya teks di perangkat yang diterjemahkan; tidak pernah dikirim ke layanan terjemahan cloud."
+            "Jika memilih mesin cloud Gemini, Gemini menerjemahkan transkrip di dalam permintaan cloud yang sama."
     )
 
     val appAudioLimitNote: String get() = t(

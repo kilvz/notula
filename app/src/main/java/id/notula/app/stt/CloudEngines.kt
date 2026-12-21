@@ -170,7 +170,8 @@ class OpenAiCompatibleEngine(
 class GeminiEngine(
     private val apiKey: String,
     private val model: String,
-    private val language: String
+    private val language: String,
+    private val translateTo: String
 ) : SttEngine {
 
     override val label = "Gemini"
@@ -181,13 +182,19 @@ class GeminiEngine(
             val wav = AudioUtil.encodeWav(samples, sampleRate)
             val b64 = Base64.encodeToString(wav, Base64.NO_WRAP)
 
-            // Transkripsi selalu dalam bahasa asli; terjemahan ditangani
-            // on-device oleh ML Kit (Translator), bukan di cloud.
+            val wantsTranslation = translateTo.isNotBlank() && translateTo != "none"
             val instruction = buildString {
                 append("Transcribe the speech in this audio word for word. ")
                 append("Return ONLY the transcript text, without explanation, without quotes, without speaker labels. ")
-                append("Keep the original language. If there is no clear speech, return an empty string.")
+                if (!wantsTranslation) {
+                    append("Keep the original language. If there is no clear speech, return an empty string.")
+                } else {
+                    append("If there is no clear speech, return an empty string.")
+                }
                 if (language != "auto") append(" Audio kemungkinan dalam bahasa: ${id.notula.app.core.LangCodes.qwenName(language) ?: language}.")
+                if (wantsTranslation) {
+                    append(" Setelah ditranskrip, terjemahkan hasilnya ke bahasa: ${translateTo.trim()}.")
+                }
             }
 
             val payload = JSONObject().apply {

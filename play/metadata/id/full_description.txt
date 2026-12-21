@@ -9,7 +9,7 @@ PRIVASI PENUH DI HP
 Transkripsi bisa berjalan sepenuhnya di perangkat dengan model lokal Whisper atau Qwen — tanpa akun, tanpa iklan, tanpa analitik. Atau pakai API key milikmu sendiri (OpenAI, Groq, Gemini, ElevenLabs, Deepgram, atau server sendiri) untuk akurasi model cloud yang lebih tinggi. Kunci API tersimpan terenkripsi di perangkat dan hanya dikirim ke penyedia yang kamu pilih.
 
 UNTUK BANYAK BAHASA
-Paksa bahasa yang diucapkan secara eksplisit agar kata pendek tidak salah deteksi, lalu terjemahkan transkrip ke bahasa pilihanmu bila perlu — sepenuhnya offline on-device dengan ML Kit. Stempel waktu, gulir otomatis, dan pilihan font membuat caption nyaman dibaca.
+Paksa bahasa yang diucapkan secara eksplisit agar kata pendek tidak salah deteksi, lalu terjemahkan transkrip ke bahasa pilihanmu bila perlu — on-device dengan ML Kit untuk mesin lokal (atau di dalam permintaan cloud Gemini bila mesin itu dipilih). Stempel waktu, gulir otomatis, dan pilihan font membuat caption nyaman dibaca.
 
 CAPTION MELAYANG DI MANA SAJA
 Tampilkan panel caption yang bisa diubah ukurannya di atas video dan aplikasi lain, jaga layar tetap menyala selama merekam, dan impor berkas audio untuk ditranskripsikan.
