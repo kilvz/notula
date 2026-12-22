@@ -24,19 +24,32 @@ object SpeakerActions {
             val clean = name.trim().take(40)
             if (clean.isBlank()) return@withContext 0
             val emb = VoiceStore.decodeEmb(line.speakerEmb)
-            val resolved = resolveProfile(line, clean, emb)
+            val tracked = resolveTracked(line, clean, emb)
                 ?: return@withContext 0
+            val resolved = tracked.resolution ?: return@withContext 0
             val profile = resolved.profile
             val display = profile.name
-            if (epoch != SessionBus.currentEpoch()) return@withContext 0
+            if (epoch != SessionBus.currentEpoch()) {
+                runCatching {
+                    History.voices.restoreIfCurrent(tracked.after, tracked.before)
+                }
+                return@withContext 0
+            }
+            val changed = SessionBus.updateLines({ current ->
+                remap(current, line, emb, profile, display, resolved.reassignOther)
+            }, token = epoch)
+            if (epoch != SessionBus.currentEpoch()) {
+                runCatching {
+                    History.voices.restoreIfCurrent(tracked.after, tracked.before)
+                }
+                return@withContext 0
+            }
             // Koreksi satu baris dari profil terdaftar A ke B tidak boleh
             // mengubah override nama seluruh klaster live milik A.
             if (!resolved.reassignOther) {
                 line.speakerProfileId?.let { ClusterNames.put(it, display to profile.id) }
             }
-            SessionBus.updateLines({ current ->
-                remap(current, line, emb, profile, display, resolved.reassignOther)
-            }, token = epoch)
+            changed
         }
     }
 
@@ -49,17 +62,18 @@ object SpeakerActions {
         withContext(Dispatchers.IO) {
             val clean = name.trim().take(40)
             if (clean.isBlank()) return@withContext null
-            History.voices.load()
+            if (!History.voices.load()) return@withContext null
             repeat(3) {
                 val snap = History.store.snapshotSession(sessionId)
                 val session = snap.session ?: return@withContext null
                 val line = session.lines.firstOrNull { it.id == lineId }
                     ?: return@withContext null
                 val emb = VoiceStore.decodeEmb(line.speakerEmb)
-                val beforeProfiles = History.voices.profiles.value
-                val resolved = resolveProfile(line, clean, emb)
+                val tracked = resolveTracked(line, clean, emb)
                     ?: return@withContext null
-                val afterProfiles = History.voices.profiles.value
+                val resolved = tracked.resolution ?: return@withContext null
+                val beforeProfiles = tracked.before
+                val afterProfiles = tracked.after
                 val outcome = try {
                     History.store.updateIfRevision(sessionId, snap.revision) { current ->
                         val curLine = current.lines.firstOrNull { it.id == lineId }
@@ -88,22 +102,23 @@ object SpeakerActions {
                         return@withContext null
                     }
                     is id.notula.app.core.SessionStore.UpdateOutcome.Conflict -> {
-                        runCatching {
+                        val restored = runCatching {
                             History.voices.restoreIfCurrent(afterProfiles, beforeProfiles)
-                        }
+                        }.getOrDefault(false)
+                        if (!restored) return@withContext null
                     }
                 }
             }
             null
         }
 
-    private suspend fun resolveProfile(
+    private suspend fun resolveTracked(
         line: TranscriptLine,
         clean: String,
         emb: FloatArray?
-    ): VoiceStore.SpeakerResolution? {
+    ): VoiceStore.TrackedResolution? {
         val gender = line.speakerGender ?: "?"
-        return History.voices.resolveSpeakerAssignment(
+        return History.voices.resolveSpeakerAssignmentTracked(
             line.speakerProfileId, clean, gender, emb
         )
     }

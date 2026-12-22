@@ -204,7 +204,7 @@ object UiText {
 
     val qwenModelNote: String get() = t(
         "941 MB · more accurate, needs arm64 & RAM ≥ 5.5 GB",
-        "941 MB · lebih akurat, butuh arm64 & RAM ≥5.5 GB"
+        "941 MB · lebih akurat, butuh arm64 & RAM ≥ 5.5 GB"
     )
 
     fun qwenProgress(mb: Long, totalMb: Long, incomplete: Boolean): String {
@@ -487,11 +487,19 @@ object UiText {
             "Versi $version tersedia — buka Atur > Tentang"
         )
 
-    fun cannotOpenCapturePermission(msg: String?): String =
-        t("Can't open screen capture permission: $msg", "Tidak bisa membuka izin tangkapan audio: $msg")
+    private fun detailOrUnknown(msg: String?): String =
+        msg?.trim()?.takeIf { it.isNotBlank() }
+            ?: if (UiStrings.isEnglish) "unknown error" else "kesalahan tidak diketahui"
 
-    fun cannotOpenOverlayPermission(msg: String?): String =
-        t("Can't open overlay permission: $msg", "Tidak bisa membuka izin overlay: $msg")
+    fun cannotOpenCapturePermission(msg: String?): String {
+        val d = detailOrUnknown(msg)
+        return t("Can't open screen capture permission: $d", "Tidak bisa membuka izin tangkapan audio: $d")
+    }
+
+    fun cannotOpenOverlayPermission(msg: String?): String {
+        val d = detailOrUnknown(msg)
+        return t("Can't open overlay permission: $d", "Tidak bisa membuka izin overlay: $d")
+    }
 
     val overlayInstructions: String get() = t(
         "Drag the round bubble to move the overlay; tap it to show/hide the caption panel, " +
@@ -543,8 +551,10 @@ object UiText {
         "Audio aplikasi butuh internet atau model lokal. Unduh model di Pengaturan."
     )
 
-    fun failStartBackground(msg: String?): String =
-        t("Can't start background service: $msg", "Tidak bisa memulai layanan latar: $msg")
+    fun failStartBackground(msg: String?): String {
+        val d = detailOrUnknown(msg)
+        return t("Can't start background service: $d", "Tidak bisa memulai layanan latar: $d")
+    }
 
     val micPermissionRevoked: String get() = t(
         "Microphone permission was revoked. Open Notula to grant it again.",
@@ -632,8 +642,10 @@ object UiText {
     val appAudioCaptureFailed: String get() = t("App audio capture failed", "Audio aplikasi gagal ditangkap")
     val sessionFinished: String get() = t("Finished", "Selesai")
 
-    fun recordStartFailed(msg: String?): String =
-        t("Could not start recording: $msg", "Gagal mulai merekam: $msg")
+    fun recordStartFailed(msg: String?): String {
+        val d = detailOrUnknown(msg)
+        return t("Could not start recording: $d", "Gagal mulai merekam: $d")
+    }
 
     val processingSegment: String get() = t("Processing segment…", "Memproses segmen…")
     val processing: String get() = t("Processing…", "Memproses…")
@@ -717,10 +729,14 @@ object UiText {
         if (lines == 1) "Done · 1 line" else "Done · $lines lines",
         "Selesai · $lines baris"
     )
-    fun fileDonePartial(lines: Int, failed: Int): String = t(
-        "Partially done · $lines lines · $failed segments failed",
-        "Selesai sebagian · $lines baris · $failed segmen gagal"
-    )
+    fun fileDonePartial(lines: Int, failed: Int): String {
+        val lineText = if (lines == 1) "1 line" else "$lines lines"
+        val failText = if (failed == 1) "1 segment failed" else "$failed segments failed"
+        return t(
+            "Partially done · $lineText · $failText",
+            "Selesai sebagian · $lines baris · $failed segmen gagal"
+        )
+    }
 
     val notEnoughStorage: String get() = t("Not enough storage.", "Penyimpanan tidak cukup.")
     fun stagingSpaceShort(needMb: Long): String = t(
@@ -806,6 +822,22 @@ object UiText {
         else "$ok models OK, $bad corrupt. Re-download the corrupt ones.",
         "$ok model OK, $bad rusak. Unduh ulang model yang rusak."
     )
+    fun modelsSomeIo(ok: Int, bad: Int, ioErr: Int): String {
+        val partsEn = ArrayList<String>()
+        val partsId = ArrayList<String>()
+        partsEn += if (ok == 1) "1 model OK" else "$ok models OK"
+        partsId += "$ok model OK"
+        if (bad > 0) {
+            partsEn += "$bad corrupt"
+            partsId += "$bad rusak"
+        }
+        partsEn += "$ioErr could not be read (I/O error)"
+        partsId += "$ioErr tidak bisa dibaca (kesalahan I/O)"
+        return t(
+            partsEn.joinToString(", ") + ". Re-download corrupt models or check storage.",
+            partsId.joinToString(", ") + ". Unduh ulang model rusak atau periksa penyimpanan."
+        )
+    }
 
     fun qwenCopyFailed(path: String): String = t(
         "Could not copy $path to the chosen folder. Check the folder permission again.",
@@ -926,7 +958,7 @@ object UiText {
     val voiceFemale: String get() = t("Female voice", "Suara Wanita")
     val voiceMale: String get() = t("Male voice", "Suara Pria")
 
-    fun diarizerLabel(gender: String?, number: Int): String = when (gender?.uppercase()) {
+    fun diarizerLabel(gender: String?, number: Int): String = when (gender?.uppercase(java.util.Locale.ROOT)) {
         "M" -> t("Male $number", "Pria $number")
         "W" -> t("Female $number", "Wanita $number")
         else -> t("Person $number", "Orang $number")
@@ -1081,9 +1113,35 @@ object UiText {
     )
 
     // ------------------------------------------------------------ shared UI messages
+    val permissionRequestFailed: String get() = t(
+        "Could not open permission request — try again",
+        "Tidak bisa membuka permintaan izin — coba lagi"
+    )
+    val startFailed: String get() = t(
+        "Could not start — try again",
+        "Tidak bisa memulai — coba lagi"
+    )
     val downloadStartFailed: String get() = t(
         "Could not start background download — try again from the app",
         "Tidak bisa memulai unduhan latar — coba lagi dari aplikasi"
+    )
+    val fileImportShort: String get() = t("File", "Berkas")
+    val overlayShort: String get() = t("Overlay", "Overlay")
+    val overlaySizeReset: String get() = t(
+        "Overlay size restored to default", "Ukuran overlay dikembalikan ke bawaan"
+    )
+    val apiKeyLabel: String get() = t("API key", "API key")
+    val geminiTruncated: String get() = t(
+        "Gemini response was truncated — try again.",
+        "Respons Gemini terpotong — coba lagi."
+    )
+    val downloadTimedOut: String get() = t(
+        "Download time limit reached — try again from the app",
+        "Batas waktu unduhan tercapai — coba lagi dari aplikasi"
+    )
+    fun denoiseModelUnknown(id: String): String = t(
+        "Unknown noise-reduction model: $id",
+        "Model pengurang derau tidak dikenal: $id"
     )
     val speakerEmbedding: String get() = t("Speaker embedding", "Embedding pembicara")
     val waitActiveDownload: String get() = t(
@@ -1165,6 +1223,7 @@ object UiText {
     )
     val languageIndonesian: String get() = t("Indonesian", "Indonesia")
     val languageMalay: String get() = t("Malay", "Melayu")
+    val languageHebrew: String get() = t("Hebrew", "Ibrani")
     val providerNoModels: String get() = t(
         "Provider returned no models — showing suggested names",
         "Penyedia tidak mengembalikan model — menampilkan nama saran"
@@ -1209,6 +1268,6 @@ object UiText {
     )
     fun elapsedSeconds(ms: Long): String = t(
         String.format(java.util.Locale.US, "%.1f s", ms / 1000f),
-        String.format(java.util.Locale.US, "%.1f dtk", ms / 1000f)
+        String.format(java.util.Locale.forLanguageTag("id-ID"), "%.1f dtk", ms / 1000f)
     )
 }

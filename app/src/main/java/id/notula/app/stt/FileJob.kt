@@ -39,7 +39,9 @@ object FileJob {
         val fileName: String = "",
         val finished: Boolean = false,
         val error: String? = null,
-        val warning: String? = null
+        val warning: String? = null,
+        /** Jumlah baris ucapan (bukan baris bunyi) yang tersimpan di Riwayat. */
+        val savedLines: Int = 0
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -53,12 +55,16 @@ object FileJob {
     @Volatile private var job: Job? = null
     @Volatile private var activeEngine: SttEngine? = null
     private val stateLock = Any()
+    /** Nomor run aktif; mencegah run lama menimpa handle/state run baru. */
+    private var runSeq = 0L
 
     /** Penanda pembatalan oleh pengguna di tahap pra-pemrosesan mana pun. */
     private class JobCancelled : Exception()
 
     fun clear() {
-        if (!running.get()) _state.value = State()
+        synchronized(stateLock) {
+            if (!running.get()) _state.value = State()
+        }
     }
 
     fun cancel() {
@@ -76,9 +82,12 @@ object FileJob {
     }
 
     fun start(context: Context, uri: Uri, fileName: String) {
+        val myRun: Long
         synchronized(stateLock) {
             if (!running.compareAndSet(false, true)) return
             cancelled = false
+            runSeq++
+            myRun = runSeq
         }
         // Jangan tahan Activity Context di singleton selama pemrosesan panjang.
         val appCtx = context.applicationContext
@@ -87,17 +96,25 @@ object FileJob {
         val sessionToken = try {
             SessionBus.tryStartToken(UiText.audioFileSourceLabel)
         } catch (t: Throwable) {
-            synchronized(stateLock) { running.set(false) }
-            _state.value = State(
-                active = false, error = t.message ?: UiStrings.s085
-            )
+            synchronized(stateLock) {
+                if (myRun == runSeq) {
+                    _state.value = State(
+                        active = false, error = t.message ?: UiStrings.s085
+                    )
+                    running.set(false)
+                }
+            }
             return
         }
         if (sessionToken == 0L) {
-            synchronized(stateLock) { running.set(false) }
-            _state.value = State(
-                active = false, error = id.notula.app.core.UiStrings.s365
-            )
+            synchronized(stateLock) {
+                if (myRun == runSeq) {
+                    _state.value = State(
+                        active = false, error = id.notula.app.core.UiStrings.s365
+                    )
+                    running.set(false)
+                }
+            }
             return
         }
         _state.value = State(active = true, fileName = fileName)
@@ -123,39 +140,46 @@ object FileJob {
                 if (prefs.engine == id.notula.app.core.Engine.ANDROID) {
                     throw IllegalStateException(UiText.androidEngineMicOnly)
                 }
+                fun resolveLocal(p: Prefs): Pair<String?, String> {
+                    val choice = MemoryGuard.resolveLocalModel(appCtx, p)
+                        ?: throw IllegalStateException(
+                            UiText.noLocalModel(MemoryGuard.summary(appCtx))
+                        )
+                    choice.note?.let { SessionBus.setNote(it, sessionToken) }
+                    if (choice.id == "custom") {
+                        val custom = p.customModelPath?.takeIf { path ->
+                            java.io.File(path).let { it.isFile && it.length() > 0L }
+                        } ?: throw IllegalStateException(UiText.modelIncomplete)
+                        return custom to "custom"
+                    }
+                    if (choice.id.isBlank() || !LocalModels.isInstalled(appCtx, choice.id)) {
+                        throw IllegalStateException(UiText.modelIncomplete)
+                    }
+                    val path = if (id.notula.app.core.ModelPaths.isSafMode()) {
+                        "saf://${choice.id}"
+                    } else LocalModels.fileFor(appCtx, choice.id)?.absolutePath
+                    return path to choice.id
+                }
                 val modelPath: String? = when (prefs.engine) {
                     id.notula.app.core.Engine.LOCAL -> {
-                        if (prefs.localModelId == "custom" && prefs.customModelPath != null) {
-                            activeModelId = "custom"
-                            prefs.customModelPath
-                        } else {
-                            val choice = MemoryGuard.resolveLocalModel(appCtx, prefs)
-                                ?: throw IllegalStateException(
-                                    UiText.noLocalModel(MemoryGuard.summary(appCtx))
-                                )
-                            if (!LocalModels.isInstalled(appCtx, choice.id)) {
-                                throw IllegalStateException(UiText.modelIncomplete)
-                            }
-                            activeModelId = choice.id
-                            if (id.notula.app.core.ModelPaths.isSafMode()) "saf://${choice.id}"
-                            else LocalModels.fileFor(appCtx, choice.id)?.absolutePath
-                        }
+                        val (path, id) = resolveLocal(prefs)
+                        activeModelId = id
+                        path
                     }
                     id.notula.app.core.Engine.QWEN -> {
                         activeModelId = "qwen"
                         if (!MemoryGuard.canRunQwen(appCtx, prefs)) {
                             val localPrefs = prefs.copy(engine = id.notula.app.core.Engine.LOCAL)
-                            val choice = MemoryGuard.resolveLocalModel(appCtx, localPrefs)
-                                ?: throw IllegalStateException(
+                            val (path, id) = try {
+                                resolveLocal(localPrefs)
+                            } catch (_: IllegalStateException) {
+                                throw IllegalStateException(
                                     UiText.qwenLowRam(MemoryGuard.info(appCtx).availMb)
                                 )
-                            if (!LocalModels.isInstalled(appCtx, choice.id)) {
-                                throw IllegalStateException(UiText.modelIncomplete)
                             }
                             prefs = localPrefs
-                            activeModelId = choice.id
-                            if (id.notula.app.core.ModelPaths.isSafMode()) "saf://${choice.id}"
-                            else LocalModels.fileFor(appCtx, choice.id)?.absolutePath
+                            activeModelId = id
+                            path
                         } else History.prefs.modelPath(prefs.engine)
                     }
                     else -> History.prefs.modelPath(prefs.engine)
@@ -169,6 +193,7 @@ object FileJob {
                 checkCancelled()
                 SessionBus.setEngineLabel("${engine.label} · file", sessionToken)
                 SessionBus.running(UiText.decodingAudio, sessionToken)
+                resolved.message?.let { SessionBus.setNote(it, sessionToken) }
 
                 // Decode streaming -> VAD/sound detector: PCM penuh tidak pernah
                 // ditampung sebagai satu ShortArray besar (puncak heap turun).
@@ -204,8 +229,11 @@ object FileJob {
                             runCatching { enh?.close() }
                             runCatching { handle.close() }
                         }
+                        if (enh == null || enh.available != true) {
+                            SessionBus.setNote(UiText.denoiseUnavailable, sessionToken)
+                        }
                     } else {
-                        SessionBus.status(UiText.denoiseModelMissing, sessionToken)
+                        SessionBus.setNote(UiText.denoiseModelMissing, sessionToken)
                     }
                 }
 
@@ -290,7 +318,7 @@ object FileJob {
                         val turn = guess?.let { g ->
                             diarizer?.let { d -> runCatching { d.assign(g) }.getOrNull() }
                         }
-                        SessionBus.addLine(
+                        val appended = SessionBus.addLine(
                             text = out,
                             source = SourceApp("file", UiText.audioFileSourceLabel),
                             engine = engine.label,
@@ -307,7 +335,7 @@ object FileJob {
                                 turn?.profileId ?: guess?.profile?.id else null,
                             token = sessionToken
                         )
-                        producedLines++
+                        if (appended) producedLines++
                     }
                     // Lepaskan PCM segmen yang sudah selesai ditranskripsi.
                     segments[index] = offsetMs to ShortArray(0)
@@ -318,8 +346,9 @@ object FileJob {
                 if (producedLines == 0 && failedSegments > 0) {
                     error(lastError ?: UiText.transcriptionFailed)
                 }
-                SessionBus.setLines(SessionBus.lines.value, token = sessionToken)
                 val lines = SessionBus.lines.value
+                val speechLines = lines.count { !it.isSound }
+                SessionBus.setLines(lines, token = sessionToken)
                 if (lines.isNotEmpty()) {
                     val savedOk = History.store.save(
                         Session(lines = lines, id = UUID.randomUUID().toString(), startedAt = started, endedAt = System.currentTimeMillis())
@@ -328,27 +357,27 @@ object FileJob {
                 }
                 finishedOk = true
                 if (failedSegments > 0) {
-                    val warning = UiText.fileDonePartial(lines.size, failedSegments)
+                    val warning = UiText.fileDonePartial(speechLines, failedSegments)
                     SessionBus.status(warning, sessionToken)
                     _state.value = _state.value.copy(
-                        active = false, finished = true, warning = warning
+                        finished = true, warning = warning, savedLines = speechLines
                     )
                 } else {
-                    SessionBus.status(UiText.fileDone(lines.size), sessionToken)
-                    _state.value = _state.value.copy(active = false, finished = true)
+                    SessionBus.status(UiText.fileDone(speechLines), sessionToken)
+                    _state.value = _state.value.copy(finished = true, savedLines = speechLines)
                 }
             } catch (e: JobCancelled) {
                 SessionBus.status(UiText.cancelled, sessionToken)
-                _state.value = _state.value.copy(active = false, error = UiText.cancelledByUser)
+                _state.value = _state.value.copy(error = UiText.cancelledByUser)
             } catch (t: Throwable) {
                 if (cancelled) {
                     SessionBus.status(UiText.cancelled, sessionToken)
-                    _state.value = _state.value.copy(active = false, error = UiText.cancelledByUser)
+                    _state.value = _state.value.copy(error = UiText.cancelledByUser)
                 } else {
                     val msg = if (t is OutOfMemoryError) UiText.modelTooBig
                     else t.message ?: UiStrings.s085
                     SessionBus.fail(msg, token = sessionToken)
-                    _state.value = _state.value.copy(active = false, error = msg)
+                    _state.value = _state.value.copy(error = msg)
                 }
             } finally {
                 // Cleanup terpusat & idempoten di sini saja (tidak ada lagi
@@ -373,14 +402,21 @@ object FileJob {
                     token = sessionToken
                 )
                 synchronized(stateLock) {
-                    running.set(false)
-                    job = null
+                    if (myRun == runSeq) {
+                        // Update state sebelum running=false agar clear() yang
+                        // datang setelahnya melihat kondisi akhir yang benar.
+                        _state.value = _state.value.copy(active = false)
+                        running.set(false)
+                        job = null
+                    }
                 }
             }
         }
         synchronized(stateLock) {
-            if (cancelled) startedJob.cancel()
-            job = startedJob
+            if (myRun == runSeq) {
+                if (cancelled) startedJob.cancel()
+                if (running.get()) job = startedJob
+            }
         }
     }
 
@@ -490,7 +526,7 @@ object FileJob {
                     }
                     val rt = Runtime.getRuntime()
                     if (rt.maxMemory() - (rt.totalMemory() - rt.freeMemory()) <
-                        16L * 1024L * 1024L
+                        64L * 1024L * 1024L
                     ) error(UiText.lowRamStopped)
                     cur = ShortArray(320_000)
                     chunkStart = total

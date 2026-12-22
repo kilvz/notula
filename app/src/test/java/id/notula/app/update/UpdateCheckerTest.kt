@@ -1,6 +1,5 @@
 package id.notula.app.update
 
-import id.notula.app.BuildConfig
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,12 +27,14 @@ class UpdateCheckerTest {
         assertFalse(UpdateChecker.isNewer("1.58+build2", "1.58+build1"))
         assertFalse(UpdateChecker.isNewer("", "1.0"))
         assertFalse(UpdateChecker.isNewer("v1.60", "v1.60"))
+        assertFalse(UpdateChecker.isNewer("1.60abc", "1.60"))
+        assertFalse(UpdateChecker.isNewer("1.58-", "1.58-beta1"))
     }
 
     @Test
     fun onlyAllowsHttpsGithubHosts() {
-        val owner = BuildConfig.GITHUB_OWNER
-        val repo = BuildConfig.GITHUB_REPO
+        val owner = "kilvz"
+        val repo = "notula"
         assertTrue(UpdateChecker.isSafeUrl("https://github.com/$owner/$repo/releases/download/v1/a.apk"))
         assertTrue(UpdateChecker.isSafeUrl("https://objects.githubusercontent.com/foo"))
         assertTrue(UpdateChecker.isSafeUrl("HTTPS://GITHUB.COM/$owner/$repo/releases/download/v1/a.apk"))

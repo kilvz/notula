@@ -165,6 +165,7 @@ fun SettingsScreen(
         mutableStateOf(if (prefs.engine == Engine.CUSTOM) prefs.customBaseUrl else "")
     }
     var customUrlFocused by remember { mutableStateOf(false) }
+    var suppressUrlCommit by remember { mutableStateOf(false) }
     LaunchedEffect(prefs.engine, prefs.customBaseUrl) {
         if (!customUrlFocused && prefs.customBaseUrl != customUrlDraft) {
             customUrlDraft = prefs.customBaseUrl
@@ -360,7 +361,7 @@ fun SettingsScreen(
                     if (engine == Engine.CUSTOM) {
                         val urlError = customBaseUrlError(customUrlDraft)
                         fun commitUrlDraft() {
-                            if (urlError != null) return
+                            if (urlError != null || suppressUrlCommit) return
                             val draft = customUrlDraft.trim { it == ' ' }
                             val old = History.prefs.prefs.customBaseUrl
                             if (draft == old) return
@@ -389,7 +390,7 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .onFocusChanged {
                                     customUrlFocused = it.isFocused
-                                    if (!it.isFocused) commitUrlDraft()
+                                    if (!it.isFocused && !suppressUrlCommit) commitUrlDraft()
                                 }
                         )
                         if (urlError != null) {
@@ -409,6 +410,7 @@ fun SettingsScreen(
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Surface2.copy(alpha = 0.55f))
                                 .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                                .heightIn(min = 48.dp)
                                 .clickable(role = Role.Button) {
                                     // Flush Base URL + API key sebelum request katalog
                                     // agar key lama tidak terkirim ke host baru.
@@ -420,13 +422,18 @@ fun SettingsScreen(
                                         ).show()
                                         return@clickable
                                     }
+                                    // Cegah onFocusChanged memicu commit paralel yang
+                                    // bisa membuat flush key membaca state lama.
+                                    suppressUrlCommit = true
                                     focusManager.clearFocus()
                                     scope.launch {
+                                      try {
                                         var clearedKey = false
                                         if (engine == Engine.CUSTOM) {
                                             val old = History.prefs.prefs.customBaseUrl
                                             val (ok, cleared) = commitCustomBaseUrl(
-                                                engine, customUrlDraft.trim { it == ' ' }, old
+                                                engine,
+                                                customUrlDraft.trim { it == ' ' }, old
                                             )
                                             if (!ok) {
                                                 Toast.makeText(
@@ -453,6 +460,9 @@ fun SettingsScreen(
                                             }
                                         }
                                         showModelPicker = true
+                                      } finally {
+                                        suppressUrlCommit = false
+                                      }
                                     }
                                 }
                                 .padding(horizontal = 12.dp, vertical = 11.dp),
@@ -473,11 +483,19 @@ fun SettingsScreen(
                     if (engine.docsUrl.isNotBlank()) {
                         Spacer(Modifier.height(10.dp))
                         Row(
-                            Modifier.clickable {
-                                runCatching {
-                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(engine.docsUrl)))
-                                }
-                            },
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .clickable(role = Role.Button) {
+                                    runCatching {
+                                        ctx.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(engine.docsUrl))
+                                        )
+                                    }.onFailure {
+                                        Toast.makeText(
+                                            ctx, UiText.settingsOpenFailed, Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Rounded.ArrowOutward, null, tint = VioletSoft, modifier = Modifier.size(14.dp))
@@ -496,7 +514,10 @@ fun SettingsScreen(
                 subtitle = UiText.uiLangSubtitle,
                 accent = Mint
             ) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                FlowRow(
+                    modifier = Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
                     listOf(
                         "auto" to UiText.uiLangSystem,
                         "en" to "English",
@@ -539,7 +560,10 @@ fun SettingsScreen(
                 subtitle = UiStrings.s026,
                 accent = Mint
             ) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                FlowRow(
+                    modifier = Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
                     val langs = listOf(
                         "auto", "id", "en", "ms", "ar", "zh", "ja", "ko", "es", "fr",
                         "de", "pt", "ru", "hi", "th", "vi", "tr", "nl", "it", "fil", "jv", "su"
@@ -662,7 +686,15 @@ fun SettingsScreen(
                 }
                 if (prefs.outputLanguage != "same") {
                     Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .toggleable(value = prefs.translateAlways, role = Role.Switch) { v ->
+                                History.prefs.update { it.copy(translateAlways = v) }
+                            },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Column(Modifier.weight(1f)) {
                             Text(UiStrings.s265, color = TextHigh, fontSize = 12.5.sp)
                             Text(
@@ -672,7 +704,7 @@ fun SettingsScreen(
                         }
                         Switch(
                             checked = prefs.translateAlways,
-                            onCheckedChange = { v -> History.prefs.update { it.copy(translateAlways = v) } },
+                            onCheckedChange = null,
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color(0xFF0B0B12),
                                 checkedTrackColor = Mint,
@@ -686,7 +718,10 @@ fun SettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     Text(UiStrings.s183, color = TextMid, fontSize = 11.5.sp)
                     Spacer(Modifier.height(4.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    FlowRow(
+                        modifier = Modifier.selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
                         listOf(
                             "google" to UiText.translationEngineGoogle,
                             "mlkit" to UiText.translationEngineLocal
@@ -758,7 +793,15 @@ fun SettingsScreen(
                 }
 
                 Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(value = prefs.filterApps, role = Role.Switch) { v ->
+                            History.prefs.update { it.copy(filterApps = v) }
+                        },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Column(Modifier.weight(1f)) {
                         Text(UiStrings.s030, color = TextHigh, fontSize = 13.sp)
                         Text(
@@ -768,7 +811,7 @@ fun SettingsScreen(
                     }
                     Switch(
                         checked = prefs.filterApps,
-                        onCheckedChange = { v -> History.prefs.update { it.copy(filterApps = v) } },
+                        onCheckedChange = null,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color(0xFF0B0B12),
                             checkedTrackColor = Mint,
@@ -950,13 +993,17 @@ fun SettingsScreen(
                 subtitle = UiText.micSensitivitySubtitle,
                 accent = Mint
             ) {
+                val micGainSafe = if (prefs.micGain.isFinite())
+                    prefs.micGain.coerceIn(0.5f, 3f) else 1f
                 SliderRow(
                     label = UiText.micSensitivityTitle,
-                    value = prefs.micGain,
+                    value = micGainSafe,
                     range = 0.5f..3f,
-                    valueText = "${(prefs.micGain * 100).roundToInt()}%"
+                    valueText = "${(micGainSafe * 100).roundToInt()}%"
                 ) { v ->
-                    History.prefs.update { it.copy(micGain = v.coerceIn(0.5f, 3f)) }
+                    if (v.isFinite()) {
+                        History.prefs.update { it.copy(micGain = v.coerceIn(0.5f, 3f)) }
+                    }
                 }
             }
         }
@@ -968,7 +1015,15 @@ fun SettingsScreen(
                 subtitle = UiText.soundEventsSubtitle,
                 accent = Amber
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(value = prefs.soundDetection, role = Role.Switch) { v ->
+                            History.prefs.update { it.copy(soundDetection = v) }
+                        },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Column(Modifier.weight(1f)) {
                         Text(UiStrings.s009, color = TextHigh, fontSize = 13.sp)
                         Text(
@@ -978,7 +1033,7 @@ fun SettingsScreen(
                     }
                     Switch(
                         checked = prefs.soundDetection,
-                        onCheckedChange = { v -> History.prefs.update { it.copy(soundDetection = v) } },
+                        onCheckedChange = null,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color(0xFF0B0B12),
                             checkedTrackColor = Amber,
@@ -989,12 +1044,18 @@ fun SettingsScreen(
                 }
                 if (prefs.soundDetection) {
                     Spacer(Modifier.height(6.dp))
+                    val soundThresholdSafe = if (prefs.soundThreshold.isFinite())
+                        prefs.soundThreshold.coerceIn(0.2f, 0.7f) else 0.35f
                     SliderRow(
                         label = UiStrings.s273,
-                        value = prefs.soundThreshold,
+                        value = soundThresholdSafe,
                         range = 0.2f..0.7f,
-                        valueText = "${(prefs.soundThreshold * 100).roundToInt()}%"
-                    ) { v -> History.prefs.update { it.copy(soundThreshold = v) } }
+                        valueText = "${(soundThresholdSafe * 100).roundToInt()}%"
+                    ) { v ->
+                        if (v.isFinite()) History.prefs.update {
+                            it.copy(soundThreshold = v.coerceIn(0.2f, 0.7f))
+                        }
+                    }
                     Text(
                         UiStrings.s269,
                         color = TextLow, fontSize = 10.sp
@@ -1021,7 +1082,15 @@ fun SettingsScreen(
                 val denoiseError = denoiseProgress.error?.takeIf {
                     denoiseProgress.modelId.isBlank() || denoiseProgress.modelId == denoiseModel
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(value = prefs.denoise, role = Role.Switch) { v ->
+                            History.prefs.update { it.copy(denoise = v) }
+                        },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(UiText.denoiseSwitch, color = TextHigh, fontSize = 13.sp)
@@ -1044,7 +1113,7 @@ fun SettingsScreen(
                     }
                     Switch(
                         checked = prefs.denoise,
-                        onCheckedChange = { v -> History.prefs.update { it.copy(denoise = v) } },
+                        onCheckedChange = null,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color(0xFF0B0B12),
                             checkedTrackColor = Mint,
@@ -1054,7 +1123,10 @@ fun SettingsScreen(
                     )
                 }
                 Spacer(Modifier.height(10.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                FlowRow(
+                    modifier = Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
                     DenoiseModel.ALL.forEach { spec ->
                         val active = denoiseModel == spec.id
                         Row(
@@ -1173,7 +1245,17 @@ fun SettingsScreen(
                 subtitle = UiText.speakerSectionSubtitle,
                 accent = Mint
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(value = prefs.speakerId, role = Role.Switch) { v ->
+                            History.prefs.update {
+                                it.copy(speakerId = v, diarize = if (v) it.diarize else false)
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Column(Modifier.weight(1f)) {
                         Text(UiStrings.s139, color = TextHigh, fontSize = 13.sp)
                         Text(
@@ -1183,11 +1265,7 @@ fun SettingsScreen(
                     }
                     Switch(
                         checked = prefs.speakerId,
-                        onCheckedChange = { v ->
-                            History.prefs.update {
-                                it.copy(speakerId = v, diarize = if (v) it.diarize else false)
-                            }
-                        },
+                        onCheckedChange = null,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color(0xFF0B0B12),
                             checkedTrackColor = Mint,
@@ -1198,7 +1276,15 @@ fun SettingsScreen(
                 }
                 if (prefs.speakerId) {
                     Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .toggleable(value = prefs.diarize, role = Role.Switch) { v ->
+                                History.prefs.update { it.copy(diarize = v) }
+                            },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Column(Modifier.weight(1f)) {
                             Text(UiStrings.s136, color = TextHigh, fontSize = 13.sp)
                             Text(
@@ -1208,7 +1294,7 @@ fun SettingsScreen(
                         }
                         Switch(
                             checked = prefs.diarize,
-                            onCheckedChange = { v -> History.prefs.update { it.copy(diarize = v) } },
+                            onCheckedChange = null,
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color(0xFF0B0B12),
                                 checkedTrackColor = Mint,
@@ -1220,12 +1306,18 @@ fun SettingsScreen(
                 }
                 if (prefs.speakerId && prefs.diarize) {
                     Spacer(Modifier.height(8.dp))
+                    val diarizeSafe = if (prefs.diarizeThreshold.isFinite())
+                        prefs.diarizeThreshold.coerceIn(0.25f, 0.65f) else 0.42f
                     SliderRow(
                         label = UiStrings.s141,
-                        value = prefs.diarizeThreshold,
+                        value = diarizeSafe,
                         range = 0.25f..0.65f,
-                        valueText = "${(prefs.diarizeThreshold * 100).roundToInt()}%"
-                    ) { v -> History.prefs.update { it.copy(diarizeThreshold = v) } }
+                        valueText = "${(diarizeSafe * 100).roundToInt()}%"
+                    ) { v ->
+                        if (v.isFinite()) History.prefs.update {
+                            it.copy(diarizeThreshold = v.coerceIn(0.25f, 0.65f))
+                        }
+                    }
                     Text(
                         UiText.diarizeThresholdHint,
                         color = TextLow, fontSize = 10.sp, lineHeight = 14.sp
@@ -1235,9 +1327,10 @@ fun SettingsScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Surface2.copy(alpha = 0.6f))
-                        .clickable { showSpeakers = true }
+                        .clickable(role = Role.Button) { showSpeakers = true }
                         .padding(horizontal = 12.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1274,13 +1367,22 @@ fun SettingsScreen(
                 subtitle = UiStrings.s292,
                 accent = Mint
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(value = overlayActive, role = Role.Switch) {
+                            onToggleOverlay()
+                        },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Column(Modifier.weight(1f)) {
                         Text(UiStrings.s010, color = TextHigh, fontSize = 13.sp)
                         Text(
                             when {
                                 overlayActive -> UiStrings.s044
-                                !overlayPermitted -> UiText.overlayPermissionNote
+                                !AndroidSettings.canDrawOverlays(ctx) ->
+                                    UiText.overlayPermissionNote
                                 else -> UiStrings.s092
                             },
                             color = if (overlayActive) Mint else TextLow,
@@ -1289,7 +1391,7 @@ fun SettingsScreen(
                     }
                     Switch(
                         checked = overlayActive,
-                        onCheckedChange = { onToggleOverlay() },
+                        onCheckedChange = null,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color(0xFF0B0B12),
                             checkedTrackColor = Mint,
@@ -1302,9 +1404,10 @@ fun SettingsScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Surface2.copy(alpha = 0.6f))
-                        .clickable { onOpenOverlay() }
+                        .clickable(role = Role.Button) { onOpenOverlay() }
                         .padding(horizontal = 12.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1314,7 +1417,7 @@ fun SettingsScreen(
                         Text(UiStrings.s015, color = TextHigh, fontSize = 12.5.sp)
                         Text(
                             "${Fonts.titleOf(prefs.overlayFontId)} · " +
-                                "${prefs.overlayFontSize.roundToInt()} sp · " +
+                                "${(if (prefs.overlayFontSize.isFinite()) prefs.overlayFontSize.coerceIn(10f, 40f) else 17f).roundToInt()} sp · " +
                                 UiText.overlayLines(prefs.overlayLines),
                             color = TextLow, fontSize = 10.5.sp
                         )
@@ -1333,9 +1436,10 @@ fun SettingsScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Surface2.copy(alpha = 0.6f))
-                        .clickable { onOpenFont() }
+                        .clickable(role = Role.Button) { onOpenFont() }
                         .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1354,36 +1458,68 @@ fun SettingsScreen(
                     )
                 }
                 Spacer(Modifier.height(12.dp))
+                val fontSizeSafe = if (prefs.fontSize.isFinite())
+                    prefs.fontSize.coerceIn(13f, 40f) else 21f
+                val fontWeightSafe = prefs.fontWeight.coerceIn(300, 700)
+                val letterSpacingSafe = if (prefs.letterSpacing.isFinite())
+                    prefs.letterSpacing.coerceIn(-0.5f, 2.5f) else 0f
+                val lineHeightSafe = if (prefs.lineHeight.isFinite())
+                    prefs.lineHeight.coerceIn(1f, 2f) else 1.35f
                 SliderRow(
                     label = UiStrings.s319,
-                    value = prefs.fontSize,
+                    value = fontSizeSafe,
                     range = 13f..40f,
-                    valueText = "${prefs.fontSize.roundToInt()} sp"
-                ) { v -> History.prefs.update { it.copy(fontSize = v.roundToInt().toFloat()) } }
+                    valueText = "${fontSizeSafe.roundToInt()} sp"
+                ) { v ->
+                    if (v.isFinite()) History.prefs.update {
+                        it.copy(fontSize = v.coerceIn(13f, 40f).roundToInt().toFloat())
+                    }
+                }
                 SliderRow(
                     label = UiStrings.s143,
-                    value = prefs.fontWeight.toFloat(),
+                    value = fontWeightSafe.toFloat(),
                     range = 300f..700f,
                     valueText = when {
-                        prefs.fontWeight <= 350 -> UiStrings.s306
-                        prefs.fontWeight <= 450 -> UiStrings.s207
-                        prefs.fontWeight <= 550 -> UiStrings.s165
-                        prefs.fontWeight <= 650 -> UiStrings.s270
+                        fontWeightSafe <= 350 -> UiStrings.s306
+                        fontWeightSafe <= 450 -> UiStrings.s207
+                        fontWeightSafe <= 550 -> UiStrings.s165
+                        fontWeightSafe <= 650 -> UiStrings.s270
                         else -> UiStrings.s050
                     }
-                ) { v -> History.prefs.update { it.copy(fontWeight = ((v / 100f).roundToInt() * 100).coerceIn(300, 700)) } }
+                ) { v ->
+                    if (v.isFinite()) History.prefs.update {
+                        it.copy(
+                            fontWeight = ((v / 100f).roundToInt() * 100)
+                                .coerceIn(300, 700)
+                        )
+                    }
+                }
                 SliderRow(
                     label = UiStrings.s127,
-                    value = prefs.letterSpacing,
+                    value = letterSpacingSafe,
                     range = -0.5f..2.5f,
-                    valueText = String.format(Locale.US, "%.1f", prefs.letterSpacing)
-                ) { v -> History.prefs.update { it.copy(letterSpacing = (v * 10f).roundToInt() / 10f) } }
+                    valueText = String.format(Locale.US, "%.1f", letterSpacingSafe)
+                ) { v ->
+                    if (v.isFinite()) History.prefs.update {
+                        it.copy(
+                            letterSpacing = ((v.coerceIn(-0.5f, 2.5f) * 10f)
+                                .roundToInt() / 10f)
+                        )
+                    }
+                }
                 SliderRow(
                     label = UiStrings.s305,
-                    value = prefs.lineHeight,
+                    value = lineHeightSafe,
                     range = 1.0f..2.0f,
-                    valueText = String.format(Locale.US, "%.2f", prefs.lineHeight)
-                ) { v -> History.prefs.update { it.copy(lineHeight = (v * 100f).roundToInt() / 100f) } }
+                    valueText = String.format(Locale.US, "%.2f", lineHeightSafe)
+                ) { v ->
+                    if (v.isFinite()) History.prefs.update {
+                        it.copy(
+                            lineHeight = ((v.coerceIn(1f, 2f) * 100f)
+                                .roundToInt() / 100f)
+                        )
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 ToggleRow(
                     title = UiStrings.s294,
@@ -1520,8 +1656,9 @@ fun SettingsScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable { confirmReset = true }
+                        .clickable(role = Role.Button) { confirmReset = true }
                         .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1536,33 +1673,38 @@ fun SettingsScreen(
                 )
                 if (!BuildConfig.PLAY) {
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    UiText.starGithubNote,
-                    color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier
-                        .clickable {
+                Box(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) {
                             openGithubUrl(
                                 ctx,
                                 "https://github.com/${BuildConfig.GITHUB_OWNER}/" +
                                     "${BuildConfig.GITHUB_REPO}/stargazers"
                             )
-                        }
-                        .padding(vertical = 4.dp)
-                )
+                        },
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Text(
+                        UiText.starGithubNote,
+                        color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.Medium
+                    )
+                }
                 Spacer(Modifier.height(2.dp))
-                Text(
-                    UiText.reportIssueLink,
-                    color = TextLow, fontSize = 11.sp,
-                    modifier = Modifier
-                        .clickable {
+                Box(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) {
                             openGithubUrl(
                                 ctx,
                                 "https://github.com/${BuildConfig.GITHUB_OWNER}/" +
                                     "${BuildConfig.GITHUB_REPO}/issues"
                             )
-                        }
-                        .padding(vertical = 4.dp)
-                )
+                        },
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Text(UiText.reportIssueLink, color = TextLow, fontSize = 11.sp)
+                }
                 }
                 Spacer(Modifier.height(8.dp))
                 Box(
@@ -1681,9 +1823,10 @@ fun SettingsScreen(
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Violet.copy(alpha = 0.12f))
-                            .clickable {
+                            .clickable(role = Role.Button) {
                                 val url = info.apkUrl ?: info.pageUrl
                                 if (!url.isNullOrBlank()) openGithubUrl(ctx, url)
                             }
@@ -1814,7 +1957,7 @@ fun SettingsScreen(
 
 /** URL kustom wajib https; http hanya untuk loopback lokal. Null = valid/kosong. */
 private fun customBaseUrlError(raw: String): String? {
-    val url = raw.trim()
+    val url = raw.trim { it == ' ' }
     if (url.isEmpty()) return null
     val ok = id.notula.app.stt.Http.isAllowedBaseUrl(url)
     if (ok) return null
@@ -1823,7 +1966,7 @@ private fun customBaseUrlError(raw: String): String? {
 
 /** Origin (scheme://host:port) atau null bila URL belum lengkap. */
 private fun customUrlOrigin(raw: String): String? = runCatching {
-    val uri = Uri.parse(raw.trim())
+    val uri = Uri.parse(raw.trim { it == ' ' })
     val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
     val host = uri.host?.lowercase(Locale.ROOT) ?: return null
     val port = when {
@@ -1843,8 +1986,9 @@ private suspend fun commitCustomBaseUrl(
     if (draft == old) return true to false
     val oldOrigin = customUrlOrigin(old)
     val newOrigin = customUrlOrigin(draft)
-    val clearKey = old.trim().isNotEmpty() && oldOrigin != null &&
-        newOrigin != null && oldOrigin != newOrigin
+    // Setiap perubahan origin (termasuk ke URL kosong/malformed) mencabut key
+    // lama agar tidak terbawa saat host valid berikutnya diisi.
+    val clearKey = old.trim { it == ' ' }.isNotEmpty() && oldOrigin != newOrigin
     val ok = withContext(Dispatchers.IO) {
         History.prefs.updateChecked { cur ->
             if (clearKey) cur.copy(
@@ -1859,6 +2003,7 @@ private suspend fun commitCustomBaseUrl(
 private fun isSafeGithubPage(url: String): Boolean = runCatching {
     val uri = Uri.parse(url.trim())
     val seg = uri.pathSegments
+    uri.userInfo == null &&
     uri.scheme.equals("https", true) &&
         uri.host.equals("github.com", true) &&
         (uri.port == -1 || uri.port == 443) &&
@@ -1904,6 +2049,7 @@ private fun EngineRow(engine: Engine, prefs: Prefs, selected: Boolean, onSelect:
         Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(if (selected) Violet.copy(alpha = 0.14f) else Color.Transparent)
             .border(

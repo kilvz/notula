@@ -105,7 +105,6 @@ object EngineResolver {
             }
         }
         if (choice.id.isBlank() || choice.id == "custom") return null
-        if (!LocalModels.isInstalled(context, choice.id)) return null
         return if (ModelPaths.isSafMode()) "saf://${choice.id}"
         else LocalModels.fileFor(context, choice.id)?.absolutePath
     }

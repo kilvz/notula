@@ -2,6 +2,7 @@ package id.notula.app.core
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -65,7 +66,11 @@ class SessionBusStatusTest {
         SessionBus.setEngineLabel("palsu", 0L)
         SessionBus.status("palsu", 0L)
         SessionBus.setElapsed(9_999L, 0L)
+        SessionBus.clearWave()
         SessionBus.pushWave(1f, 0L)
+        val wave = FloatArray(4)
+        SessionBus.copyWave(wave, System.nanoTime())
+        assertTrue(wave.all { it == 0f })
         SessionBus.offerAmplitude(1f, 0L)
         SessionBus.setAmplitude(1f, 0L)
         assertEquals(beforeLabel, SessionBus.engineLabel.value)
@@ -84,6 +89,19 @@ class SessionBusStatusTest {
         // Panggilan stop usang dari sesi lama harus diabaikan.
         SessionBus.stop(token = oldToken)
         assertEquals(CaptureStatus.STARTING, SessionBus.status.value)
+        SessionBus.stop()
+    }
+
+    @Test
+    fun addLineReportsWhetherLineWasAppended() {
+        SessionBus.stop()
+        val token = SessionBus.tryStartToken("uji")
+        assertTrue(token > 0L)
+        assertTrue(SessionBus.addLine("Halo dunia", null, "uji", token = token))
+        assertFalse(SessionBus.addLine("system", null, "uji", token = token))
+        assertFalse(SessionBus.addLine("Halo", null, "uji", token = token + 1))
+        assertEquals(1, SessionBus.lines.value.size)
+        assertEquals("Halo dunia", SessionBus.lines.value.first().text)
         SessionBus.stop()
     }
 }

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -215,6 +216,7 @@ fun SpeakerSheet(
     onRequestPermission: ((String) -> Unit)? = null
 ) {
     val ctx = LocalContext.current
+    val appCtx = remember(ctx) { ctx.applicationContext }
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val profiles by History.voices.profiles.collectAsStateWithLifecycle()
@@ -228,10 +230,10 @@ fun SpeakerSheet(
         sessionStatus == CaptureStatus.STOPPING || fileBusy.active
     var installed by remember { mutableStateOf<Boolean?>(null) }
     var recording by remember { mutableStateOf(false) }
-    val localBusy = localCount > 0 && !recording
-    val busyAny = captureBusy || localBusy
     var starting by remember { mutableStateOf(false) }
     var analyzing by remember { mutableStateOf(false) }
+    val localBusy = localCount > 0 && !recording && !analyzing
+    val busyAny = captureBusy || localBusy
     // Embedding/gender disimpan sebagai string saveable agar rekaman 5 detik
     // tidak hilang saat rotasi/konfigurasi berubah.
     var pendingEmbB64 by rememberSaveable { mutableStateOf<String?>(null) }
@@ -244,7 +246,7 @@ fun SpeakerSheet(
     var deleteProfile by remember { mutableStateOf<VoiceProfile?>(null) }
 
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        installed = withContext(Dispatchers.IO) { SpeakerModel.installed(ctx) }
+        installed = withContext(Dispatchers.IO) { SpeakerModel.installed(appCtx) }
     }
 
     // Konsumsi flag done: toast hanya pada transisi selesai saat sheet
@@ -252,10 +254,10 @@ fun SpeakerSheet(
     var doneToastShown by remember { mutableStateOf(progress.done) }
     androidx.compose.runtime.LaunchedEffect(progress.done) {
         if (progress.done) {
-            installed = withContext(Dispatchers.IO) { SpeakerModel.installed(ctx) }
+            installed = withContext(Dispatchers.IO) { SpeakerModel.installed(appCtx) }
             if (!doneToastShown && installed == true) {
                 doneToastShown = true
-                Toast.makeText(ctx, UiStrings.s199, Toast.LENGTH_SHORT).show()
+                Toast.makeText(appCtx, UiStrings.s199, Toast.LENGTH_SHORT).show()
             }
         } else {
             doneToastShown = false
@@ -269,7 +271,7 @@ fun SpeakerSheet(
             id.notula.app.stt.FileJob.state.value.active
         ) {
             Toast.makeText(
-                ctx,
+                appCtx,
                 UiStrings.s110,
                 Toast.LENGTH_LONG
             ).show()
@@ -281,18 +283,18 @@ fun SpeakerSheet(
             if (onRequestPermission != null) {
                 onRequestPermission(Manifest.permission.RECORD_AUDIO)
             } else {
-                Toast.makeText(ctx, UiStrings.s039, Toast.LENGTH_SHORT).show()
+                Toast.makeText(appCtx, UiStrings.s039, Toast.LENGTH_SHORT).show()
             }
             return
         }
         if (id.notula.app.core.SessionGuard.localCountFlow.value > 0) {
-            Toast.makeText(ctx, UiText.busyWaiting, Toast.LENGTH_SHORT).show()
+            Toast.makeText(appCtx, UiText.busyWaiting, Toast.LENGTH_SHORT).show()
             return
         }
-        val mem = MemoryGuard.info(ctx)
+        val mem = MemoryGuard.info(appCtx)
         if (mem.availMb < 450) {
             Toast.makeText(
-                ctx,
+                appCtx,
                 UiText.lowRamForEnroll(mem.availMb),
                 Toast.LENGTH_LONG
             ).show()
@@ -303,17 +305,17 @@ fun SpeakerSheet(
         scope.launch {
             if (!id.notula.app.core.SessionGuard.tryEnterLocal()) {
                 starting = false
-                Toast.makeText(ctx, UiText.busyWaiting, Toast.LENGTH_SHORT).show()
+                Toast.makeText(appCtx, UiText.busyWaiting, Toast.LENGTH_SHORT).show()
                 return@launch
             }
             recording = true
             try {
                 val installedNow = withContext(Dispatchers.IO) {
-                    runCatching { SpeakerModel.installed(ctx) }.getOrDefault(false)
+                    runCatching { SpeakerModel.installed(appCtx) }.getOrDefault(false)
                 }
                 if (!installedNow) {
                     installed = false
-                    Toast.makeText(ctx, UiStrings.s326, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(appCtx, UiStrings.s326, Toast.LENGTH_SHORT).show()
                     return@launch
                 }
                 val pcm = try {
@@ -326,7 +328,7 @@ fun SpeakerSheet(
                 recording = false
                 analyzing = true
                 if (pcm == null) {
-                    Toast.makeText(ctx, UiStrings.s089, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(appCtx, UiStrings.s089, Toast.LENGTH_SHORT).show()
                     return@launch
                 }
                 // Tolak sampel sunyi/terlalu pelan dan hitung RMS off-main.
@@ -336,12 +338,12 @@ fun SpeakerSheet(
                     kotlin.math.sqrt(sumSq / pcm.size.coerceAtLeast(1))
                 }
                 if (rms < 0.004) {
-                    Toast.makeText(ctx, UiStrings.s284, Toast.LENGTH_LONG).show()
+                    Toast.makeText(appCtx, UiStrings.s284, Toast.LENGTH_LONG).show()
                     return@launch
                 }
                 val guess = withContext(Dispatchers.Default) {
                     try {
-                        SpeakerIdentifier(ctx).use { it.identify(pcm) }
+                        SpeakerIdentifier(appCtx).use { it.identify(pcm) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (t: Throwable) {
@@ -349,12 +351,12 @@ fun SpeakerSheet(
                     }
                 }
                 if (guess == null) {
-                    Toast.makeText(ctx, UiStrings.s285, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(appCtx, UiStrings.s285, Toast.LENGTH_SHORT).show()
                     return@launch
                 }
                 val emb = guess.emb
                 if (emb == null) {
-                    Toast.makeText(ctx, UiStrings.s285, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(appCtx, UiStrings.s285, Toast.LENGTH_SHORT).show()
                     return@launch
                 }
                 pendingEmbB64 = VoiceStore.encodeEmb(emb)
@@ -403,9 +405,9 @@ fun SpeakerSheet(
                         .border(1.dp, Line, RoundedCornerShape(13.dp))
                         .clickable(enabled = !progress.active, role = Role.Button) {
                             if (id.notula.app.core.SessionGuard.isBusy()) {
-                                Toast.makeText(ctx, UiStrings.s109, Toast.LENGTH_SHORT).show()
+                                Toast.makeText(appCtx, UiStrings.s109, Toast.LENGTH_SHORT).show()
                             } else {
-                                SpeakerModel.download(ctx)
+                                SpeakerModel.download(appCtx)
                             }
                         }
                         .padding(horizontal = 12.dp, vertical = 12.dp),
@@ -435,6 +437,7 @@ fun SpeakerSheet(
                         Box(
                             Modifier
                                 .heightIn(min = 48.dp)
+                                .widthIn(min = 48.dp)
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(Coral.copy(alpha = 0.12f))
                                 .clickable(role = Role.Button) { SpeakerModel.cancel() }
@@ -532,6 +535,7 @@ fun SpeakerSheet(
                         Box(
                             Modifier
                                 .heightIn(min = 48.dp)
+                                .widthIn(min = 48.dp)
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(if (canSave) Violet else Surface1)
                                 .clickable(enabled = canSave, role = Role.Button) {
@@ -541,7 +545,7 @@ fun SpeakerSheet(
                                     busy = true
                                     scope.launch {
                                         val ok = try {
-                                            withContext(NonCancellable) {
+                                            withContext(NonCancellable + Dispatchers.IO) {
                                                 History.voices.enroll(name, pendingGender ?: "?", emb) != null
                                             }
                                         } catch (e: CancellationException) {
@@ -575,6 +579,7 @@ fun SpeakerSheet(
                         Box(
                             Modifier
                                 .heightIn(min = 48.dp)
+                                .widthIn(min = 48.dp)
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(Surface1)
                                 .clickable(
@@ -634,7 +639,7 @@ fun SpeakerSheet(
                     deleteProfile = null
                     scope.launch {
                         val ok = try {
-                            withContext(NonCancellable) { History.voices.delete(p.id) }
+                            withContext(NonCancellable + Dispatchers.IO) { History.voices.delete(p.id) }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (t: Throwable) {
@@ -703,7 +708,7 @@ private fun ProfileRow(p: VoiceProfile, onDelete: () -> Unit) {
         }
         IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
             Icon(
-                Icons.Rounded.Close, UiStrings.s101,
+                Icons.Rounded.Close, UiStrings.s101 + " " + p.name,
                 tint = TextLow,
                 modifier = Modifier.size(20.dp)
             )

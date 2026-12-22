@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -455,7 +457,10 @@ fun LocalModelsCard(
                     }
                     Spacer(Modifier.width(10.dp))
                     safScanMsg?.let { msg ->
-                        Text(msg, color = TextLow, fontSize = 10.sp, lineHeight = 14.sp)
+                        Text(
+                            msg, color = TextLow, fontSize = 10.sp, lineHeight = 14.sp,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
@@ -575,6 +580,7 @@ fun LocalModelsCard(
         Spacer(Modifier.height(6.dp))
 
         // ---------------- daftar model Whisper ----------------
+        Column(Modifier.selectableGroup()) {
         LocalModels.ALL.forEach { m ->
             val modelState = uiState.models[m.id] ?: LocalModelUiState()
             val installed = modelState.installed
@@ -591,9 +597,12 @@ fun LocalModelsCard(
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics { this.selected = selected }
                     .combinedClickable(
                         enabled = (installed || corrupt) && !downloading,
                         role = Role.RadioButton,
+                        onLongClickLabel = UiStrings.s099,
                         onClick = {
                             if (installed && !corrupt) guarded {
                                 History.prefs.update {
@@ -721,6 +730,7 @@ fun LocalModelsCard(
                 Spacer(Modifier.width(8.dp))
             }
         }
+        }
 
         // ---------------- Qwen3-ASR sebagai salah satu pilihan model ----------------
         val qwenInstalled = uiState.qwenInstalled
@@ -731,9 +741,12 @@ fun LocalModelsCard(
         Row(
             Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics { this.selected = qwenSelected }
                 .combinedClickable(
                     enabled = qwenInstalled && !qwen.active,
                     role = Role.RadioButton,
+                    onLongClickLabel = UiStrings.s099,
                     onClick = {
                         if (!qwenCorrupt) guarded {
                             History.prefs.update { it.copy(engine = Engine.QWEN) }
@@ -885,13 +898,17 @@ fun LocalModelsCard(
                 (if (prefs.autoModel) {
                     prefs.bestModelId?.takeIf { it.isNotBlank() } ?: prefs.localModelId
                 } else prefs.localModelId) == "custom"
-            val customReady = customExists != false && !importingCustom
+            val customReady = customExists == true && !importingCustom
             Row(
                 Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
+                    .heightIn(min = 48.dp)
+                    .semantics { this.selected = customActive }
                     .combinedClickable(
                         enabled = customReady,
+                        role = Role.RadioButton,
+                        onLongClickLabel = UiStrings.s099,
                         onClick = {
                             guarded {
                                 History.prefs.update {
@@ -983,7 +1000,12 @@ fun LocalModelsCard(
                 confirmButton = {
                     TextButton(onClick = {
                         if (id.notula.app.core.SessionGuard.isBusy()) {
-                            Toast.makeText(ctx, UiStrings.s108, Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                ctx,
+                                if (id.notula.app.core.SessionGuard.isLocalTaskActive())
+                                    UiText.modelTaskBusy else UiStrings.s108,
+                                Toast.LENGTH_SHORT
+                            ).show()
                         } else {
                             customDelete = false
                             scope.launch {
@@ -1018,6 +1040,8 @@ fun LocalModelsCard(
                                                 customModelPath = null,
                                                 localModelId = if (it.localModelId == "custom") next
                                                 else it.localModelId,
+                                                bestModelId = if (it.bestModelId == "custom") null
+                                                else it.bestModelId,
                                                 autoModel = if (it.localModelId == "custom") false
                                                 else it.autoModel
                                             )
@@ -1187,6 +1211,7 @@ private fun PillButton(
     Box(
         Modifier
             .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
             .clip(RoundedCornerShape(9.dp))
             .background(background)
             .clickable(role = Role.Button, onClick = onClick)
@@ -1197,7 +1222,9 @@ private fun PillButton(
             text,
             color = color,
             fontSize = fontSize,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
     }
 }
@@ -1212,6 +1239,7 @@ private fun StorageChoiceRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) Violet.copy(alpha = 0.12f) else Surface2.copy(alpha = 0.5f))
             .border(

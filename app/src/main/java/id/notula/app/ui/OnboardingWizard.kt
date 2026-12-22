@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -333,7 +334,10 @@ fun OnboardingWizard(
 @Composable
 private fun AudioLanguageStep(prefs: Prefs) {
     SectionCard(title = UiStrings.s025, accent = Mint) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        FlowRow(
+            modifier = Modifier.selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
             AUDIO_LANGS.forEach { code ->
                 WizardChip(
                     label = languageLabel(code),
@@ -350,7 +354,10 @@ private fun AudioLanguageStep(prefs: Prefs) {
     }
     Spacer(Modifier.height(12.dp))
     SectionCard(title = UiText.uiLangTitle, subtitle = UiText.uiLangSubtitle, accent = Mint) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        FlowRow(
+            modifier = Modifier.selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
             listOf(
                 "auto" to UiText.uiLangSystem,
                 "en" to "English",
@@ -376,7 +383,10 @@ private fun OutputLanguageStep(prefs: Prefs) {
             "en" to "English",
             "ms" to "Melayu"
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        FlowRow(
+            modifier = Modifier.selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
             langs.forEach { (code, label) ->
                 WizardChip(
                     label = label,
@@ -402,7 +412,10 @@ private fun OutputLanguageStep(prefs: Prefs) {
             Spacer(Modifier.height(10.dp))
             Text(UiStrings.s183, color = TextMid, fontSize = 11.5.sp)
             Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(
+                modifier = Modifier.selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
                 listOf(
                     "google" to UiText.translationEngineGoogle,
                     "mlkit" to UiText.translationEngineLocal
@@ -472,10 +485,9 @@ private fun EngineStep(prefs: Prefs) {
                         )
                         .selectable(
                             selected = active,
-                            enabled = !active,
                             role = Role.RadioButton
                         ) {
-                            History.prefs.update { it.copy(engine = engine) }
+                            if (!active) History.prefs.update { it.copy(engine = engine) }
                         }
                         .padding(horizontal = 13.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -558,7 +570,7 @@ private fun ModelStep(
                                     Intent(Intent.ACTION_VIEW, Uri.parse(engine.docsUrl))
                                 )
                             }.onFailure {
-                                Toast.makeText(ctx, UiStrings.s122, Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, UiText.settingsOpenFailed, Toast.LENGTH_SHORT).show()
                             }
                         }
                 )
@@ -628,7 +640,7 @@ private fun SourceStep(prefs: Prefs, permTick: Int, onOpenApps: () -> Unit) {
                             Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
                         )
                     }.onFailure {
-                        Toast.makeText(ctx, UiStrings.s122, Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, UiText.settingsOpenFailed, Toast.LENGTH_SHORT).show()
                     }
                 },
             contentAlignment = Alignment.Center
@@ -678,7 +690,7 @@ private fun PermissionStep(permTick: Int, onRequestPermission: (String) -> Unit)
                         )
                     )
                 }.onFailure {
-                    Toast.makeText(ctx, UiStrings.s122, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, UiText.settingsOpenFailed, Toast.LENGTH_SHORT).show()
                 }
             }
         )
@@ -771,7 +783,7 @@ private fun FeaturesStep(prefs: Prefs, permTick: Int) {
                             )
                         )
                     }.onFailure {
-                        Toast.makeText(ctx, UiStrings.s122, Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, UiText.settingsOpenFailed, Toast.LENGTH_SHORT).show()
                     }
                 } else {
                     History.prefs.update { it.copy(overlayEnabled = v) }
@@ -818,7 +830,7 @@ private fun SummaryStep(prefs: Prefs, permTick: Int) {
         modelProgress.done, modelProgress.active
     ) {
         value = withContext(Dispatchers.IO) {
-            if (prefs.localModelId == "custom") {
+            if (effectiveLocalId == "custom") {
                 prefs.customModelPath?.let { File(it).let { f -> f.isFile && f.length() > 0L } } == true
             } else {
                 LocalModels.isInstalled(ctx, effectiveLocalId)
@@ -878,7 +890,7 @@ private fun SummaryStep(prefs: Prefs, permTick: Int) {
         Text(
             when {
                 prefs.engine == Engine.LOCAL && localReady == false &&
-                    prefs.localModelId == "custom" -> UiText.wizardCustomModelMissing
+                    effectiveLocalId == "custom" -> UiText.wizardCustomModelMissing
                 prefs.engine == Engine.LOCAL && localReady == false && prefs.autoDownloadLocal ->
                     UiStrings.s197
                 prefs.engine == Engine.LOCAL && localReady == false ->
@@ -901,8 +913,9 @@ private fun SummaryStep(prefs: Prefs, permTick: Int) {
 private fun WizardChip(label: String, active: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
-            .heightIn(min = 48.dp)
             .padding(vertical = 2.dp)
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (active) Mint.copy(alpha = 0.16f) else Surface2)
             .border(
@@ -1002,7 +1015,7 @@ private fun WizardPermRow(title: String, granted: Boolean, actionLabel: String, 
 
 /** URL kustom wajib https; http hanya untuk loopback lokal. Null = valid/kosong. */
 private fun wizardCustomBaseUrlError(raw: String): String? {
-    val url = raw.trim()
+    val url = raw.trim { it == ' ' }
     if (url.isEmpty()) return null
     val ok = id.notula.app.stt.Http.isAllowedBaseUrl(url)
     if (ok) return null

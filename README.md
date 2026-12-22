@@ -29,7 +29,7 @@ Please don't include API keys or personal data in reports.
   - Other apps' audio via `AudioPlaybackCapture` (Android 10+).
   - Microphone + app audio at the same time, each line labelled by source.
 - **First-run wizard** — an 8-step setup (starting with the spoken language) that walks through output language/translation, engine, model storage, audio source, permissions, and display options before first use.
-- **Per-app filtering** — only transcribe audio from apps you choose. Foreground-app detection uses **Usage Access** (granted by you in system Settings; no Accessibility Service and no screen-content access). The picker lists only launchable apps (via scoped `<queries>`) and is searchable.
+- **Per-app filtering** — only transcribe audio from apps you choose. Foreground-app detection uses **Usage Access** (granted by you in system Settings; no Accessibility Service and no screen-content access). The picker lists launchable apps via scoped `<queries>` (the non-Play build also includes installed apps) and is searchable.
 - **Floating captions (overlay)** — a bubble + caption panel on top of films/videos/other apps.
   - Turning on the overlay **starts recording immediately**.
   - **REC/STOP buttons on the overlay panel** (and long-pressing the bubble) to start/stop without opening Notula.
@@ -104,7 +104,7 @@ Can be turned off with the **Automatically download the best model** switch.
 
 ## Background model downloads
 
-- Whisper/Qwen/speaker/noise-reduction model downloads run with progress notifications (Whisper/Qwen in a **`dataSync` foreground service**; percent, MB, file name, Cancel button). Switching apps or locking the screen does not stop the foreground-service downloads.
+- Whisper/Qwen/speaker/noise-reduction model downloads run in a **`dataSync` foreground service** with progress notifications (percent, MB, file name, Cancel button). Switching apps or locking the screen does not stop these downloads.
 - Downloads use **HTTP Range** so they can be resumed (`Resume`) after a network drop; `.part` files are kept.
 - Every file is verified with **SHA-256** against the official checksum after completion. On mismatch the file is deleted and the status becomes “Checksum mismatch — download again”.
 - The **Check model checksums** button re-verifies installed Whisper and Qwen models; speaker and noise-reduction models are verified when opened/downloaded.
@@ -146,7 +146,7 @@ Build output APK: `app/build/outputs/apk/release/app-release.apk` when signed by
 app/src/main/
   cpp/                     whisper.cpp + JNI (whisper_jni.cpp)
   jniLibs/                 prebuilt sherpa-onnx / ONNX Runtime native libraries
-  assets/                  bundled YAMNet model/labels, license text, benchmark wav
+  assets/                  bundled YAMNet labels and third-party license text
   java/id/notula/app/
     capture/               App detection (Usage Access; no Accessibility Service)
     core/                  models, preferences, state bus, session storage
@@ -170,6 +170,10 @@ If Notula helps you — following conversations, calls, classes, or videos throu
 - ONNX Runtime — MIT.
 - Google ML Kit — Google Terms of Service.
 - TensorFlow Lite / LiteRT (YAMNet sound detection) — Apache-2.0.
+- AndroidX / Jetpack Compose, Kotlin, OkHttp, Apache Commons Compress, Material Icons — Apache-2.0.
+- AudioSet labels — CC BY 4.0 (dataset) / CC BY-SA 4.0 (ontology and Indonesian translation).
+- Downloadable models — Whisper (MIT), Qwen3-ASR, 3D-Speaker CAM++, VoxLock, DPDFNet (Apache-2.0), GTCRN (MIT).
 - Google Fonts fonts — SIL Open Font License 1.1.
+- Full license texts and attributions: `app/src/main/assets/licenses.txt`.
 - This app's code was created specifically for the Notula project.
 - Native libraries: whisper.cpp is vendored from source under `app/src/main/cpp/whisper.cpp`; sherpa-onnx and ONNX Runtime ship as prebuilt binaries in `app/src/main/jniLibs/` (see their upstream releases for provenance).

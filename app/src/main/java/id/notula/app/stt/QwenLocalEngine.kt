@@ -210,6 +210,7 @@ class QwenLocalEngine(
         freed = true
         runCatching { recognizer?.release() }
         recognizer = null
+        floatBuf = FloatArray(0)
         runCatching { keepAlive?.close() }
     }
 

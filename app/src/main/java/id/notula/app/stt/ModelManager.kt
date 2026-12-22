@@ -50,6 +50,8 @@ object ModelManager {
     val progress: StateFlow<Progress> = _progress.asStateFlow()
     /** Serialisasi unduh/verifikasi/hapus agar tidak saling menimpa berkas. */
     private val lock = Mutex()
+    /** Serialisasi baca/tulis _progress, termasuk terhadap cancel(). */
+    private val progressLock = Any()
     /** Naik setiap cancel(); unduhan yang menangkap epoch lama wajib berhenti. */
     private val cancelEpoch = AtomicInteger(0)
     /** Epoch hapus per model agar unduhan yang sedang antre lock tidak menghidupkan ulang berkas. */
@@ -75,7 +77,18 @@ object ModelManager {
         if (!ignoreCorrupt && History.prefs.prefs.corruptModels.contains(id)) return false
         if (ModelPaths.isSafMode()) {
             val len = ModelPaths.safLength(ctx, model.file, model.bytes)
-            return if (model.bytes > 0) len == model.bytes else len > 5_000_000
+            if (model.bytes > 0) {
+                if (len > 0) return len == model.bytes
+                // Provider SAF bisa melaporkan ukuran 0; andalkan hasil adopsi
+                // terverifikasi yang dicek SHA-256 (sama seperti LocalModels).
+                if (History.prefs.prefs.verifiedModels.contains(id)) {
+                    return ModelPaths.safValidDocumentCached(
+                        ctx, model.file, model.bytes, model.sha256
+                    )
+                }
+                return false
+            }
+            return len > 5_000_000
         }
         val file = LocalModels.fileFor(ctx, id) ?: return false
         if (!file.isFile || !file.canRead()) return false
@@ -103,20 +116,26 @@ object ModelManager {
 
     /** Laporkan kegagalan start FGS unduhan agar UI tidak menunggu selamanya. */
     fun reportStartFailure(id: String? = null) {
-        if (_progress.value.active) return
-        _progress.value = Progress(
-            active = false, modelId = id.orEmpty(),
-            error = UiText.downloadStartFailed
-        )
+        synchronized(progressLock) {
+            if (_progress.value.active) return
+            _progress.value = Progress(
+                active = false, modelId = id.orEmpty(),
+                error = UiText.downloadStartFailed
+            )
+        }
     }
 
     fun download(ctx: Context, id: String, manual: Boolean = false) {
         if (manual) manualStartGuardUntil = android.os.SystemClock.elapsedRealtime() + 5_000L
         if (!DownloadService.startWhisper(ctx, id, manual)) {
-            _progress.value = Progress(
-                active = false, modelId = id, manual = manual,
-                error = UiText.downloadStartFailed
-            )
+            synchronized(progressLock) {
+                if (!_progress.value.active) {
+                    _progress.value = Progress(
+                        active = false, modelId = id, manual = manual,
+                        error = UiText.downloadStartFailed
+                    )
+                }
+            }
         }
     }
 
@@ -128,8 +147,9 @@ object ModelManager {
         if (ModelPaths.isSafMode()) {
             val docs = ModelPaths.safDocuments(ctx, model.file)
             if (docs.isEmpty()) return Check.MISSING
-            val sized = if (model.bytes > 0) docs.filter {
-                ModelPaths.documentSize(ctx, it) == model.bytes
+            val sized = if (model.bytes > 0) docs.filter { doc ->
+                val len = ModelPaths.documentSize(ctx, doc)
+                len <= 0L || len == model.bytes
             } else docs
             if (sized.isEmpty()) return Check.BAD
             var ioError = false
@@ -162,7 +182,14 @@ object ModelManager {
         val epoch = cancelEpoch.get()
         val delEpoch = deleteEpoch(id).get()
         if (!alreadyGuarded && !SessionGuard.tryEnterLocal()) {
-            _progress.value = Progress(active = false, modelId = id, error = UiStrings.s366)
+            synchronized(progressLock) {
+                if (!_progress.value.active) {
+                    _progress.value = Progress(
+                        active = false, modelId = id, manual = manual,
+                        error = UiStrings.s366
+                    )
+                }
+            }
             return@withContext false
         }
         try {
@@ -182,19 +209,37 @@ object ModelManager {
         fun cancelled() = cancelEpoch.get() != epoch ||
             deleteEpoch(id).get() != delEpoch
         val model = LocalModels.byId(id) ?: return false
-        if (cancelled()) {
-            _progress.value = Progress(active = false, modelId = id, error = UiText.cancelled)
-            return false
-        }
-        if (model.sha256.isBlank()) {
-            _progress.value = Progress(active = false, modelId = id, error = UiText.downloadFailed)
-            return false
+        synchronized(progressLock) {
+            if (cancelled()) {
+                _progress.value = Progress(active = false, modelId = id, error = UiText.cancelled)
+                return false
+            }
+            if (model.sha256.isBlank()) {
+                _progress.value = Progress(active = false, modelId = id, error = UiText.downloadFailed)
+                return false
+            }
         }
         val target = LocalModels.fileFor(ctx, id) ?: return false
         target.parentFile?.mkdirs()
         val part = File(target.absolutePath + ".part")
         val total = if (model.bytes > 0) model.bytes else model.sizeMb.toLong() * 1024 * 1024
-        _progress.value = Progress(active = true, modelId = id, total = total, manual = manual)
+        synchronized(progressLock) {
+            if (cancelled()) {
+                _progress.value = Progress(active = false, modelId = id, error = UiText.cancelled)
+                return false
+            }
+            _progress.value = Progress(active = true, modelId = id, total = total, manual = manual)
+        }
+        fun finishSuccess() {
+            synchronized(progressLock) {
+                if (cancelled()) throw CancellationException("cancelled")
+                _progress.value = Progress(
+                    active = false, modelId = id,
+                    downloaded = total, total = total,
+                    done = true, manual = manual
+                )
+            }
+        }
         return try {
             var corrupt = History.prefs.prefs.corruptModels.contains(id)
             if (!corrupt && isInstalled(ctx, id)) {
@@ -204,17 +249,13 @@ object ModelManager {
                 // ulang; error I/O = berhenti tanpa menandai korup.
                 when (checkInstalled(ctx, model)) {
                     Check.OK -> {
+                        finishSuccess()
                         History.prefs.update {
                             it.copy(
                                 verifiedModels = it.verifiedModels + id,
                                 corruptModels = it.corruptModels - id
                             )
                         }
-                        _progress.value = Progress(
-                            active = false, modelId = id,
-                            downloaded = total, total = total,
-                            done = true, manual = manual
-                        )
                         return true
                     }
                     Check.IO_ERROR -> error(UiText.downloadFailed)
@@ -234,9 +275,18 @@ object ModelManager {
                 // Bersihkan hanya berkas yang benar-benar rusak; staging lokal
                 // yang sudah cocok ukuran+SHA-256 dipertahankan agar retry
                 // setelah gagal copyToSaf tidak mengunduh ulang ratusan MB.
-                if (ModelPaths.isSafMode() &&
-                    !ModelPaths.deleteSaf(ctx, model.file)
-                ) error(UiText.copyToFolderFailed)
+                if (ModelPaths.isSafMode()) {
+                    when (checkInstalled(ctx, model)) {
+                        Check.OK, Check.MISSING -> Unit
+                        // Error I/O sementara bukan bukti korup: jangan hapus SAF.
+                        Check.IO_ERROR -> error(UiText.downloadFailed)
+                        Check.BAD -> {
+                            if (!ModelPaths.deleteSaf(ctx, model.file)) {
+                                error(UiText.copyToFolderFailed)
+                            }
+                        }
+                    }
+                }
                 val localOk = target.isFile && target.length() == model.bytes &&
                     ModelPaths.fileMatchesSha(target, model.sha256)
                 if (!localOk) {
@@ -246,23 +296,21 @@ object ModelManager {
                 }
                 runCatching { part.delete() }
             }
+            if (cancelled()) throw CancellationException("cancelled")
             if (ModelPaths.isSafMode() && target.isFile && target.length() == model.bytes &&
                 model.sha256.isNotBlank() && ModelPaths.fileMatchesSha(target, model.sha256)
             ) {
                 // Salinan staging lokal sudah terverifikasi: jangan unduh ulang
                 // hanya karena salin ke SAF sebelumnya gagal.
+                if (cancelled()) throw CancellationException("cancelled")
                 if (ModelPaths.copyToSaf(ctx, model.file, target)) {
+                    finishSuccess()
                     History.prefs.update {
                         it.copy(
                             verifiedModels = it.verifiedModels + id,
                             corruptModels = it.corruptModels - id
                         )
                     }
-                    _progress.value = Progress(
-                        active = false, modelId = id,
-                        downloaded = total, total = total,
-                        done = true, manual = manual
-                    )
                     return true
                 }
                 error(UiText.copyToFolderFailed)
@@ -285,8 +333,8 @@ object ModelManager {
                     isCancelled = { cancelled() },
                     activeCall = activeCall
                 ) { downloadedInFile ->
-                    if (!cancelled()) {
-                        _progress.value = _progress.value.copy(
+                    synchronized(progressLock) {
+                        if (!cancelled()) _progress.value = _progress.value.copy(
                             active = true, modelId = id, error = null,
                             downloaded = downloadedInFile,
                             total = total
@@ -296,6 +344,7 @@ object ModelManager {
             } catch (e: ModelHttpException) {
                 error(UiText.httpDownloadFailed(e.code))
             }
+            if (cancelled()) throw CancellationException("cancelled")
             val got = if (part.isFile) part.length() else 0L
             if (model.bytes > 0 && got != model.bytes) {
                 if (got > model.bytes) runCatching { part.delete() }
@@ -303,7 +352,9 @@ object ModelManager {
                 error(UiText.modelFileIncomplete)
             }
             if (!LocalModels.isComplete(part, id)) error(UiText.modelFileIncomplete)
+            if (cancelled()) throw CancellationException("cancelled")
             val hash = Hash.sha256(part)
+            if (cancelled()) throw CancellationException("cancelled")
             if (model.sha256.isNotBlank()) {
                 if (hash == null) error(UiText.downloadFailed)
                 if (!hash.equals(model.sha256, ignoreCase = true)) {
@@ -330,35 +381,37 @@ object ModelManager {
                 // internal: engine native membaca path nyata dari staging
                 // (lihat ModelPaths.stagedCopy), menghapusnya memaksa salin
                 // ulang ratusan MB pada sesi berikutnya.
+                if (cancelled()) throw CancellationException("cancelled")
                 if (!ModelPaths.copyToSaf(ctx, model.file, target)) {
                     error(UiText.copyToFolderFailed)
                 }
+                if (cancelled()) throw CancellationException("cancelled")
             }
+            finishSuccess()
             History.prefs.update {
                 it.copy(
                     verifiedModels = it.verifiedModels + id,
                     corruptModels = it.corruptModels - id
                 )
             }
-            _progress.value = Progress(
-                active = false, modelId = id,
-                downloaded = total, total = total,
-                done = true, manual = manual
-            )
             true
         } catch (t: CancellationException) {
-            _progress.value = Progress(
-                active = false, modelId = id, error = UiText.cancelled, manual = manual
-            )
+            synchronized(progressLock) {
+                _progress.value = Progress(
+                    active = false, modelId = id, error = UiText.cancelled, manual = manual
+                )
+            }
             if (!currentCoroutineContext().isActive) throw t
             false
         } catch (t: Throwable) {
-            _progress.value = Progress(
-                active = false, modelId = id,
-                error = if (cancelled()) UiText.cancelled
-                else t.message ?: UiText.downloadFailed,
-                manual = manual
-            )
+            synchronized(progressLock) {
+                _progress.value = Progress(
+                    active = false, modelId = id,
+                    error = if (cancelled()) UiText.cancelled
+                    else t.message ?: UiText.downloadFailed,
+                    manual = manual
+                )
+            }
             false
         }
     }
@@ -385,61 +438,102 @@ object ModelManager {
      * Error I/O (stream null / provider gagal) tidak menandai model korup;
      * hash resmi kosong tidak dianggap valid.
      */
-    suspend fun verify(ctx: Context, id: String): Boolean = withContext(Dispatchers.IO) {
-        val model = LocalModels.byId(id) ?: return@withContext false
-        lock.withLock {
-            when (checkInstalled(ctx, model)) {
-                Check.OK -> {
-                    History.prefs.update {
-                        it.copy(
-                            verifiedModels = it.verifiedModels + id,
-                            corruptModels = it.corruptModels - id
-                        )
+    suspend fun verify(ctx: Context, id: String): Boolean =
+        verify(ctx, id, alreadyGuarded = false)
+
+    private suspend fun verify(
+        ctx: Context,
+        id: String,
+        alreadyGuarded: Boolean
+    ): Boolean = verifyInternal(ctx, id, alreadyGuarded) == Check.OK
+
+    /** Seperti verify(), tetapi mengembalikan status rinci agar IO error Tidak
+     *  dihitung sebagai berkas korup. */
+    private suspend fun verifyInternal(
+        ctx: Context,
+        id: String,
+        alreadyGuarded: Boolean
+    ): Check = withContext(Dispatchers.IO) {
+        val model = LocalModels.byId(id) ?: return@withContext Check.MISSING
+        if (!alreadyGuarded && !SessionGuard.tryEnterLocal()) return@withContext Check.IO_ERROR
+        try {
+            lock.withLock {
+                when (val check = checkInstalled(ctx, model)) {
+                    Check.OK -> {
+                        History.prefs.update {
+                            it.copy(
+                                verifiedModels = it.verifiedModels + id,
+                                corruptModels = it.corruptModels - id
+                            )
+                        }
+                        check
                     }
-                    true
-                }
-                Check.BAD -> {
-                    History.prefs.update {
-                        it.copy(
-                            corruptModels = it.corruptModels + id,
-                            verifiedModels = it.verifiedModels - id
-                        )
+                    Check.BAD -> {
+                        History.prefs.update {
+                            it.copy(
+                                corruptModels = it.corruptModels + id,
+                                verifiedModels = it.verifiedModels - id
+                            )
+                        }
+                        check
                     }
-                    false
-                }
-                Check.MISSING -> {
-                    History.prefs.update {
-                        it.copy(verifiedModels = it.verifiedModels - id)
+                    Check.MISSING -> {
+                        History.prefs.update {
+                            it.copy(verifiedModels = it.verifiedModels - id)
+                        }
+                        check
                     }
-                    false
+                    Check.IO_ERROR -> check
                 }
-                Check.IO_ERROR -> false
             }
+        } finally {
+            if (!alreadyGuarded) SessionGuard.exitLocal()
         }
     }
 
     /** Periksa semua model Whisper yang terpasang. */
     suspend fun verifyInstalled(ctx: Context): String {
-        // Ikut sertakan model yang ditandai korup agar bisa dipulihkan bila
-        // berkasnya sudah diperbaiki/diganti pengguna.
-        val installed = LocalModels.ALL.filter { isInstalled(ctx, it.id, ignoreCorrupt = true) }
-        if (installed.isEmpty()) return UiText.noModelsInstalled
-        var ok = 0
-        var bad = 0
-        for (m in installed) {
-            if (verify(ctx, m.id)) ok++ else bad++
+        if (!SessionGuard.tryEnterLocal()) return UiText.busyWaiting
+        try {
+            // Ikut sertakan model yang ditandai korup agar bisa dipulihkan bila
+            // berkasnya sudah diperbaiki/diganti pengguna.
+            val installed = LocalModels.ALL.filter {
+                isInstalled(ctx, it.id, ignoreCorrupt = true)
+            }
+            if (installed.isEmpty()) return UiText.noModelsInstalled
+            var ok = 0
+            var bad = 0
+            var ioErr = 0
+            for (m in installed) {
+                when (verifyInternal(ctx, m.id, alreadyGuarded = true)) {
+                    Check.OK -> ok++
+                    Check.IO_ERROR -> ioErr++
+                    Check.BAD -> bad++
+                    Check.MISSING -> Unit // hilang bersamaan; bukan korup
+                }
+            }
+            return when {
+                ok == 0 && bad == 0 && ioErr == 0 -> UiText.noModelsInstalled
+                bad == 0 && ioErr == 0 -> UiText.modelsVerified(ok)
+                ioErr > 0 -> UiText.modelsSomeIo(ok, bad, ioErr)
+                else -> UiText.modelsSomeBad(ok, bad)
+            }
+        } finally {
+            SessionGuard.exitLocal()
         }
-        return if (bad == 0) UiText.modelsVerified(ok)
-        else UiText.modelsSomeBad(ok, bad)
     }
 
     fun cancel() {
-        cancelEpoch.incrementAndGet()
-        runCatching { activeCall.get()?.cancel() }
-        // Jangan tampilkan error "Dibatalkan" palsu saat tidak ada unduhan.
-        if (_progress.value.active) {
-            _progress.value = _progress.value.copy(active = false, error = UiText.cancelled)
+        var callToCancel: Call? = null
+        synchronized(progressLock) {
+            cancelEpoch.incrementAndGet()
+            // Jangan tampilkan error "Dibatalkan" palsu saat tidak ada unduhan.
+            if (_progress.value.active) {
+                _progress.value = _progress.value.copy(active = false, error = UiText.cancelled)
+                callToCancel = activeCall.get()
+            }
         }
+        runCatching { callToCancel?.cancel() }
     }
 
     suspend fun delete(ctx: Context, id: String, alreadyGuarded: Boolean = false): Boolean =
@@ -453,9 +547,18 @@ object ModelManager {
                 // menunggu lock dengan epoch lama harus ikut batal, bukan
                 // mengunduh ulang berkas yang baru saja dihapus.
                 deleteEpoch(id).incrementAndGet()
-                // Hanya batalkan unduhan bila yang aktif adalah model ini.
-                val p = _progress.value
-                if (p.active && p.modelId == id) cancel()
+                // Hanya batalkan unduhan bila yang aktif adalah model ini,
+                // dicek+diubah atomik terhadap selesai/mulainya unduhan lain.
+                var callToCancel: Call? = null
+                synchronized(progressLock) {
+                    val p = _progress.value
+                    if (p.active && p.modelId == id) {
+                        cancelEpoch.incrementAndGet()
+                        _progress.value = p.copy(active = false, error = UiText.cancelled)
+                        callToCancel = activeCall.get()
+                    }
+                }
+                runCatching { callToCancel?.cancel() }
                 lock.withLock { deleteLocked(appCtx, id) }
             } finally {
                 if (!alreadyGuarded) SessionGuard.exitLocal()
@@ -478,6 +581,7 @@ object ModelManager {
             }
         }
         val ok = safOk && localOk
+        if (ok) ModelPaths.clearSafValidCache()
         // Status hanya dibersihkan bila semua berkas benar-benar terhapus;
         // bila gagal, berkas yatim tidak disembunyikan dari status UI.
         if (ok) {
@@ -487,19 +591,23 @@ object ModelManager {
                     corruptModels = it.corruptModels - id
                 )
             }
-            if (_progress.value.modelId == id) {
-                _progress.value = Progress()
+            synchronized(progressLock) {
+                if (_progress.value.modelId == id) _progress.value = Progress()
             }
-        } else if (_progress.value.modelId == id) {
-            _progress.value = _progress.value.copy(
-                active = false, error = UiText.saveModelFailed
-            )
+        } else synchronized(progressLock) {
+            if (_progress.value.modelId == id) {
+                _progress.value = _progress.value.copy(
+                    active = false, error = UiText.saveModelFailed
+                )
+            }
         }
         return ok
     }
 
     fun clearMessage() {
-        if (_progress.value.active) return
-        _progress.value = _progress.value.copy(done = false, error = null)
+        synchronized(progressLock) {
+            if (_progress.value.active) return
+            _progress.value = _progress.value.copy(done = false, error = null)
+        }
     }
 }

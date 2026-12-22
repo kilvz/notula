@@ -180,35 +180,43 @@ object SessionBus {
      * berarti, supaya waveform tidak memicu recomposition 50x per detik.
      */
     fun offerAmplitude(v: Float, token: Long? = null) {
-        if (isStaleLocked(token)) return
         val safe = if (v.isFinite()) v.coerceIn(0f, 1f) else 0f
-        synchronized(ampLock) {
-            val now = android.os.SystemClock.elapsedRealtime()
-            val dt = (now - lastAmpAt).coerceIn(1L, 200L)
-            lastAmpAt = now
-            val decay = (1f - dt / 700f).coerceIn(0.80f, 0.995f)
-            val cur = _amplitude.value
-            val next = maxOf(safe, cur * decay)
-            val sinceEmit = now - lastAmpEmitAt
-            if (sinceEmit < 50L && kotlin.math.abs(next - cur) < 0.02f) return
-            lastAmpEmitAt = now
-            _amplitude.value = next
+        // startLock diperiksa bersama state: stop()/start baru tidak boleh
+        // menyelip di antara cek token dan penulisan sampel sesi lama.
+        synchronized(startLock) {
+            if (isStaleLocked(token)) return
+            synchronized(ampLock) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val dt = (now - lastAmpAt).coerceIn(1L, 200L)
+                lastAmpAt = now
+                val decay = (1f - dt / 700f).coerceIn(0.80f, 0.995f)
+                val cur = _amplitude.value
+                val next = maxOf(safe, cur * decay)
+                val sinceEmit = now - lastAmpEmitAt
+                if (sinceEmit < 50L && kotlin.math.abs(next - cur) < 0.02f) return
+                lastAmpEmitAt = now
+                _amplitude.value = next
+            }
         }
     }
 
     fun setAmplitude(v: Float, token: Long? = null) {
-        if (isStaleLocked(token)) return
-        _amplitude.value = if (v.isFinite()) v.coerceIn(0f, 1f) else 0f
+        synchronized(startLock) {
+            if (isStaleLocked(token)) return
+            _amplitude.value = if (v.isFinite()) v.coerceIn(0f, 1f) else 0f
+        }
     }
 
     /** Simpan satu level audio mentah (0..1) untuk waveform. Dipanggil ~50x/detik. */
     fun pushWave(v: Float, token: Long? = null) {
-        if (isStaleLocked(token)) return
         val safe = if (v.isFinite()) v.coerceIn(0f, 1f) else 0f
-        synchronized(waveLock) {
-            waveRing[(waveCount % waveRing.size).toInt()] = safe
-            waveCount++
-            waveLastNs = System.nanoTime()
+        synchronized(startLock) {
+            if (isStaleLocked(token)) return
+            synchronized(waveLock) {
+                waveRing[(waveCount % waveRing.size).toInt()] = safe
+                waveCount++
+                waveLastNs = System.nanoTime()
+            }
         }
     }
 
@@ -278,13 +286,13 @@ object SessionBus {
         speakerEmb: String? = null,
         speakerProfileId: String? = null,
         token: Long
-    ) {
+    ): Boolean {
         // Saring halusinasi umum model (mis. "system" saat audio hanya derau).
         val clean = TranscriptCleaner.clean(text)
-        if (clean.isBlank()) return
+        if (clean.isBlank()) return false
         val now = System.currentTimeMillis()
         synchronized(startLock) {
-            if (isStaleLocked(token)) return
+            if (isStaleLocked(token)) return false
             val start = _startedAt.value ?: now
             val line = TranscriptLine(
                 id = ids.incrementAndGet(),
@@ -304,6 +312,7 @@ object SessionBus {
             }
             _interim.value = ""
         }
+        return true
     }
 
     fun addSound(text: String, offsetMs: Long, token: Long) {

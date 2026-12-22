@@ -1,6 +1,7 @@
 package id.notula.app.core
 
 import android.content.Context
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -9,6 +10,109 @@ import id.notula.app.stt.QwenManager
 class PrefsStore(context: Context) {
 
     private val sp = context.getSharedPreferences("notula_prefs", Context.MODE_PRIVATE)
+
+    companion object {
+        /** Penanda origin URL yang terikat ke kunci API Engine.CUSTOM di dalam blob terenkripsi. */
+        private const val CUSTOM_ORIGIN_KEY = "__custom_origin"
+        /** Flag sementara saat kunci lama gagal didekripsi lalu URL kustom berubah. */
+        private const val CUSTOM_ORIGIN_INVALID = "custom_key_origin_invalid"
+        /** Engine yang kuncinya dihapus saat ciphertext gagal didekripsi sementara. */
+        private const val PENDING_REVOKED_KEYS = "pending_revoked_keys"
+    }
+
+    /** Origin (scheme://host:port) untuk mengikat API key kustom ke satu server. */
+    internal fun customOriginOf(raw: String): String? = runCatching {
+        val u = raw.trim().toHttpUrlOrNull() ?: return null
+        "${u.scheme.lowercase(java.util.Locale.ROOT)}://${u.host.lowercase(java.util.Locale.ROOT)}:${u.port}"
+    }.getOrNull()
+
+    /**
+     * Bersihkan metadata internal dari hasil dekripsi dan buang API key CUSTOM
+     * bila origin-nya tidak cocok lagi dengan customBaseUrl saat ini.
+     * Bila kunci yang dicabut masih ada di ciphertext, tulis ulang ciphertext
+     * agar pencabutan permanen (atau biarkan flag invalid tetap aktif).
+     */
+    private fun sanitizeDecryptedKeys(raw: Map<String, String>): Map<String, String> {
+        val keys = raw.filterKeys { it != CUSTOM_ORIGIN_KEY }
+            .filterValues { it.isNotBlank() }
+            .toMutableMap()
+        // Kunci yang dihapus pengguna saat dekripsi startup gagal sementara:
+        // jangan biarkan hidup lagi setelah Keystore pulih.
+        val pendingRevoked = sp.getStringSet(PENDING_REVOKED_KEYS, emptySet())
+            ?.toSet() ?: emptySet()
+        if (pendingRevoked.isNotEmpty()) {
+            var removedAny = false
+            for (name in pendingRevoked) {
+                if (keys.remove(name) != null) removedAny = true
+            }
+            if (removedAny) {
+                val out = LinkedHashMap<String, String>(keys)
+                val rawMeta = raw[CUSTOM_ORIGIN_KEY]
+                if (!out[Engine.CUSTOM.name].isNullOrBlank() && !rawMeta.isNullOrBlank()) {
+                    out[CUSTOM_ORIGIN_KEY] = rawMeta
+                }
+                val enc = KeystoreCrypto.encryptKeys(out)
+                if (enc != null) {
+                    val edit = sp.edit()
+                    if (out.keys.none { it != CUSTOM_ORIGIN_KEY }) {
+                        edit.remove("keys_enc_v2")
+                    } else {
+                        edit.putString("keys_enc_v2", enc)
+                    }
+                    edit.remove(PENDING_REVOKED_KEYS).commit()
+                }
+            } else {
+                // Tidak ada kunci tersembunyi dengan nama itu; bersihkan daftar.
+                sp.edit().remove(PENDING_REVOKED_KEYS).commit()
+            }
+        }
+        val hasCustomOriginMeta = raw.containsKey(CUSTOM_ORIGIN_KEY)
+        val storedOrigin = raw[CUSTOM_ORIGIN_KEY].orEmpty()
+        val pendingInvalid = sp.getBoolean(CUSTOM_ORIGIN_INVALID, false)
+        val currentOrigin = customOriginOf(sp.getString("custom_base_url", "").orEmpty())
+        val custom = keys[Engine.CUSTOM.name]
+        if (!custom.isNullOrBlank()) {
+            val accepted = if (pendingInvalid) false
+            else if (!hasCustomOriginMeta) currentOrigin != null // data lama: ikat ke URL saat ini
+            else storedOrigin.isNotBlank() && storedOrigin == currentOrigin
+            if (!accepted) {
+                keys.remove(Engine.CUSTOM.name)
+                val enc = KeystoreCrypto.encryptKeys(keys)
+                val edit = sp.edit()
+                if (enc == null) {
+                    edit.putBoolean(CUSTOM_ORIGIN_INVALID, true).commit()
+                } else {
+                    if (keys.isEmpty()) edit.remove("keys_enc_v2")
+                    else edit.putString("keys_enc_v2", enc)
+                    edit.putBoolean(CUSTOM_ORIGIN_INVALID, false).commit()
+                }
+            } else if (!hasCustomOriginMeta && currentOrigin != null) {
+                // Migrasi data lama: simpan origin di dalam blob agar perubahan
+                // URL berikutnya tetap bisa membandingkan origin dengan aman.
+                val encMap = keys.toMutableMap().apply {
+                    put(CUSTOM_ORIGIN_KEY, currentOrigin)
+                }
+                KeystoreCrypto.encryptKeys(encMap)?.let {
+                    sp.edit().putString("keys_enc_v2", it).commit()
+                }
+            }
+        } else if (pendingInvalid) {
+            sp.edit().putBoolean(CUSTOM_ORIGIN_INVALID, false).commit()
+        }
+        return keys
+    }
+
+    /** Map yang dienkripsi: kunci API + origin untuk Engine.CUSTOM. */
+    private fun mapForEncryption(p: Prefs): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        p.keys.forEach { (k, v) -> if (v.isNotBlank()) out[k] = v }
+        if (out[Engine.CUSTOM.name].isNullOrBlank()) {
+            out.remove(CUSTOM_ORIGIN_KEY)
+        } else {
+            out[CUSTOM_ORIGIN_KEY] = customOriginOf(p.customBaseUrl).orEmpty()
+        }
+        return out
+    }
 
     init {
         // migrasi: paksa "selalu terjemahkan" aktif sekali untuk pengguna lama
@@ -28,8 +132,38 @@ class PrefsStore(context: Context) {
     }
 
     private val writeLock = Any()
+    /** Epoch penulisan kunci per engine; naik setiap kunci/origin berubah. */
+    private val keyWriteEpochs =
+        java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
     /** Ciphertext lama ada tetapi gagal didekripsi saat startup. */
     private var keysLoadFailed = false
+
+    /** Epoch penulisan kunci saat ini; dipakai KeyField agar commit usang batal. */
+    fun keyWriteEpoch(engine: Engine): Int =
+        keyWriteEpochs[engine.name]?.get() ?: 0
+
+    private fun bumpWriteEpoch(engine: Engine) {
+        keyWriteEpochs.computeIfAbsent(engine.name) {
+            java.util.concurrent.atomic.AtomicInteger(0)
+        }.incrementAndGet()
+    }
+
+    private fun bumpChangedKeyEpochs(
+        prev: Prefs,
+        applied: Prefs,
+        originChanged: Boolean,
+        includeInsertions: Boolean = false
+    ) {
+        Engine.entries.forEach { e ->
+            val before = prev.keys[e.name].orEmpty()
+            val after = applied.keys[e.name].orEmpty()
+            val removed = before.isNotBlank() && after.isBlank()
+            val insertedOrChanged = includeInsertions && before != after
+            if ((e == Engine.CUSTOM && originChanged) || removed || insertedOrChanged) {
+                bumpWriteEpoch(e)
+            }
+        }
+    }
 
     private val _state = MutableStateFlow(load()).also {
         UiStrings.syncLanguage(it.value.uiLanguage)
@@ -48,10 +182,11 @@ class PrefsStore(context: Context) {
             return when (val r = KeystoreCrypto.decryptKeysResult(enc)) {
                 is KeystoreCrypto.DecryptResult.Ok -> {
                     keysLoadFailed = false
-                    r.value.filterValues { it.isNotBlank() }
+                    sanitizeDecryptedKeys(r.value)
                 }
                 KeystoreCrypto.DecryptResult.PermanentFailure -> {
                     keysLoadFailed = false
+                    sp.edit().putBoolean(CUSTOM_ORIGIN_INVALID, false).apply()
                     emptyMap()
                 }
                 KeystoreCrypto.DecryptResult.TransientFailure -> {
@@ -66,12 +201,25 @@ class PrefsStore(context: Context) {
             // migrasi sekali: enkripsi lalu hapus plaintext lama.
             // Bila enkripsi gagal, JANGAN biarkan kunci tertulis plaintext:
             // hapus entri lama dan minta pengguna memasukkan ulang.
-            val cipherText = KeystoreCrypto.encryptKeys(legacy)
+            val legacyWithMeta = LinkedHashMap<String, String>()
+            legacy.forEach { (k, v) -> if (v.isNotBlank()) legacyWithMeta[k] = v }
+            if (!legacyWithMeta[Engine.CUSTOM.name].isNullOrBlank()) {
+                val origin = customOriginOf(sp.getString("custom_base_url", "").orEmpty())
+                if (origin == null) {
+                    // Key host asing tanpa URL valid tidak boleh ikut termigrasi.
+                    legacyWithMeta.remove(Engine.CUSTOM.name)
+                } else {
+                    legacyWithMeta[CUSTOM_ORIGIN_KEY] = origin
+                }
+            }
+            val cipherText = KeystoreCrypto.encryptKeys(legacyWithMeta)
             sp.edit().apply {
                 if (cipherText != null) putString("keys_enc_v2", cipherText)
                 Engine.entries.forEach { remove("key_${it.name}") }
-            }.apply()
-            return if (cipherText != null) legacy else emptyMap()
+            }.commit()
+            return if (cipherText != null) legacyWithMeta
+                .filterKeys { it != CUSTOM_ORIGIN_KEY }
+                .filterValues { it.isNotBlank() } else emptyMap()
         }
         return legacy
     }
@@ -104,22 +252,28 @@ class PrefsStore(context: Context) {
             keys = keys,
             customBaseUrl = sp.getString("custom_base_url", "") ?: "",
             fontId = sp.getString("font_id", "inter") ?: "inter",
-            fontSize = sp.getFloat("font_size", 21f),
+            fontSize = sp.getFloat("font_size", 21f)
+                .takeIf { it.isFinite() }?.coerceIn(10f, 40f) ?: 21f,
             fontWeight = sp.getInt("font_weight", 400),
-            letterSpacing = sp.getFloat("letter_spacing", 0f),
-            lineHeight = sp.getFloat("line_height", 1.35f),
+            letterSpacing = sp.getFloat("letter_spacing", 0f)
+                .takeIf { it.isFinite() }?.coerceIn(-0.5f, 2.5f) ?: 0f,
+            lineHeight = sp.getFloat("line_height", 1.35f)
+                .takeIf { it.isFinite() }?.coerceIn(1f, 2f) ?: 1.35f,
             keepScreenOn = sp.getBoolean("keep_screen_on", true),
             autoScroll = sp.getBoolean("auto_scroll", true),
             translateTo = sp.getString("translate_to", "") ?: "",
             showTimestamps = sp.getBoolean("show_timestamps", true),
             overlayEnabled = sp.getBoolean("overlay_enabled", false),
             overlayFontId = sp.getString("overlay_font", "inter") ?: "inter",
-            overlayFontSize = sp.getFloat("overlay_font_size", 17f),
+            overlayFontSize = sp.getFloat("overlay_font_size", 17f)
+                .takeIf { it.isFinite() }?.coerceIn(10f, 40f) ?: 17f,
             overlayFontWeight = sp.getInt("overlay_font_weight", 700),
             overlayTextColor = sp.getInt("overlay_text_color", 0xFFFFFFFF.toInt()),
-            overlayBgAlpha = sp.getFloat("overlay_bg_alpha", 0.78f),
+            overlayBgAlpha = sp.getFloat("overlay_bg_alpha", 0.78f)
+                .takeIf { it.isFinite() }?.coerceIn(0.2f, 1f) ?: 0.78f,
             overlayBgColor = sp.getInt("overlay_bg_color", 0xFF08080E.toInt()),
-            overlayBubbleAlpha = sp.getFloat("overlay_bubble_alpha", 0.6f),
+            overlayBubbleAlpha = sp.getFloat("overlay_bubble_alpha", 0.6f)
+                .takeIf { it.isFinite() }?.coerceIn(0.15f, 1f) ?: 0.6f,
             overlayLines = sp.getInt("overlay_lines", 3),
             overlayCenter = sp.getBoolean("overlay_center", false),
             overlayShowTime = sp.getBoolean("overlay_show_time", false),
@@ -156,15 +310,18 @@ class PrefsStore(context: Context) {
         )
     }
 
+    fun keyLoadFailed(): Boolean = synchronized(writeLock) { keysLoadFailed }
+
     private fun retryKeysLoadLocked(): Map<String, String>? {
         val enc = sp.getString("keys_enc_v2", null) ?: return emptyMap()
         return when (val r = KeystoreCrypto.decryptKeysResult(enc)) {
-            is KeystoreCrypto.DecryptResult.Ok -> {
-                keysLoadFailed = false
-                r.value.filterValues { it.isNotBlank() }
-            }
+            // keysLoadFailed tidak dibersihkan di sini: hanya setelah hasil
+            // pulih benar-benar terpasang/persist sukses, agar kegagalan
+            // enkripsi berikutnya tetap bisa memulihkan kunci provider lain.
+            is KeystoreCrypto.DecryptResult.Ok -> sanitizeDecryptedKeys(r.value)
             KeystoreCrypto.DecryptResult.PermanentFailure -> {
                 keysLoadFailed = false
+                sp.edit().putBoolean(CUSTOM_ORIGIN_INVALID, false).apply()
                 emptyMap()
             }
             KeystoreCrypto.DecryptResult.TransientFailure -> null
@@ -181,7 +338,14 @@ class PrefsStore(context: Context) {
             val old = retryKeysLoadLocked() ?: return
             val cur = _state.value
             val merged = old + cur.keys
-            if (merged != cur.keys) _state.value = cur.copy(keys = merged)
+            if (merged != cur.keys) {
+                val next = cur.copy(keys = merged)
+                _state.value = next
+                // Kunci lama yang pulih harus mengalahkan draf usang yang
+                // menunggu commit (draf tetap tampil, tidak diam-diam ditimpa).
+                bumpChangedKeyEpochs(cur, next, originChanged = false, includeInsertions = true)
+            }
+            keysLoadFailed = false
         }
     }
 
@@ -190,26 +354,61 @@ class PrefsStore(context: Context) {
     }
 
     /** Seperti update(), tetapi true hanya bila semua perubahan tersimpan. */
-    fun updateChecked(block: (Prefs) -> Prefs): Boolean {
+    fun updateChecked(block: (Prefs) -> Prefs): Boolean =
+        updateCheckedGuarded(block, null, null)
+
+    private fun updateCheckedGuarded(
+        block: (Prefs) -> Prefs,
+        expectedKeyEngine: Engine?,
+        expectedKeyEpoch: Int?
+    ): Boolean {
         var next: Prefs? = null
         var ok = false
         synchronized(writeLock) {
             val prev = _state.value
-            val requested = block(prev)
+            if (expectedKeyEngine != null && expectedKeyEpoch != null &&
+                keyWriteEpoch(expectedKeyEngine) != expectedKeyEpoch
+            ) {
+                return@synchronized
+            }
+            val prevOrigin = customOriginOf(prev.customBaseUrl)
+            var requested = block(prev)
+            val requestedOrigin = customOriginOf(requested.customBaseUrl)
+            val originChanged = prevOrigin != requestedOrigin
+            if (originChanged) {
+                // Origin server kustom berubah: kunci lama tidak boleh ikut
+                // terbawa ke host baru. Kunci baru yang benar-benar berbeda
+                // (baru diisi pengguna) tetap dipertahankan.
+                val oldCustom = prev.keys[Engine.CUSTOM.name]
+                val newCustom = requested.keys[Engine.CUSTOM.name]
+                if (oldCustom == newCustom) {
+                    requested = requested.copy(keys = requested.keys - Engine.CUSTOM.name)
+                }
+            }
             val keysChanged = requested.keys != prev.keys
             // Bila startup gagal mendekripsi kunci lama, coba lagi SEBELUM
             // menulis kunci baru; gabungkan kunci lama + perubahan agar kunci
             // provider lain tidak terhapus.
+            var recoveredKeys: Map<String, String>? = null
             val updated = if (keysChanged && keysLoadFailed) {
                 val old = retryKeysLoadLocked()
                 if (old != null) {
-                    requested.copy(keys = old + requested.keys)
+                    val oldSafe = if (originChanged) old - Engine.CUSTOM.name else old
+                    recoveredKeys = oldSafe
+                    requested.copy(keys = oldSafe + requested.keys)
                 } else {
                     // Masih gagal: jangan sentuh ciphertext; simpan field non-kunci.
-                    val safe = requested.copy(keys = prev.keys)
-                    if (safe != prev && persist(safe, keysChanged = false)) {
+                    val safe = requested.copy(
+                        keys = if (originChanged) prev.keys - Engine.CUSTOM.name
+                        else prev.keys
+                    )
+                    if (safe != prev && persist(
+                            safe, keysChanged = false, customOriginInvalid = originChanged
+                        )
+                    ) {
                         _state.value = safe
                         next = safe
+                        bumpChangedKeyEpochs(prev, safe, originChanged)
                     }
                     return@synchronized
                 }
@@ -219,17 +418,37 @@ class PrefsStore(context: Context) {
                 next = prev
                 ok = true
             } else {
-                if (persist(updated, changedNow)) {
+                if (persist(updated, changedNow, customOriginInvalid = originChanged && !changedNow)) {
                     _state.value = updated
                     next = updated
                     ok = true
+                    if (recoveredKeys != null) keysLoadFailed = false
+                    bumpChangedKeyEpochs(prev, updated, originChanged)
+                    recoveredKeys?.let { rec ->
+                        Engine.entries.forEach { e ->
+                            if (e != expectedKeyEngine &&
+                                prev.keys[e.name].orEmpty() != updated.keys[e.name].orEmpty() &&
+                                updated.keys[e.name] == rec[e.name]
+                            ) {
+                                bumpWriteEpoch(e)
+                            }
+                        }
+                    }
                 } else if (changedNow) {
                     // Enkripsi kunci gagal: jangan ubah kunci di memori,
                     // simpan bagian non-kunci saja, dan laporkan false.
-                    val safe = updated.copy(keys = prev.keys)
-                    if (safe != prev && persist(safe, keysChanged = false)) {
+                    val safe = updated.copy(
+                        keys = if (originChanged) prev.keys - Engine.CUSTOM.name
+                        else prev.keys
+                    )
+                    if (safe != prev && persist(
+                            safe, keysChanged = false,
+                            customOriginInvalid = originChanged
+                        )
+                    ) {
                         _state.value = safe
                         next = safe
+                        bumpChangedKeyEpochs(prev, safe, originChanged)
                     }
                 }
             }
@@ -240,9 +459,16 @@ class PrefsStore(context: Context) {
 
     private fun applyUpdate(block: (Prefs) -> Prefs) { updateChecked(block) }
 
-    private fun persist(p: Prefs, keysChanged: Boolean = true): Boolean {
-        val encKeys = if (keysChanged) KeystoreCrypto.encryptKeys(p.keys) else null
-        val clearKeys = keysChanged && p.keys.values.all { it.isBlank() }
+    private fun persist(
+        p: Prefs,
+        keysChanged: Boolean = true,
+        customOriginInvalid: Boolean = false
+    ): Boolean {
+        val encMap = if (keysChanged) mapForEncryption(p) else emptyMap()
+        val encKeys = if (keysChanged && encMap.isNotEmpty()) {
+            KeystoreCrypto.encryptKeys(encMap)
+        } else null
+        val clearKeys = keysChanged && encMap.isEmpty()
         // Jangan pernah menulis state dengan kunci yang gagal dienkripsi.
         if (keysChanged && !clearKeys && encKeys == null) return false
         val editor = sp.edit().apply {
@@ -308,30 +534,77 @@ class PrefsStore(context: Context) {
                 if (clearKeys) {
                     remove("keys_enc_v2")
                     Engine.entries.forEach { e -> remove("key_${e.name}") }
+                    putBoolean(CUSTOM_ORIGIN_INVALID, false)
+                    remove(PENDING_REVOKED_KEYS)
                 } else if (encKeys != null) {
                     // Enkripsi berhasil: simpan ciphertext dan buang sisa plaintext.
                     putString("keys_enc_v2", encKeys)
                     Engine.entries.forEach { e -> remove("key_${e.name}") }
+                    putBoolean(CUSTOM_ORIGIN_INVALID, false)
+                    remove(PENDING_REVOKED_KEYS)
                 }
                 // Bila enkripsi gagal: JANGAN pernah menulis kunci API dalam
                 // plaintext. Ciphertext lama dipertahankan apa adanya.
+            } else if (customOriginInvalid) {
+                putBoolean(CUSTOM_ORIGIN_INVALID, true)
             }
         }
-        // Perubahan kunci API harus selesai ditulis sebelum melapor sukses.
-        if (keysChanged) return editor.commit()
+        // Perubahan kunci API / pencabutan origin harus selesai ditulis
+        // sebelum melapor sukses (tidak boleh hilang bila proses dimatikan).
+        if (keysChanged || customOriginInvalid) return editor.commit()
         editor.apply()
         return true
     }
 
-    fun setKey(engine: Engine, key: String): Boolean =
-        updateChecked { it.copy(keys = it.keys + (engine.name to key.trim())) }
+    enum class SetKeyStatus { SAVED, STALE_EPOCH, FAILED }
+    data class SetKeyResult(val status: SetKeyStatus, val epoch: Int)
+
+    fun setKey(
+        engine: Engine,
+        key: String,
+        expectedEpoch: Int? = null
+    ): SetKeyResult {
+        val trimmed = key.trim()
+        synchronized(writeLock) {
+            if (expectedEpoch != null && keyWriteEpoch(engine) != expectedEpoch) {
+                return SetKeyResult(SetKeyStatus.STALE_EPOCH, keyWriteEpoch(engine))
+            }
+            if (trimmed.isBlank() && keysLoadFailed) {
+                // Kunci lama masih tersembunyi di ciphertext; catat pencabutan
+                // agar tidak muncul kembali saat Keystore pulih.
+                val revoked = sp.getStringSet(PENDING_REVOKED_KEYS, emptySet())
+                    ?.toMutableSet() ?: mutableSetOf()
+                revoked.add(engine.name)
+                val edit = sp.edit().putStringSet(PENDING_REVOKED_KEYS, revoked)
+                if (engine == Engine.CUSTOM) edit.putBoolean(CUSTOM_ORIGIN_INVALID, true)
+                edit.commit()
+            }
+            val ok = updateCheckedGuarded({
+                val keys = if (trimmed.isBlank()) it.keys - engine.name
+                else it.keys + (engine.name to trimmed)
+                it.copy(keys = keys)
+            }, engine, expectedEpoch)
+            if (ok) {
+                // Penghapusan eksplisit selalu mencabut commit lain yang antre.
+                if (trimmed.isBlank()) bumpWriteEpoch(engine)
+                return SetKeyResult(SetKeyStatus.SAVED, keyWriteEpoch(engine))
+            }
+            val status = if (expectedEpoch != null && keyWriteEpoch(engine) != expectedEpoch) {
+                SetKeyStatus.STALE_EPOCH
+            } else SetKeyStatus.FAILED
+            return SetKeyResult(status, keyWriteEpoch(engine))
+        }
+    }
     fun setModel(engine: Engine, model: String) = update { it.copy(models = it.models + (engine.name to model.trim())) }
 
     fun isConfigured(engine: Engine): Boolean {
         retryKeysIfNeeded()
         return when {
         engine == Engine.LOCAL -> modelPath(engine) != null
-        engine == Engine.QWEN -> QwenManager.isInstalled(AppCtx.get())
+        engine == Engine.QWEN -> {
+            val ctx = AppCtx.get()
+            QwenManager.isInstalled(ctx) && MemoryGuard.canRunQwen(ctx, prefs)
+        }
         engine == Engine.ANDROID -> EngineResolver.isAndroidOnDeviceAvailable(AppCtx.get())
         engine == Engine.CUSTOM ->
             id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl) &&
@@ -417,8 +690,10 @@ object LocalModels {
     fun deviceProfile(ctx: Context): String = DeviceDetect.profile(ctx).summary()
 
     /** Terpasang lengkap di lokasi aktif mana pun (termasuk folder SAF). */
-    fun isInstalled(ctx: Context, id: String): Boolean {
+    fun isInstalled(ctx: Context, id: String, ignoreCorrupt: Boolean = false): Boolean {
         val model = byId(id) ?: return false
+        if (model.sha256.isBlank()) return false
+        if (!ignoreCorrupt && History.prefs.prefs.corruptModels.contains(id)) return false
         if (ModelPaths.isSafMode()) {
             val len = ModelPaths.safLength(ctx, model.file, model.bytes)
             if (model.bytes > 0) {
@@ -426,9 +701,9 @@ object LocalModels {
                 // Provider SAF yang melaporkan ukuran 0: percayai hasil adopsi
                 // terverifikasi lalu verifikasi isi (SHA-256).
                 if (History.prefs.prefs.verifiedModels.contains(id)) {
-                    return ModelPaths.safValidDocument(
+                    return ModelPaths.safValidDocumentCached(
                         ctx, model.file, model.bytes, model.sha256
-                    ) != null
+                    )
                 }
                 return false
             }

@@ -149,7 +149,11 @@ fun ModelPickerSheet(
                         ) { if (!loading) reload++ },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Refresh, UiStrings.s202, tint = if (loading) TextLow else TextMid, modifier = Modifier.size(17.dp))
+                    Icon(
+                        Icons.Rounded.Refresh, null,
+                        tint = if (loading) TextLow else TextMid,
+                        modifier = Modifier.size(17.dp)
+                    )
                 }
                 Spacer(Modifier.width(4.dp))
                 IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {

@@ -117,6 +117,7 @@ class OverlayService : Service() {
     private var panelWidthPx = 0
     private var panelHeightPx = 0
     private var pendingLayout: Runnable? = null
+    private var pendingScroll: Runnable? = null
     private var lastStyleKey: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -251,6 +252,10 @@ class OverlayService : Service() {
             panel?.layoutParams = lp
         }
         val p = params ?: return
+        // Posisi hasil clamp rotasi sebelumnya tidak boleh menempel permanen:
+        // mulai lagi dari posisi tersimpan agar rotasi balik memulihkan letak awal.
+        p.x = if (prefs.overlayX >= 0) prefs.overlayX else dp(12)
+        p.y = if (prefs.overlayY >= 0) prefs.overlayY else dp(180)
         clampPosition(p)
         runCatching { wm.updateViewLayout(root, p) }
         layoutPanel()
@@ -278,7 +283,14 @@ class OverlayService : Service() {
         }
         val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
         val top = if (resId > 0) resources.getDimensionPixelSize(resId) else dp(24)
-        return intArrayOf(0, top, 0, 0)
+        val landscape = resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val navName = if (landscape) "navigation_bar_height_landscape"
+            else "navigation_bar_height"
+        val navId = resources.getIdentifier(navName, "dimen", "android")
+        val nav = if (navId > 0) resources.getDimensionPixelSize(navId) else 0
+        return if (landscape) intArrayOf(0, top, nav, 0)
+        else intArrayOf(0, top, 0, nav)
     }
 
     private fun clampPosition(p: WindowManager.LayoutParams) {
@@ -534,6 +546,10 @@ class OverlayService : Service() {
     private fun collapse() {
         val card = panel ?: return
         expanded = false
+        pendingLayout?.let { captionScroll?.removeCallbacks(it) }
+        pendingScroll?.let { captionScroll?.removeCallbacks(it) }
+        pendingLayout = null
+        pendingScroll = null
         card.animate()
             .alpha(0f)
             .translationY(-dp(8).toFloat())
@@ -563,8 +579,9 @@ class OverlayService : Service() {
         val estimated = dp(72) + (lineH * prefs.overlayLines.coerceIn(1, 6)).toInt()
         val estH = if (panelHeightPx > 0) panelHeightPx else maxOf(card.height, estimated)
         val bottomMargin = safe[3] + dp(8)
-        if (estH > 0 && p.y + estH + bottomMargin > sh) {
-            p.y = (sh - estH - bottomMargin).coerceAtLeast(safe[1])
+        // Panel berada di bawah bubble: total tinggi root = dp44 + margin dp6 + panel.
+        if (estH > 0 && p.y + dp(50) + estH + bottomMargin > sh) {
+            p.y = (sh - dp(50) - estH - bottomMargin).coerceAtLeast(safe[1])
         }
     }
 
@@ -623,21 +640,22 @@ class OverlayService : Service() {
         // Satu runnable tertunda saja: listener global-layout lama menumpuk
         // di setiap render interim dan memicu kaskade requestLayout/IPC.
         pendingLayout?.let { sv.removeCallbacks(it) }
+        pendingScroll?.let { sv.removeCallbacks(it) }
         val r = Runnable {
+            if (!expanded) return@Runnable
             if (panelHeightPx <= 0) layoutPanel()
-            if (expanded) {
-                params?.let { p ->
-                    val h = card.height
-                    val sh = screenHeight()
-                    val safe = screenInsets()
-                    val bottomMargin = safe[3] + dp(8)
-                    if (h > 0 && p.y + h + bottomMargin > sh) {
-                        p.y = (sh - h - bottomMargin).coerceAtLeast(safe[1])
-                        runCatching { wm.updateViewLayout(root, p) }
-                    }
+            params?.let { p ->
+                val h = card.height
+                val sh = screenHeight()
+                val safe = screenInsets()
+                val bottomMargin = safe[3] + dp(8)
+                if (h > 0 && p.y + dp(50) + h + bottomMargin > sh) {
+                    p.y = (sh - dp(50) - h - bottomMargin).coerceAtLeast(safe[1])
+                    runCatching { wm.updateViewLayout(root, p) }
                 }
             }
-            sv.post {
+            val scroll = Runnable {
+                if (!expanded) return@Runnable
                 when {
                     toTop -> sv.scrollTo(0, 0)
                     stickToBottom -> sv.scrollTo(
@@ -645,6 +663,8 @@ class OverlayService : Service() {
                     )
                 }
             }
+            pendingScroll = scroll
+            sv.post(scroll)
         }
         pendingLayout = r
         sv.post(r)
@@ -686,7 +706,7 @@ class OverlayService : Service() {
                     // jangan sampai panel (dan grip) keluar layar/tertutup inset
                     val maxW = (screenWidth() - p.x - safe[2] - dp(8))
                         .coerceAtLeast(minW)
-                    val maxH = (screenHeight() - p.y - safe[3] - dp(8))
+                    val maxH = (screenHeight() - p.y - safe[3] - dp(8) - dp(50))
                         .coerceAtLeast(minH)
                     val w = (startW + dx).toInt().coerceIn(minW, maxW)
                     val h = (startH + dy).toInt().coerceIn(minH, maxH)
@@ -732,7 +752,7 @@ class OverlayService : Service() {
     }
 
     private fun resetPanelSize(card: LinearLayout) {
-        val w = dp(300)
+        val w = dp(300).coerceAtMost(maxPanelWidthPx())
         panelWidthPx = w
         panelHeightPx = 0
         (card.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
@@ -742,6 +762,11 @@ class OverlayService : Service() {
         }
         History.prefs.update { it.copy(overlayWidth = w, overlayHeight = 0) }
         layoutPanel()
+        params?.let { p ->
+            clampPosition(p)
+            if (expanded) clampExpandedPosition(p, card)
+            runCatching { wm.updateViewLayout(root, p) }
+        }
         render()
     }
 
@@ -853,6 +878,11 @@ class OverlayService : Service() {
         panel?.background = panelBackground()
         bubble?.background = circleBackground()
         layoutPanel()
+        params?.let { p ->
+            clampPosition(p)
+            if (expanded) panel?.let { clampExpandedPosition(p, it) }
+            runCatching { wm.updateViewLayout(root, p) }
+        }
         render()
     }
 
@@ -994,11 +1024,16 @@ class OverlayService : Service() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private fun maxPanelWidthPx(): Int =
-        (screenWidth() - dp(24)).coerceAtLeast(dp(200))
+    private fun maxPanelWidthPx(): Int {
+        val safe = screenInsets()
+        return (screenWidth() - safe[0] - safe[2] - dp(24)).coerceAtLeast(dp(200))
+    }
 
-    private fun maxPanelHeightPx(): Int =
-        (screenHeight() - dp(72)).coerceAtLeast(dp(72))
+    private fun maxPanelHeightPx(): Int {
+        val safe = screenInsets()
+        return (screenHeight() - safe[1] - safe[3] - dp(50) - dp(16))
+            .coerceAtLeast(dp(72))
+    }
 
     private fun clampPanelSize() {
         val maxW = maxPanelWidthPx()
@@ -1016,7 +1051,9 @@ class OverlayService : Service() {
     override fun onDestroy() {
         OverlayState.active.value = false
         pendingLayout?.let { captionScroll?.removeCallbacks(it) }
+        pendingScroll?.let { captionScroll?.removeCallbacks(it) }
         pendingLayout = null
+        pendingScroll = null
         panel?.animate()?.cancel()
         bubble?.animate()?.cancel()
         root?.let { r ->

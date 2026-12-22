@@ -31,4 +31,12 @@ class TranscriptCleanerTest {
         // marker di tengah kalimat dibuang, sisa teks dipertahankan
         assertEquals("halo semua", TranscriptCleaner.clean("halo [MUSIC] semua"))
     }
+    @Test
+    fun stripsMultilineTokensAndKeepsPunctuationClean() {
+        assertEquals("", TranscriptCleaner.clean("<|im_start|>\nsystem<|im_end|>"))
+        assertEquals("halo semua.", TranscriptCleaner.clean("halo [MUSIC] semua."))
+        assertEquals("halo.", TranscriptCleaner.clean("halo [MUSIC] ."))
+        assertEquals("halo", TranscriptCleaner.clean("♪ halo 🎵"))
+    }
+
 }

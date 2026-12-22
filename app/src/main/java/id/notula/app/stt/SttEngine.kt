@@ -67,6 +67,11 @@ object EngineFactory {
                     }
                 } else {
                     // Model kustom pilihan pengguna: tidak punya hash resmi.
+                    // Jalur katalog yang gagal canonicalPath tidak boleh jatuh
+                    // ke sini tanpa verifikasi hash.
+                    val customSelected = prefs.localModelId == "custom" ||
+                        (prefs.autoModel && prefs.bestModelId == "custom")
+                    if (!customSelected) throw IllegalStateException(UiText.localModelNotDownloaded)
                     WhisperLocalEngine(
                         modelPath = path,
                         language = prefs.language,

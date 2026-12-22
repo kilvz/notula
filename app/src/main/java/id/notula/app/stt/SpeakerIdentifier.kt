@@ -43,8 +43,8 @@ class SpeakerIdentifier(context: Context) : Closeable {
 
     private val appCtx = context.applicationContext
 
-    private var modelHandle: id.notula.app.core.ModelPaths.NativeHandle? = null
-    private var extractor: SpeakerEmbeddingExtractor? = null
+    @Volatile private var modelHandle: id.notula.app.core.ModelPaths.NativeHandle? = null
+    @Volatile private var extractor: SpeakerEmbeddingExtractor? = null
 
     init {
         if (SpeakerModel.installed(appCtx)) {
@@ -110,8 +110,11 @@ class SpeakerIdentifier(context: Context) : Closeable {
         val t0 = System.nanoTime()
         val gender = genderOf(pcm)
         val t1 = System.nanoTime()
-        val emb = if (extractor != null && !closed && pcm.size >= 16000) embedding(pcm) else null
+        val emb = if (extractor != null && !closed && pcm.size >= 16000) {
+            embedding(pcm)?.takeIf { v -> v.isNotEmpty() && v.any { it != 0f } }
+        } else null
         val t2 = System.nanoTime()
+        if (closed) return SpeakerGuess(profile = null, gender = gender, emb = null)
         val profile = if (useRegisteredProfiles) {
             emb?.let { History.voices.match(it, genderHint = gender) }
         } else null
@@ -142,8 +145,9 @@ class SpeakerIdentifier(context: Context) : Closeable {
                 stream.release()
             }
         }
-    } catch (e: Exception) {
-        debugLog("SpeakerId") { "embedding gagal: ${e.message}" }
+    } catch (t: Throwable) {
+        if (t is kotlinx.coroutines.CancellationException) throw t
+        debugLog("SpeakerId") { "embedding gagal: ${t.message}" }
         null
     }
 
@@ -165,8 +169,12 @@ class SpeakerIdentifier(context: Context) : Closeable {
     private fun freeLocked() {
         if (freed) return
         freed = true
-        try { extractor?.release() } catch (t: Throwable) { /* abaikan */ }
-        try { modelHandle?.close() } catch (t: Throwable) { /* abaikan */ }
+        val ext = extractor
+        val handle = modelHandle
+        extractor = null
+        modelHandle = null
+        try { ext?.release() } catch (t: Throwable) { /* abaikan */ }
+        try { handle?.close() } catch (t: Throwable) { /* abaikan */ }
     }
 
     companion object {

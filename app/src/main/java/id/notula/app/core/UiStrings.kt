@@ -1,8 +1,9 @@
 package id.notula.app.core
 
 /**
- * String UI dua bahasa (Inggris default, Indonesia bila locale perangkat id).
- * Generated from the i18n dictionary - do not edit manually.
+ * String UI dua bahasa (Inggris default, Indonesia bila prefs.uiLanguage id
+ * atau locale perangkat id saat "auto"). Sebagian besar dihasilkan dari
+ * kamus i18n; entri manual ditandai di bagian bawah file.
  */
 object UiStrings {
     // Bahasa tampilan dari pengaturan "App language" (prefs.uiLanguage):
@@ -26,11 +27,24 @@ object UiStrings {
         else -> true
     }
 
+    private fun normalizeLanguage(language: String?): String {
+        val v = language?.trim()?.lowercase(java.util.Locale.ROOT) ?: return "auto"
+        if (v.isEmpty()) return "auto"
+        val base = v.substringBefore('-').substringBefore('_')
+        return when (base) {
+            "in", "id" -> "id"
+            "en" -> "en"
+            "auto" -> "auto"
+            else -> base
+        }
+    }
+
     /** Dipanggil PrefsStore saat bahasa tampilan (uiLanguage) berubah. */
     @Synchronized
     fun syncLanguage(language: String?) {
-        if (uiLanguage == language) return
-        uiLanguage = language
+        val normalized = normalizeLanguage(language)
+        if (uiLanguage == normalized) return
+        uiLanguage = normalized
         val next = computeEn()
         if (enState.value != next) enState.value = next
     }

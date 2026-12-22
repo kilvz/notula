@@ -24,14 +24,17 @@ object TranscriptCleaner {
     )
 
     private val MARKER = Regex(
-        "\\[(?:BLANK_AUDIO|silence|music|musik|inaudible|noise|applause)]" +
-            "|\\((?:BLANK_AUDIO|silence|music|musik|inaudible|noise|applause)\\)",
+        "\\[(?:BLANK_AUDIO|silence|music|musik|inaudible|noise|applause|" +
+            "hening|sunyi|tepuk tangan|tertawa|tawa|batuk|helaan napas|jeda|laughter|cough)]" +
+            "|\\((?:BLANK_AUDIO|silence|music|musik|inaudible|noise|applause|" +
+            "hening|sunyi|tepuk tangan|tertawa|tawa|batuk|helaan napas|jeda|laughter|cough)\\)",
         RegexOption.IGNORE_CASE
     )
 
-    private val SPECIAL_TOKEN = Regex("<\\|.*?\\|>")
+    private val SPECIAL_TOKEN = Regex("<\\|[\\s\\S]*?\\|>")
     private val WHITESPACE = Regex("\\s+")
-    private val MUSIC_EDGE = Regex("^[♪♫\\s]+|[♪♫\\s]+$")
+    private val MUSIC_SYMBOLS = Regex("[♪♫🎵🎶]")
+    private val SPACE_BEFORE_PUNCT = Regex("\\s+([.,!?;:])")
     private val NON_WORD = Regex("[^\\p{L}\\p{N}\\s]")
 
     fun clean(raw: String): String {
@@ -40,8 +43,10 @@ object TranscriptCleaner {
         // Token khusus template model, marker, dan emoji musik tepi dibuang
         // lebih dulu sebelum pemeriksaan halusinasi.
         t = t.replace(SPECIAL_TOKEN, " ").replace(MARKER, " ")
-            .replace(MUSIC_EDGE, " ")
-            .replace(WHITESPACE, " ").trim()
+            .replace(MUSIC_SYMBOLS, " ")
+            .replace(WHITESPACE, " ")
+            .replace(SPACE_BEFORE_PUNCT, "$1")
+            .trim()
         if (t.isEmpty()) return ""
 
         val norm = normalize(t)

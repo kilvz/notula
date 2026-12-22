@@ -35,6 +35,14 @@ object ModelCatalog {
         withContext(Dispatchers.IO) {
             try {
                 val k = Http.apiKeyHeader(key)
+                if ((engine == Engine.OPENAI || engine == Engine.GROQ) && k.isEmpty()) {
+                    throw IOException(UiText.fillApiKeyFirst(UiText.engineTitle(engine)))
+                }
+                if (engine == Engine.CUSTOM && k.isEmpty() &&
+                    !Http.isLoopbackBaseUrl(baseUrl)
+                ) {
+                    throw IOException(UiText.fillApiKeyFirst(UiText.engineTitle(engine)))
+                }
                 val list = when (engine) {
                     Engine.OPENAI -> fetchOpenAiCompatible("https://api.openai.com/v1", k)
                     Engine.GROQ -> fetchOpenAiCompatible("https://api.groq.com/openai/v1", k)
@@ -45,7 +53,7 @@ object ModelCatalog {
                     Engine.DEEPGRAM -> fetchDeepgram(k)
                     Engine.ELEVEN -> elevenModels()
                     else -> emptyList()
-                }.ifEmpty { fallback(engine) }
+                }
                 Result.success(list)
             } catch (e: CancellationException) {
                 throw e
@@ -61,11 +69,10 @@ object ModelCatalog {
     ): List<ApiModel> {
         val trimmed = baseUrl.trim { it == ' ' }.trimEnd('/')
         if (!Http.isAllowedBaseUrl(trimmed)) throw IOException(UiText.customUrlNeedsHttps)
-        val url = trimmed.toHttpUrlOrNull()
-            ?.newBuilder()
-            ?.addPathSegment("models")
-            ?.build()
-            ?: throw IOException(UiText.customUrlNeedsHttps)
+        val base = trimmed.toHttpUrlOrNull() ?: throw IOException(UiText.customUrlNeedsHttps)
+        val url = base.newBuilder().apply {
+            if (base.pathSegments.lastOrNull() != "models") addPathSegment("models")
+        }.build()
         val keyHeader = Http.apiKeyHeader(key)
         val reqBuilder = Request.Builder().url(url)
         if (keyHeader.isNotEmpty()) reqBuilder.header("Authorization", "Bearer $keyHeader")
@@ -76,7 +83,7 @@ object ModelCatalog {
             val data = Http.parseJsonObject(body).optJSONArray("data") ?: return emptyList()
             val ids = LinkedHashSet<String>()
             for (i in 0 until data.length()) {
-                val id = data.optJSONObject(i)?.optString("id").orEmpty()
+                val id = data.optJSONObject(i)?.optText("id").orEmpty()
                 if (id.isBlank()) continue
                 val lower = id.lowercase(Locale.ROOT)
                 if (!filterStt || lower.contains("transcribe") || lower.contains("whisper") ||
@@ -114,10 +121,10 @@ object ModelCatalog {
                 val arr = root.optJSONArray("models") ?: JSONArray()
                 for (i in 0 until arr.length()) {
                     val m = arr.optJSONObject(i) ?: continue
-                    val name = m.optString("name").removePrefix("models/")
+                    val name = m.optText("name").removePrefix("models/")
                     val methods = m.optJSONArray("supportedGenerationMethods") ?: continue
                     val canGenerate = (0 until methods.length()).any {
-                        methods.optString(it).equals("generateContent", true)
+                        methods.optText(it).equals("generateContent", true)
                     }
                     if (!canGenerate) continue
                     // Hanya model audio-capable Gemini; gemma/embedding/imagen/tts
@@ -126,17 +133,20 @@ object ModelCatalog {
                     val lower = name.lowercase(Locale.ROOT)
                     if (lower.contains("embedding") || lower.contains("imagen") ||
                         lower.contains("veo") || lower.contains("tts") ||
-                        lower.contains("aqa")
+                        lower.contains("aqa") || lower.contains("image") ||
+                        lower.contains("live") || lower.contains("robotics") ||
+                        lower.contains("computer-use") || lower.contains("deep-research")
                     ) continue
                     out += ApiModel(
                         id = name,
                         free = false,
                         recommended = name == "gemini-3-flash-preview" ||
-                            (name.contains("flash") && name.contains("3")),
+                            name == "gemini-3-flash" ||
+                            name == "gemini-3.5-flash-lite",
                         note = ""
                     )
                 }
-                next = root.optString("nextPageToken").takeIf { it.isNotBlank() }
+                next = root.optText("nextPageToken").takeIf { it.isNotBlank() }
             }
             pageToken = next
             page++
@@ -162,7 +172,7 @@ object ModelCatalog {
             val out = ArrayList<ApiModel>()
             for (i in 0 until list.length()) {
                 val obj = list.optJSONObject(i) ?: continue
-                val name = obj.optString("name")
+                val name = obj.optText("name")
                 if (name.isBlank()) continue
                 out += ApiModel(
                     id = name,
@@ -221,5 +231,5 @@ object ModelCatalog {
 
     @Suppress("unused")
     private fun jsonIds(arr: JSONArray): List<String> =
-        (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("id") }
+        (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optText("id") }
 }

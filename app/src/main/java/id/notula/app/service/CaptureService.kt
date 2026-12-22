@@ -187,11 +187,20 @@ class CaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                val idle = synchronized(stateLock) { state == State.IDLE }
+                val idle = synchronized(stateLock) {
+                    // STOP yang datang saat STOPPING membatalkan START yang mengantre.
+                    pendingStart = null
+                    state == State.IDLE
+                }
                 if (idle) stopSelf() else scope.launch { shutdown("Dihentikan", null) }
                 return START_NOT_STICKY
             }
-            else -> startSession(intent)
+            ACTION_START -> startSession(intent)
+            else -> {
+                // Intent null/aksi tak dikenal bukan permintaan mulai sesi.
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
         }
         return START_NOT_STICKY
     }
@@ -235,7 +244,6 @@ class CaptureService : Service() {
             android.Manifest.permission.RECORD_AUDIO
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val projNow = projection
-        val hasProjNow = projectionExtra(intent) != null || projNow != null
         var fgTypes: Int? = null
         var rejectBusy = false
         // Klaim state DULU; panggilan IPC startForeground dilakukan di luar lock.
@@ -247,12 +255,23 @@ class CaptureService : Service() {
                 }
                 State.STOPPING -> {
                     pendingStart = intent
-                    fgTypes = safeForegroundTypes(freshPrefs, micOkNow, hasProjNow)
+                    // Pending baru mulai setelah sesi lama shutdown (projection
+                    // lama sudah dilepas), jadi hanya projection intent baru yang dihitung.
+                    fgTypes = safeForegroundTypes(
+                        freshPrefs, micOkNow, projectionExtra(intent) != null
+                    )
                     rejectBusy = true
                 }
                 State.IDLE -> {
                     state = State.RUNNING
                     running = true
+                    // Jangan bawa referensi job sesi lama ke sesi baru.
+                    workerJob = null
+                    warmupJob = null
+                    pipelineJob = null
+                    timerJob = null
+                    memoryJob = null
+                    segmentQueue = null
                 }
             }
         }
@@ -279,7 +298,10 @@ class CaptureService : Service() {
             // Hanya tulis ke SessionBus bila tidak ada sesi lain (FileJob/tugas
             // model); jangan menimpa status sesi yang sedang berjalan.
             val token = SessionBus.tryStartToken(engineTitle(nextPrefs), null)
-            if (token != 0L) SessionBus.fail(message, token = token)
+            if (token != 0L) {
+                SessionBus.fail(message, token = token)
+                SessionBus.stop(keepError = true, token = token)
+            }
             synchronized(stateLock) {
                 state = State.IDLE
                 running = false
@@ -329,7 +351,10 @@ class CaptureService : Service() {
             else if (t is SecurityException && needsDevice) UiText.appAudioPermissionMissing
             else UiText.failStartBackground(t.message)
             val token = SessionBus.tryStartToken(engineTitle(nextPrefs), null)
-            if (token != 0L) SessionBus.fail(msg, token = token)
+            if (token != 0L) {
+                SessionBus.fail(msg, token = token)
+                SessionBus.stop(keepError = true, token = token)
+            }
             synchronized(stateLock) {
                 state = State.IDLE
                 running = false
@@ -540,46 +565,47 @@ class CaptureService : Service() {
         // Pilih model lokal yang benar-benar muat di RAM.
         var memoryNote: String? = null
         val modelPath: String?
-        if (prefs.engine == Engine.LOCAL) {
-            if (prefs.localModelId == "custom" && prefs.customModelPath != null) {
-                modelPath = prefs.customModelPath
-                activeLocalModelId = "custom"
-            } else {
-                val choice = MemoryGuard.resolveLocalModel(this, prefs)
-                    ?: throw IllegalStateException(
-                        UiText.noLocalModel(MemoryGuard.summary(this))
-                    )
-                activeLocalModelId = choice.id
-                SessionBus.setEngineLabel(engineTitle(prefs.copy(localModelId = choice.id)), token)
-                if (!LocalModels.isInstalled(this, choice.id)) {
-                    throw IllegalStateException(UiText.modelIncomplete)
-                }
-                modelPath = if (id.notula.app.core.ModelPaths.isSafMode()) {
-                    "saf://" + choice.id
-                } else {
-                    LocalModels.fileFor(this, choice.id)?.absolutePath
-                }
-                memoryNote = choice.note
+        fun localPathFor(choice: id.notula.app.core.MemoryGuard.LocalChoice, p: Prefs): String {
+            if (choice.id == "custom") {
+                val custom = p.customModelPath?.takeIf { path ->
+                    java.io.File(path).let { it.isFile && it.length() > 0L }
+                } ?: throw IllegalStateException(UiText.modelIncomplete)
+                return custom
             }
+            if (choice.id.isBlank() || !LocalModels.isInstalled(this, choice.id)) {
+                throw IllegalStateException(UiText.modelIncomplete)
+            }
+            return if (id.notula.app.core.ModelPaths.isSafMode()) {
+                "saf://${choice.id}"
+            } else {
+                LocalModels.fileFor(this, choice.id)?.absolutePath
+                    ?: throw IllegalStateException(UiText.modelIncomplete)
+            }
+        }
+        if (prefs.engine == Engine.LOCAL) {
+            val choice = MemoryGuard.resolveLocalModel(this, prefs)
+                ?: throw IllegalStateException(
+                    UiText.noLocalModel(MemoryGuard.summary(this))
+                )
+            activeLocalModelId = choice.id
+            SessionBus.setEngineLabel(engineTitle(prefs.copy(localModelId = choice.id)), token)
+            modelPath = localPathFor(choice, prefs)
+            memoryNote = choice.note
         } else if (prefs.engine == Engine.QWEN) {
             val mem = MemoryGuard.info(this)
             if (!MemoryGuard.canRunQwen(this, prefs)) {
                 val localPrefs = prefs.copy(engine = Engine.LOCAL)
                 val fallback = MemoryGuard.resolveLocalModel(this, localPrefs)
-                    ?.takeIf { LocalModels.isInstalled(this, it.id) }
                     ?: throw IllegalStateException(
                         UiText.qwenLowRam(mem.availMb)
                     )
                 prefs = localPrefs
                 activeLocalModelId = fallback.id
                 SessionBus.setEngineLabel(engineTitle(localPrefs.copy(localModelId = fallback.id)), token)
-                modelPath = if (id.notula.app.core.ModelPaths.isSafMode()) {
-                    "saf://" + fallback.id
-                } else {
-                    LocalModels.fileFor(this, fallback.id)?.absolutePath
-                }
+                modelPath = localPathFor(fallback, localPrefs)
                 memoryNote = UiText.qwenFallbackWhisper(
-                    LocalModels.byId(fallback.id)?.title ?: fallback.id
+                    if (fallback.id == "custom") UiText.customModelTitle
+                    else LocalModels.byId(fallback.id)?.title ?: fallback.id
                 )
             } else {
                 modelPath = History.prefs.modelPath(prefs.engine)
@@ -738,10 +764,16 @@ class CaptureService : Service() {
                 // Whisper tidak dipanggil untuk jendela 30 dtk berkali-kali.
                 // Jangan campur sumber berbeda (mode Mic+aplikasi): embedding dan
                 // label sumbernya harus untuk satu sumber saja.
+                val deadline = SystemClock.elapsedRealtime() + 700L
                 while (samples < 4 * 16000) {
-                    val next = kotlinx.coroutines.withTimeoutOrNull(700) {
-                        queue.receiveCatching().getOrNull()
-                    } ?: break
+                    val next = queue.tryReceive().getOrNull()
+                    if (next == null) {
+                        if (!running || activeToken != token ||
+                            SystemClock.elapsedRealtime() >= deadline
+                        ) break
+                        delay(40)
+                        continue
+                    }
                     if (next.source?.pkg != first.source?.pkg ||
                         next.fromDevice != first.fromDevice
                     ) {
@@ -844,15 +876,15 @@ class CaptureService : Service() {
         val needsMic = prefs.mode != CaptureMode.DEVICE
         val needsDevice = prefs.mode != CaptureMode.MIC
 
-        // Satu SoundDetector bersama (mode DUAL tidak memuat YAMNet dua kali).
-        // feed() disinkronkan karena dipanggil dari dua recordLoop.
+        // Satu SoundDetector untuk audio aplikasi (mode DUAL: hanya sisi
+        // device yang di-feed; mikrofon tidak membagikan ring YAMNet).
         val sharedDetector = if (prefs.soundDetection &&
             MemoryGuard.info(this@CaptureService).availMb > 250
         ) runCatching {
             SoundDetector(this@CaptureService, prefs.soundThreshold, UiText.soundLabelLanguage(prefs))
         }.getOrNull() else null
-        try {
         val detectorLock = Any()
+        try {
 
         fun offer(segment: Segment) {
             queue.trySend(segment)
@@ -930,7 +962,11 @@ class CaptureService : Service() {
             synchronized(stateLock) {
                 if (segmentQueue === queue) segmentQueue = null
             }
-            runCatching { sharedDetector?.close() }
+            // Jangan close detector saat recordLoop masih di feed() (native YAMNet).
+            withContext(NonCancellable) {
+                jobs.forEach { runCatching { it.join() } }
+                synchronized(detectorLock) { runCatching { sharedDetector?.close() } }
+            }
         }
     }
 
@@ -1016,12 +1052,14 @@ class CaptureService : Service() {
         val frame = 20 // ms
         val buffer = ShortArray(inputRate / 1000 * frame * channels)
         try {
-            if (!running || activeToken != token) return@withContext
-            try {
-                record.startRecording()
-            } catch (t: Throwable) {
-                if (t is kotlinx.coroutines.CancellationException) throw t
-                throw IllegalStateException(UiText.recordStartFailed(t.message), t)
+            synchronized(stateLock) {
+                if (!running || activeToken != token) return@withContext
+                try {
+                    record.startRecording()
+                } catch (t: Throwable) {
+                    if (t is kotlinx.coroutines.CancellationException) throw t
+                    throw IllegalStateException(UiText.recordStartFailed(t.message), t)
+                }
             }
             var consecutiveReadErrors = 0
             while (isActive && running && activeToken == token) {
@@ -1072,6 +1110,11 @@ class CaptureService : Service() {
                 if (segment != null && segment.size >= 1600) {
                     SessionBus.status(UiText.processingSegment, token)
                     emit(segment)
+                }
+            }
+            if (activeToken == token) {
+                runCatching { vad.flushAll() }.getOrNull()?.forEach { seg ->
+                    if (seg.size >= 1600) emit(seg)
                 }
             }
         } finally {
@@ -1430,8 +1473,12 @@ class CaptureService : Service() {
         // tahan coroutine tetap hidup sampai dihentikan
         while (running && activeToken == token) delay(100)
         } finally {
-            runCatching { handler.removeCallbacksAndMessages(null) }
             runCatching { recognizer.stopListening() }
+            // Saat STOPPING beri kesempatan onResults terakhir sebelum destroy.
+            if (state == State.STOPPING) {
+                withContext(NonCancellable) { delay(300) }
+            }
+            runCatching { handler.removeCallbacksAndMessages(null) }
             runCatching { recognizer.destroy() }
             if (speech === recognizer) speech = null
             runCatching { if (mainHandler === handler) mainHandler = null }
@@ -1517,12 +1564,12 @@ class CaptureService : Service() {
     }
 
     /** Ambil alih referensi native agar bisa ditutup aman di luar Main thread. */
-    private fun detachNative(): List<() -> Unit> {
+    private fun detachNative(): List<() -> Unit> = synchronized(stateLock) {
         val spk = speakerRef.also { speakerRef = null }
         val enh = enhancer.also { enhancer = null }
         val den = denoiseHandle.also { denoiseHandle = null }
         val eng = engine.also { engine = null }
-        return listOfNotNull(
+        listOfNotNull(
             spk?.let { r -> { runCatching { r.close() } } },
             enh?.let { r -> { runCatching { r.close() } } },
             den?.let { r -> { runCatching { r.close() } } },
@@ -1594,8 +1641,7 @@ class CaptureService : Service() {
             // tetapi state TIDAK boleh terkunci permanen di STOPPING.
             val linesSnapshot = SessionBus.lines.value
             val startSnapshot = startedAt
-            val persistToken = activeToken
-            runCatching { persistSession(linesSnapshot, startSnapshot, persistToken) }
+            runCatching { persistSession(linesSnapshot, startSnapshot, sessionToken) }
             releaseMainResources()
             val closers = detachNative()
             NotulaApp.appScope.launch {
@@ -1633,6 +1679,12 @@ class CaptureService : Service() {
             running = false
             stopToken = activeToken
             activeToken = 0L
+            workerJob = null
+            warmupJob = null
+            pipelineJob = null
+            timerJob = null
+            memoryJob = null
+            segmentQueue = null
         }
         if (stopToken != 0L) {
             SessionBus.stop(
@@ -1682,24 +1734,34 @@ class CaptureService : Service() {
         var linesSnapshot: List<TranscriptLine> = emptyList()
         var startSnapshot = 0L
         var tokenSnapshot = 0L
+        var keepErrorSnapshot = false
+        var w: Job? = null
+        var wu: Job? = null
         val wasActive = synchronized(stateLock) {
             tokenSnapshot = activeToken
             val active = state != State.IDLE
             if (active) {
                 linesSnapshot = SessionBus.lines.value
                 startSnapshot = startedAt
+                keepErrorSnapshot = SessionBus.status.value == CaptureStatus.ERROR
             }
+            w = workerJob
+            wu = warmupJob
             state = State.IDLE
             running = false
             pendingStart = null
             activeToken = 0L
+            workerJob = null
+            warmupJob = null
+            pipelineJob = null
+            timerJob = null
+            memoryJob = null
+            segmentQueue = null
             active
         }
         // Hentikan inferensi native lebih awal agar worker cepat selesai.
         runCatching { engine?.abort() }
         releaseMainResources()
-        val w = workerJob
-        val wu = warmupJob
         val closers = detachNative()
         scope.cancel()
         if (wasActive && tokenSnapshot != 0L) {
@@ -1707,21 +1769,19 @@ class CaptureService : Service() {
         }
         NotulaApp.appScope.launch {
             if (wasActive) {
-                runCatching {
+                val savedOk = runCatching {
                     persistSession(linesSnapshot, startSnapshot, tokenSnapshot)
-                }
+                }.getOrDefault(false)
                 if (tokenSnapshot != 0L) {
                     SessionBus.stop(
-                        keepError = SessionBus.status.value == CaptureStatus.ERROR,
+                        keepError = keepErrorSnapshot || !savedOk,
                         token = tokenSnapshot
                     )
                 }
             }
-            if (w != null) runCatching { withTimeoutOrNull(30_000) { w.join() } }
-            if (wu != null) runCatching { withTimeoutOrNull(30_000) { wu.join() } }
-            val still = (w?.isActive == true) || (wu?.isActive == true)
-            if (!still) closers.forEach { it() }
-            else android.util.Log.e(TAG, "onDestroy: native masih berjalan; hindari close")
+            if (w != null) runCatching { w.join() }
+            if (wu != null) runCatching { wu.join() }
+            closers.forEach { it() }
         }
         super.onDestroy()
     }

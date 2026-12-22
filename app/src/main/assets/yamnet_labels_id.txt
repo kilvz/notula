@@ -1,40 +1,40 @@
-suara
-suara anak
-percakapan
-narasi, monolog
-mengoceh
-suara sintetis
-Sorakan
-raungan
+Ucapan
+Suara anak
+Percakapan
+Narasi, monolog
+Mengoceh
+Suara sintetis
+Teriakan
+Raungan
 Sorakan
 Berteriak
 Anak-anak berteriak
-Teriakan
-bisikan
-tawa
+Jeritan
+Bisikan
+Tawa
 Tawa bayi
 Terkikik
 Terkekeh
 Tertawa terbahak
-Terkekeh
+Tawa kecil
 Menangis, terisak
 Tangisan bayi
 Merengek
 Meratap, mengerang
 Menghela napas
 Bernyanyi
-paduan suara
-bernyanyi yodel
+Paduan suara
+Bernyanyi yodel
 Nyanyian
 Mantra
 Nyanyian anak-anak
 Nyanyian sintetis
-nge-rap
+Nge-rap
 Dengungan
 Mengerang
 Erangan
 Bersiul
-napas
+Napas
 Mengi
 Dengkuran
 Terkesiap
@@ -53,7 +53,7 @@ Berkumur
 Perut keroncongan
 Bersendawa
 Cegukan
-kentut
+Kentut
 Tangan
 Menjentikkan jari
 Bertepuk tangan
@@ -76,7 +76,7 @@ Menggeram
 Merengek (anjing)
 Kucing
 Dengkuran kucing
-mengeong
+Mengeong
 Desisan
 Pekik kucing
 Ternak, hewan ternak, hewan pekerja
@@ -85,7 +85,7 @@ Klip-klop
 Meringkik
 Sapi
 Lenguhan sapi
-lonceng sapi
+Lonceng sapi
 Babi
 Dengus babi
 Kambing
@@ -106,20 +106,20 @@ Kucing yang mengaum (singa, harimau)
 Mengaum
 Burung
 Vokalisasi burung, panggilan burung, nyanyian burung
-Kicauan, tweet
+Kicauan, cuitan
 Berkoak
 Merpati
 Dekut merpati
 Gagak
 Kekau
-burung hantu
+Burung hantu
 Suara burung hantu
 Penerbangan burung, mengepakkan sayap
-Canidae, anjing, serigala
+Anjing, serigala (Canidae)
 Hewan pengerat, tikus, mencit
 Tikus
 Derai
-serangga
+Serangga
 Jangkrik
 Nyamuk
 Lalat
@@ -135,36 +135,36 @@ Alat musik
 Alat musik dawai yang dipetik
 Gitar
 Gitar listrik
-gitar bass
+Gitar bass
 Gitar akustik
 Gitar baja, gitar geser
 Mengetuk (teknik gitar)
-memetik
+Memetik
 Banjo
-sitar
+Sitar
 Mandolin
 Siter
 Ukulele
-Papan ketik (musikal)
-piano
+Keyboard musik
+Piano
 Piano listrik
 Organ
 Organ elektronik
 Organ Hammond
-penyintesis
+Penyintesis
 Sampler audio
 Harpsichord
 Perkusi
-perlengkapan drum
-mesin drum
-gendang
+Perlengkapan drum
+Mesin drum
+Gendang
 Snare drum
-rimshot
+Rimshot
 Rol drum
-Bass drum
+Drum bass
 Timpani
 Tabla
-simbal
+Simbal
 Hi-hat
 Balok kayu
 Rebana
@@ -178,18 +178,18 @@ Glockenspiel
 Vibrafon
 Steelpan
 Orkestra
-Instrumen kuningan
+Instrumen tiup logam
 Horn Prancis
 Terompet
-trombon
+Trombon
 Alat musik gesek
 Seksi alat musik gesek
 Biola
 Pizzicato
-selo
+Selo
 Bass ganda
-Alat musik tiup, alat musik tiup kayu
-seruling
+Instrumen tiup kayu
+Seruling
 Saksofon
 Klarinet
 Harpa
@@ -208,18 +208,18 @@ Didgeridoo
 Shofar
 Theremin
 Mangkuk bernyanyi
-Suara menggaruk
+Menggaruk (teknik)
 Musik pop
 Musik hip hop
 Beatbox
 Musik rock
 Heavy metal
-punk rock
+Punk rock
 Grunge
 Rock progresif
 Rock and roll
 Rock psikedelik
-Irama dan blues
+Rhythm and blues
 Musik soul
 Reggae
 Musik country
@@ -227,31 +227,31 @@ Musik swing
 Bluegrass
 Funk
 Musik rakyat
-musik Timur Tengah
-jaz
+Musik Timur Tengah
+Jaz
 Disko
 Musik klasik
 Opera
 Musik elektronik
 Musik house
 Tekno
-dubstep
+Dubstep
 Drum dan bass
 Elektronika
 Musik dansa elektronik
 Musik ambient
 Musik trance
 Musik Amerika Latin
-musik salsa
+Musik salsa
 Flamenco
 Blues
 Musik untuk anak-anak
 Musik new-age
 Musik vokal
-a cappella
+A cappella
 Musik Afrika
 Afrobeat
-musik Kristen
+Musik Kristen
 Musik Injil
 Musik Asia
 Musik Karnatik
@@ -264,15 +264,15 @@ Musik latar
 Musik tema
 Jingle (musik)
 Musik soundtrack
-lagu pengantar tidur
+Lagu pengantar tidur
 Musik permainan video
-musik Natal
+Musik Natal
 Musik dansa
 Musik pernikahan
-Musik yang menyenangkan
+Musik ceria
 Musik sedih
 Musik yang lembut
-Musik yang menarik
+Musik seru
 Musik yang marah
 Musik yang menakutkan
 Angin
@@ -300,12 +300,12 @@ Perahu motor, perahu cepat
 Kapal
 Kendaraan bermotor (jalan raya)
 Mobil
-Klakson kendaraan, klakson mobil, klakson
+Klakson kendaraan, klakson mobil, bunyi klakson
 Bunyi klakson pendek
 Alarm mobil
 Power window, jendela listrik
 Tergelincir
-Jeritan ban
+Decit ban
 Mobil lewat
 Mobil balap, balap mobil
 Truk
@@ -329,7 +329,7 @@ Roda kereta berdecit
 Kereta bawah tanah, metro, bawah tanah
 Pesawat terbang
 Mesin pesawat
-mesin jet
+Mesin jet
 Baling-baling
 Helikopter
 Pesawat sayap tetap, pesawat terbang
@@ -345,7 +345,7 @@ Mesin berat (frekuensi rendah)
 Ketukan mesin
 Mesin dihidupkan
 Mesin langsam
-Mempercepat, berputar, vroom
+Mempercepat, menggeber mesin, vroom
 Pintu
 Bel pintu
 Ding-dong
@@ -360,8 +360,8 @@ Piring, panci, dan wajan
 Peralatan makan, peralatan perak
 Memotong (makanan)
 Menggoreng (makanan)
-oven microwave
-pencampur
+Oven microwave
+Blender
 Keran air, keran
 Wastafel (mengisi atau mencuci)
 Bak mandi (mengisi atau mencuci)
@@ -388,26 +388,26 @@ Panggilan telepon, DTMF
 Nada panggil
 Sinyal sibuk
 Jam alarm
-sirene
+Sirene
 Sirene pertahanan sipil
 Buzzer
 Detektor asap, alarm asap
 Alarm kebakaran
-peluit kabut
+Peluit kabut
 Peluit
 Peluit uap
 Mekanisme
 Roda gigi ratchet, tuas pengunci
 Jam
-Detak jam
-Tik-tok
+Detik
+Tik-tak
 Roda gigi
 Katrol
 Mesin jahit
 Kipas mekanis
 AC
 Mesin kasir
-pencetak
+Printer
 Kamera
 Kamera refleks lensa tunggal
 Alat
@@ -431,21 +431,21 @@ Letusan
 Dentuman
 Kayu
 Memotong
-serpihan
+Serpihan
 Retak
 Kaca
-Denting logam
+Denting kaca/logam
 Hancur
 Cair
-Percikan air
-Kecipak air
-remas
+Percikan, cipatan
+Kecipak
+Bunyi becek
 Tetes
 Tuang
-Tetesan air
+Tetesan, tetesan kecil
 Semburan
 Isi (dengan cairan)
-Semprotkan
+Semprotan
 Pompa (cair)
 Aduk
 Mendidih
@@ -458,13 +458,13 @@ Penyetel elektronik
 Unit efek
 Efek chorus
 Bola basket memantul
-Ledakan
+Hentakan
 Tampar, pukul
 Pukulan
-Hancuran
+Hancur, tabrakan
 Patahan
 Memantul
-cambuk
+Cambuk
 Kepakan
 Goresan
 Mengikis
@@ -479,18 +479,18 @@ Ding
 Dentang
 Cicitan
 Berderit
-gemerisik
+Gemerisik
 Dengung berputar
-Gemerincing
+Gemeretak
 Desis
-Mengklik
+Klik
 Klik-klak
 Gemuruh
 Celepuk
 Jingle, denting
-Dengung
+Dengung rendah
 Desing
-boing
+Boing
 Derak
 Diam
 Gelombang sinus
@@ -510,8 +510,8 @@ Kebisingan lingkungan
 Statis
 Dengung listrik
 Distorsi
-Nada umpan balik
-hiruk-pikuk
+Suara sendiri (sidetone)
+Hiruk-pikuk
 Derau putih
 Derau merah muda
 Berdenyut

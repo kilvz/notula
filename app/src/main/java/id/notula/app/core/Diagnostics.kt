@@ -161,10 +161,24 @@ object Diagnostics {
         }
         return runCatching {
             val max = 96 * 1024
-            val bytes = ByteArray(max)
-            val n = java.io.FileInputStream(f).use { it.read(bytes) }
-            val raw = if (n > 0) String(bytes, 0, n, Charsets.UTF_8) else ""
-            redactSecrets(raw)
+            val out = java.io.ByteArrayOutputStream()
+            java.io.FileInputStream(f).use { inp ->
+                val buf = ByteArray(8192)
+                var remaining = max
+                var zeroReads = 0
+                while (remaining > 0) {
+                    val n = inp.read(buf, 0, minOf(buf.size, remaining))
+                    if (n < 0) break
+                    if (n == 0) {
+                        if (++zeroReads >= 100) break
+                        continue
+                    }
+                    zeroReads = 0
+                    out.write(buf, 0, n)
+                    remaining -= n
+                }
+            }
+            redactSecrets(String(out.toByteArray(), Charsets.UTF_8))
         }.getOrNull()
     }
 

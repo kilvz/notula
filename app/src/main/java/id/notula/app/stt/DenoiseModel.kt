@@ -226,13 +226,15 @@ object DenoiseModel {
 
     fun reportStartFailure(modelId: String? = null) {
         val sp = runCatching { spec(modelId) }.getOrNull()
-        if (_progress.value.active) return
-        _progress.value = Progress(
-            active = false,
-            modelId = sp?.id.orEmpty(),
-            total = sp?.totalBytes ?: 0L,
-            error = UiText.downloadStartFailed
-        )
+        synchronized(lock) {
+            if (_progress.value.active) return
+            _progress.value = Progress(
+                active = false,
+                modelId = sp?.id.orEmpty(),
+                total = sp?.totalBytes ?: 0L,
+                error = UiText.downloadStartFailed
+            )
+        }
     }
 
     fun download(ctx: Context, modelId: String? = null) {
@@ -245,7 +247,19 @@ object DenoiseModel {
     /** Dijalankan DownloadService (foreground dataSync) agar tahan latar. */
     suspend fun downloadNow(ctx: Context, modelId: String? = null): Boolean =
         withContext(Dispatchers.IO) {
-            val sp = spec(modelId)
+            val sp = try {
+                spec(modelId)
+            } catch (t: Throwable) {
+                synchronized(lock) {
+                    if (!_progress.value.active) {
+                        _progress.value = Progress(
+                            active = false, modelId = modelId.orEmpty(),
+                            error = UiText.denoiseModelUnknown(modelId.orEmpty())
+                        )
+                    }
+                }
+                return@withContext false
+            }
             val appCtx = ctx.applicationContext
             val prev: Job?
             val gen: Int
@@ -281,8 +295,7 @@ object DenoiseModel {
                                 return@launch
                             }
                             try {
-                                run(appCtx, sp, gen)
-                                done.set(_progress.value.done)
+                                done.set(run(appCtx, sp, gen))
                             } finally {
                                 SessionGuard.exitLocal()
                             }
@@ -344,9 +357,9 @@ object DenoiseModel {
     private fun safValid(ctx: Context, rel: String, size: Long, sha256: String): Boolean =
         ModelPaths.safValidDocument(ctx, rel, size, sha256) != null
 
-    private fun run(ctx: Context, sp: Spec, gen: Int) {
+    private fun run(ctx: Context, sp: Spec, gen: Int): Boolean {
         val total = sp.totalBytes
-        try {
+        return try {
             emit(gen, Progress(active = true, modelId = sp.id, downloaded = 0, total = total))
             val archive = sp.archive
             if (archive != null) {
@@ -362,8 +375,10 @@ object DenoiseModel {
                     downloaded = total, total = total, done = true
                 )
             )
+            true
         } catch (t: CancellationException) {
             emit(gen, Progress())
+            false
         } catch (t: Throwable) {
             if (gen != generation.get()) {
                 emit(gen, Progress())
@@ -371,15 +386,12 @@ object DenoiseModel {
                 emit(
                     gen,
                     Progress(
-                        active = false, modelId = sp.id,
+                        active = false, modelId = sp.id, total = total,
                         error = t.message ?: UiText.downloadFailed
                     )
                 )
             }
-        } finally {
-            synchronized(lock) {
-                if (gen == generation.get()) job = null
-            }
+            false
         }
     }
 
@@ -389,6 +401,7 @@ object DenoiseModel {
         if (ModelPaths.isSafMode() &&
             archive.entries.all { safValid(ctx, it.rel, it.size, it.sha256) }
         ) {
+            checkCancelled(gen)
             return
         }
         var allLocalReady = true
@@ -398,6 +411,7 @@ object DenoiseModel {
                 ModelPaths.fileMatchesSha(target, e.sha256)
             ) {
                 if (ModelPaths.isSafMode() && !safValid(ctx, e.rel, e.size, e.sha256)) {
+                    checkCancelled(gen)
                     if (!ModelPaths.copyToSaf(ctx, e.rel, target)) {
                         error(UiText.copyToFolderFailed)
                     }
@@ -409,7 +423,10 @@ object DenoiseModel {
                 break
             }
         }
-        if (allLocalReady) return
+        if (allLocalReady) {
+            checkCancelled(gen)
+            return
+        }
         val part = File(ModelPaths.target(ctx, "enhance/.${sp.id}.tar.bz2.part").absolutePath)
         part.parentFile?.mkdirs()
         if (part.isFile && part.length() == archive.size) {
@@ -418,6 +435,7 @@ object DenoiseModel {
             checkCancelled(gen)
             val hash0 = Hash.sha256(part)
             if (hash0 != null && hash0.equals(archive.sha256, ignoreCase = true)) {
+                checkCancelled(gen)
                 requireSpace(
                     part.parentFile ?: ctx.filesDir,
                     archive.entries.sumOf { it.size }
@@ -472,6 +490,7 @@ object DenoiseModel {
             runCatching { part.delete() }
             error(UiText.checksumMismatch)
         }
+        checkCancelled(gen)
         emit(
             gen,
             Progress(
@@ -498,6 +517,7 @@ object DenoiseModel {
                 ModelPaths.fileMatchesSha(target, f.sha256)
             ) {
                 if (ModelPaths.isSafMode() && !safValid(ctx, f.rel, f.size, f.sha256)) {
+                    checkCancelled(gen)
                     if (!ModelPaths.copyToSaf(ctx, f.rel, target)) {
                         error(UiText.copyToFolderFailed)
                     }
@@ -557,6 +577,7 @@ object DenoiseModel {
                 runCatching { part.delete() }
                 error(UiText.checksumMismatch)
             }
+            checkCancelled(gen)
             installFile(ctx, f.rel, part, f.sha256)
             doneBytes += f.size
         }
@@ -635,6 +656,7 @@ object DenoiseModel {
                     if (!hash.equals(want.sha256, ignoreCase = true)) {
                         error(UiText.checksumMismatch)
                     }
+                    checkCancelled(gen)
                     installFile(ctx, rel, part, want.sha256)
                     installedEntry = true
                 } finally {

@@ -54,6 +54,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -112,8 +115,9 @@ fun LiveScreen(
     onRequestPermissions: () -> Unit = {},
     onRequestPermission: (String) -> Unit = { onRequestPermissions() },
     permTick: Int = 0
-) {
+ ) {
     val ctx = LocalContext.current
+    val appCtx = ctx.applicationContext
     val lines by SessionBus.lines.collectAsStateWithLifecycle()
     val status by SessionBus.status.collectAsStateWithLifecycle()
     val statusText by SessionBus.statusText.collectAsStateWithLifecycle()
@@ -140,7 +144,8 @@ fun LiveScreen(
         initialValue = true,
         prefs.engine, prefs.localModelId, prefs.storageChoice, prefs.storageTreeUri,
         prefs.customModelPath, modelProgress.done, modelProgress.active,
-        prefs.autoModel, prefs.bestModelId, prefs.corruptModels, prefs.rejectedModels
+        prefs.autoModel, prefs.bestModelId, prefs.corruptModels, prefs.rejectedModels,
+        prefs.verifiedModels
     ) {
         value = withContext(Dispatchers.IO) {
             prefs.engine != Engine.LOCAL || History.prefs.modelPath(Engine.LOCAL) != null
@@ -165,7 +170,8 @@ fun LiveScreen(
                     id.notula.app.core.EngineResolver.isAndroidOnDeviceAvailable(ctx)
                 prefs.engine == Engine.CUSTOM ->
                     id.notula.app.stt.Http.isAllowedBaseUrl(prefs.customBaseUrl) &&
-                        prefs.keyOf(Engine.CUSTOM).isNotBlank()
+                        (prefs.keyOf(Engine.CUSTOM).isNotBlank() ||
+                            id.notula.app.stt.Http.isLoopbackBaseUrl(prefs.customBaseUrl))
                 else -> prefs.keyOf(prefs.engine).isNotBlank()
             }
         }
@@ -295,7 +301,8 @@ fun LiveScreen(
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 9.dp)
                 )
                 IconChip(
-                    text = if (prefs.language == "auto") UiText.autoLanguage else prefs.language.uppercase(),
+                    text = if (prefs.language == "auto") UiText.autoLanguage
+                        else prefs.language.uppercase(java.util.Locale.ROOT),
                     icon = Icons.Rounded.GraphicEq,
                     tone = Mint,
                     onClick = onOpenLanguage,
@@ -303,7 +310,7 @@ fun LiveScreen(
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 9.dp)
                 )
                 IconChip(
-                    text = "File",
+                    text = UiText.fileImportShort,
                     icon = Icons.Rounded.UploadFile,
                     tone = Mint,
                     onClick = onImportFile,
@@ -311,7 +318,7 @@ fun LiveScreen(
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 9.dp)
                 )
                 IconChip(
-                    text = "Overlay",
+                    text = UiText.overlayShort,
                     icon = Icons.Rounded.Subtitles,
                     tone = if (overlayActive) Mint else VioletSoft,
                     onClick = onToggleOverlay,
@@ -425,7 +432,7 @@ fun LiveScreen(
                 val partial = fileJob.warning
                 InfoBanner(
                     title = UiStrings.s077,
-                    body = partial ?: UiText.linesSaved(lines.size),
+                    body = partial ?: UiText.linesSaved(fileJob.savedLines),
                     tone = if (partial != null) Amber else Mint,
                     actionLabel = UiStrings.s315,
                     onAction = { id.notula.app.stt.FileJob.clear() }
@@ -489,7 +496,8 @@ fun LiveScreen(
                             value = pkg?.let { p ->
                                 appIconCache.get(p) ?: withContext(Dispatchers.IO) {
                                     runCatching {
-                                        ctx.packageManager.getApplicationIcon(p).toImageBitmap(96)
+                                        ctx.applicationContext.packageManager
+                                            .getApplicationIcon(p).toImageBitmap(96)
                                     }.getOrNull()?.also { appIconCache.put(p, it) }
                                 }
                             }
@@ -545,11 +553,17 @@ fun LiveScreen(
                         Box(
                             Modifier
                                 .size(96.dp)
-                                .semantics { contentDescription = cancelLabel }
-                                .clickable(
-                                    role = Role.Button,
-                                    onClickLabel = cancelLabel
-                                ) { id.notula.app.stt.FileJob.cancel() },
+                                .clearAndSetSemantics {
+                                    contentDescription = cancelLabel
+                                    role = Role.Button
+                                    onClick(label = cancelLabel) {
+                                        id.notula.app.stt.FileJob.cancel()
+                                        true
+                                    }
+                                }
+                                .clickable(role = Role.Button) {
+                                    id.notula.app.stt.FileJob.cancel()
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             androidx.compose.material3.CircularProgressIndicator(
@@ -572,7 +586,11 @@ fun LiveScreen(
                         }
                     } else {
                         val localBusy = localCount > 0
-                        RecordButton(recording = running, busy = stopping || localBusy) {
+                        RecordButton(
+                            recording = running,
+                            busy = stopping || localBusy,
+                            stopping = stopping
+                        ) {
                             // Saat berhenti/tugas model aktif, tombol menunggu.
                             if (running) onStop()
                             else if (!stopping && !localBusy &&
@@ -581,7 +599,7 @@ fun LiveScreen(
                         }
                     }
                 }
-                QuickAction(UiStrings.s011, Icons.Rounded.Apps, UiStrings.s011, onOpenApps)
+                QuickAction(UiStrings.s011, Icons.Rounded.Apps, null, onOpenApps)
             }
 
             Text(
@@ -615,7 +633,7 @@ fun LiveScreen(
             onConfirm = { name ->
                 renameLine = null
                 scope.launch {
-                    val result = withContext(kotlinx.coroutines.NonCancellable) {
+                    val result = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
                         runCatching { SpeakerActions.applyLive(line, name) }
                     }
                     result.exceptionOrNull()?.let { e ->
@@ -639,37 +657,41 @@ fun LiveScreen(
                 TextButton(onClick = {
                     if (id.notula.app.core.SessionGuard.isBusy()) {
                         // Jangan hapus riwayat saat rekaman/FileJob aktif.
-                        Toast.makeText(ctx, UiText.stopTranscriptionToDeleteHistory, Toast.LENGTH_SHORT).show()
+                        Toast.makeText(appCtx, UiText.stopTranscriptionToDeleteHistory, Toast.LENGTH_SHORT).show()
                     } else {
                         confirmClear = false
                         scope.launch {
-                            withContext(kotlinx.coroutines.NonCancellable) {
+                            withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
                                 // Ambil token lokal secara atomik: mencegah sesi
                                 // baru mulai di sela cek busy dan penghapusan.
                                 val entered = withContext(Dispatchers.IO) {
                                     id.notula.app.core.SessionGuard.tryEnterLocal()
                                 }
                                 if (!entered) {
-                                    Toast.makeText(
-                                        ctx,
-                                        UiText.stopTranscriptionToDeleteHistory,
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(
+                                            appCtx,
+                                            UiText.stopTranscriptionToDeleteHistory,
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                     return@withContext
                                 }
                                 try {
-                                    val ok = withContext(Dispatchers.IO) {
-                                        History.store.clearAllSync()
-                                    }
+                                    val ok = History.store.clearAllSync()
                                     if (ok) {
-                                        SessionBus.clearLines()
-                                        id.notula.app.stt.FileJob.clear()
+                                        withContext(Dispatchers.Main) {
+                                            SessionBus.clearLines()
+                                            id.notula.app.stt.FileJob.clear()
+                                        }
                                     } else {
-                                        Toast.makeText(
-                                            ctx,
-                                            UiText.historyDeleteFailed,
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                        withContext(Dispatchers.Main) {
+                                            Toast.makeText(
+                                                appCtx,
+                                                UiText.historyDeleteFailed,
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
                                     }
                                 } finally {
                                     id.notula.app.core.SessionGuard.exitLocal()
@@ -688,7 +710,12 @@ fun LiveScreen(
 }
 
 @Composable
-private fun QuickAction(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, hint: String, onClick: () -> Unit) {
+private fun QuickAction(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    hint: String?,
+    onClick: () -> Unit
+) {
     Column(
         Modifier
             .width(64.dp)
@@ -767,7 +794,7 @@ private fun EmptyTranscript(
 }
 
 fun languageLabel(code: String): String = when (code) {
-    "auto" -> UiStrings.s212
+    "auto" -> UiText.autoLanguage
     "id" -> UiText.languageIndonesian
     "en" -> UiStrings.s115
     "ms" -> UiText.languageMalay
@@ -789,7 +816,8 @@ fun languageLabel(code: String): String = when (code) {
     "fil" -> UiStrings.s078
     "jv" -> UiStrings.s129
     "su" -> UiStrings.s288
-    else -> code.uppercase()
+    "he" -> UiText.languageHebrew
+    else -> code.uppercase(java.util.Locale.ROOT)
 }
 
 /** Waveform membaca amplitude di scope-nya sendiri agar recomposition tidak

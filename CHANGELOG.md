@@ -8,6 +8,7 @@ Notula release history (synced with the in-app Changelog).
 - Voice profiles are encrypted at rest with Android Keystore; session history and API keys remain encrypted with atomic local backups excluded from cloud backup
 - Play build uses SAF/internal storage without all-files access; direct-APK build keeps optional /sdcard/Notula/models access; model verification, download cancellation/abort, overlays, diagnostics, updates, and foreground-service types hardened
 - Noise-reduction and speaker-model downloads run through the foreground download service; voice segmenting keeps a short pre-roll and smooth level meter
+- Further audit hardening: custom-server API keys bound to their origin, atomic history trimming/backups, safer foreground-service downloads, improved VAD/scene handling, accessibility/localization fixes, and updated LiteRT/Guava dependencies
 - Bug fixes and stability improvements
 
 ## 1.59

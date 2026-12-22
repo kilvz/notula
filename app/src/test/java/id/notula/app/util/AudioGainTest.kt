@@ -17,6 +17,12 @@ class AudioGainTest {
         assertArrayEquals(src, AudioUtil.applyGain(src, 1f))
         val cut = AudioUtil.applyGain(shortArrayOf(1000), 0.5f)
         assertEquals(500, cut[0].toInt())
+        // Nilai non-finite diperlakukan unity tanpa mengembalikan array sumber.
+        val nan = AudioUtil.applyGain(src, Float.NaN)
+        assertArrayEquals(src, nan)
+        // Clamp ke 0.1..4 dan pemotongan aman.
+        assertArrayEquals(shortArrayOf(4000, 4000), AudioUtil.applyGain(shortArrayOf(1000, 1000), 100f))
+        assertEquals(32767, AudioUtil.applyGain(shortArrayOf(20000), 4f)[0].toInt())
     }
 
     @Test

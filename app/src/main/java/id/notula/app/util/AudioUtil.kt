@@ -7,6 +7,9 @@ import kotlin.math.sqrt
 
 object AudioUtil {
 
+    /** Batas alokasi hasil resample (60 MB PCM) untuk mencegah OOM. */
+    private const val MAX_RESAMPLE_OUT = 30_000_000L
+
     /** RMS ternormalisasi 0..1 */
     fun rms(samples: ShortArray, offset: Int = 0, length: Int = samples.size - offset): Float {
         val start = offset.coerceIn(0, samples.size)
@@ -31,8 +34,8 @@ object AudioUtil {
 
     /** Perkuat/lemahkan PCM 16-bit dengan batas aman (clamp) agar tidak pecah. */
     fun applyGain(samples: ShortArray, gain: Float): ShortArray {
+        if (samples.isEmpty()) return samples
         val safeGain = if (gain.isFinite()) gain else 1f
-        if (safeGain == 1f || samples.isEmpty()) return samples
         val g = safeGain.coerceIn(0.1f, 4f)
         val out = ShortArray(samples.size)
         for (i in samples.indices) {
@@ -40,7 +43,7 @@ object AudioUtil {
             out[i] = when {
                 v > 32767f -> 32767
                 v < -32768f -> -32768
-                else -> v.toInt().toShort()
+                else -> Math.round(v).toInt().toShort()
             }
         }
         return out
@@ -58,6 +61,7 @@ object AudioUtil {
      * (2 sampel per frame stereo), BUKAN jumlah byte.
      */
     fun stereoToMono16k(input: ShortArray, sampleCount: Int, inputRate: Int): ShortArray {
+        if (inputRate <= 0) return ShortArray(0)
         val frames = minOf(sampleCount, input.size).coerceAtLeast(0) / 2
         val mono = ShortArray(frames)
         var i = 0
@@ -65,7 +69,8 @@ object AudioUtil {
         while (f < frames) {
             val l = input[i].toInt()
             val r = input[i + 1].toInt()
-            mono[f] = ((l + r) / 2).toShort()
+            mono[f] = Math.round((l + r) / 2.0).toInt()
+                .coerceIn(-32768, 32767).toShort()
             i += 2
             f++
         }
@@ -84,17 +89,27 @@ object AudioUtil {
         if (from == to) return input
         val ratio = from.toDouble() / to.toDouble()
         val outLenLong = (input.size / ratio).toLong()
-        if (outLenLong <= 0L || outLenLong > 100_000_000L) return ShortArray(0)
+        if (outLenLong <= 0L || outLenLong > MAX_RESAMPLE_OUT) return ShortArray(0)
         val outLen = outLenLong.toInt()
         val out = ShortArray(outLen)
         if (ratio > 1.0) {
-            // Downsample: rata-ratakan blok [i*ratio, (i+1)*ratio).
+            // Downsample: rata-rata berbobot (box filter) atas [i*ratio, (i+1)*ratio).
             for (i in 0 until outLen) {
-                val start = (i * ratio).toInt().coerceIn(0, input.size - 1)
-                val end = ((i + 1) * ratio).toInt().coerceIn(start + 1, input.size)
-                var sum = 0L
-                for (j in start until end) sum += input[j]
-                out[i] = (sum / (end - start)).toShort()
+                val a = i * ratio
+                val b = (i + 1) * ratio
+                var sum = 0.0
+                var weight = 0.0
+                var pos = kotlin.math.floor(a)
+                while (pos < b && pos < input.size) {
+                    val w = minOf(b, pos + 1.0) - maxOf(a, pos)
+                    if (w > 0.0) {
+                        sum += input[pos.toInt()] * w
+                        weight += w
+                    }
+                    pos += 1.0
+                }
+                out[i] = Math.round(if (weight > 0.0) sum / weight else 0.0)
+                    .coerceIn(-32768, 32767).toShort()
             }
         } else {
             for (i in 0 until outLen) {
@@ -102,7 +117,8 @@ object AudioUtil {
                 val i0 = srcPos.toInt().coerceIn(0, input.size - 1)
                 val i1 = (i0 + 1).coerceIn(0, input.size - 1)
                 val frac = srcPos - i0
-                out[i] = ((input[i0] * (1 - frac)) + (input[i1] * frac)).toInt().toShort()
+                out[i] = Math.round((input[i0] * (1 - frac)) + (input[i1] * frac))
+                    .coerceIn(-32768, 32767).toShort()
             }
         }
         return out

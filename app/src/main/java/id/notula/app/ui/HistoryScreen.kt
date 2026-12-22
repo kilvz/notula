@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -84,6 +85,7 @@ import id.notula.app.core.UiStrings
 @Composable
 fun HistoryScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val appCtx = ctx.applicationContext
     val sessions by History.store.sessions.collectAsStateWithLifecycle()
     // Simpan id saja agar detail selalu sinkron dengan daftar sessions terbaru.
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -156,10 +158,14 @@ fun HistoryScreen(onBack: () -> Unit) {
             onDelete = { id ->
                 // NonCancellable: delete tetap selesai walau sheet/layar ditutup.
                 deleteScope.launch {
-                    val ok = withContext(NonCancellable) {
+                    val ok = withContext(Dispatchers.IO + NonCancellable) {
                         runCatching { History.store.delete(id) }.getOrDefault(false)
                     }
-                    if (!ok) Toast.makeText(ctx, UiText.historySaveFailed, Toast.LENGTH_SHORT).show()
+                    if (!ok) {
+                        Toast.makeText(
+                            appCtx, UiText.historyDeleteFailed, Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
                 selectedId = null
             }
@@ -229,10 +235,12 @@ private fun SessionDetail(
 ) {
     val prefs by History.prefs.state.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
+    val appCtx = ctx.applicationContext
     val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val actionScope = rememberCoroutineScope()
     var renameLine by remember { mutableStateOf<TranscriptLine?>(null) }
-    var confirmDelete by remember { mutableStateOf(false) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -253,7 +261,7 @@ private fun SessionDetail(
                 modifier = Modifier.horizontalScroll(rememberScrollState())
             ) {
                 ActionPill(UiStrings.s256, Icons.Rounded.ContentCopy, VioletSoft) {
-                    scope.launch {
+                    actionScope.launch {
                         val full = withContext(Dispatchers.Default) { session.plainText }
                         val clipped = full.length > 100_000
                         val text = if (clipped) safeTake(full, 100_000) + "\u2026" else full
@@ -261,16 +269,16 @@ private fun SessionDetail(
                             .onSuccess {
                                 if (Build.VERSION.SDK_INT < 33 || clipped) {
                                     val msg = if (clipped) UiText.copiedTruncated else UiText.copied
-                                    Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()
                                 }
                             }
                             .onFailure {
-                                Toast.makeText(ctx, UiText.copyFailed, Toast.LENGTH_SHORT).show()
+                                Toast.makeText(appCtx, UiText.copyFailed, Toast.LENGTH_SHORT).show()
                             }
                     }
                 }
                 ActionPill(UiStrings.s018, Icons.Rounded.Share, Mint) {
-                    scope.launch {
+                    actionScope.launch {
                         val full = withContext(Dispatchers.Default) { session.plainText }
                         val truncated = full.length > 100_000
                         val send = Intent(Intent.ACTION_SEND).apply {
@@ -287,7 +295,7 @@ private fun SessionDetail(
                             .onSuccess {
                                 if (truncated) {
                                     Toast.makeText(
-                                        ctx,
+                                        appCtx,
                                         UiText.sharedTruncated,
                                         Toast.LENGTH_SHORT
                                     ).show()
@@ -295,7 +303,7 @@ private fun SessionDetail(
                             }
                             .onFailure {
                                 Toast.makeText(
-                                    ctx,
+                                    appCtx,
                                     UiText.shareFailed,
                                     Toast.LENGTH_SHORT
                                 ).show()
@@ -324,7 +332,10 @@ private fun SessionDetail(
                                 .padding(start = 6.dp, top = 2.dp, bottom = 3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("\u266A", color = TextLow, fontSize = 11.sp)
+                            Text(
+                                "\u266A", color = TextLow, fontSize = 11.sp,
+                                modifier = Modifier.clearAndSetSemantics {}
+                            )
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 line.text,
@@ -403,17 +414,19 @@ private fun SessionDetail(
             onConfirm = { name ->
                 renameLine = null
                 scope.launch {
-                    val result = withContext(NonCancellable) {
+                    val result = withContext(Dispatchers.IO + NonCancellable) {
                         runCatching {
-                            val updated = SpeakerActions.applySession(
-                                session.id, line.id, name
-                            )
-                            if (updated != null) onUpdated(updated)
+                            SpeakerActions.applySession(session.id, line.id, name)
                         }
                     }
-                    result.exceptionOrNull()?.let { e ->
+                    result.onSuccess { updated ->
+                        if (updated != null) onUpdated(updated)
+                        else Toast.makeText(
+                            appCtx, UiStrings.s088, Toast.LENGTH_SHORT
+                        ).show()
+                    }.onFailure { e ->
                         Toast.makeText(
-                            ctx,
+                            appCtx,
                             e.message ?: UiText.historySaveFailed,
                             Toast.LENGTH_LONG
                         ).show()

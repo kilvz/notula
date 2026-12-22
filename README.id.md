@@ -29,7 +29,7 @@ Jangan sertakan API key atau data pribadi dalam laporan.
   - Suara aplikasi lain lewat `AudioPlaybackCapture` (Android 10+).
   - Mikrofon + aplikasi sekaligus, setiap baris diberi label sumbernya.
 - **Wizard pertama kali jalan** — penyiapan 8 langkah (dimulai dari bahasa yang diucapkan) untuk mengatur bahasa output/terjemahan, mesin, penyimpanan model, sumber audio, izin, dan tampilan sebelum pertama kali dipakai.
-- **Penyaringan per aplikasi** — hanya transkrip audio dari aplikasi yang dipilih. Deteksi aplikasi terdepan memakai **Akses penggunaan** (Usage Access yang kamu berikan di Pengaturan sistem; tanpa Accessibility Service dan tanpa membaca konten layar). Pemilih hanya menampilkan aplikasi yang bisa diluncurkan (lewat `<queries>` terbatas) dan bisa dicari.
+- **Penyaringan per aplikasi** — hanya transkrip audio dari aplikasi yang dipilih. Deteksi aplikasi terdepan memakai **Akses penggunaan** (Usage Access yang kamu berikan di Pengaturan sistem; tanpa Accessibility Service dan tanpa membaca konten layar). Pemilih menampilkan aplikasi yang bisa diluncurkan lewat `<queries>` terbatas (build non-Play juga menyertakan aplikasi terpasang) dan bisa dicari.
 - **Caption mengambang (overlay)** — gelembung + panel caption di atas film/video/aplikasi lain.
   - Mengaktifkan overlay **langsung mulai merekam**.
   - Tombol **REC/STOP di panel overlay** (dan tekan-lama gelembung) untuk mulai/berhenti tanpa membuka Notula.
@@ -104,7 +104,7 @@ Bisa dimatikan di sakelar **Unduh otomatis model terbaik**.
 
 ## Unduhan model di latar belakang
 
-- Unduhan model Whisper/Qwen/pengenal pembicara/pengurang derau berjalan dengan notifikasi progres (Whisper/Qwen di **foreground service `dataSync`**; persen, MB, nama berkas, tombol Batal). Pindah aplikasi atau kunci layar tidak menghentikan unduhan foreground service.
+- Unduhan model Whisper/Qwen/pengenal pembicara/pengurang derau berjalan di **foreground service `dataSync`** dengan notifikasi progres (persen, MB, nama berkas, tombol Batal). Pindah aplikasi atau kunci layar tidak menghentikan unduhan ini.
 - Unduhan memakai **HTTP Range** sehingga bisa dilanjutkan (`Lanjutkan`) setelah jaringan terputus; berkas `.part` disimpan.
 - Setiap berkas diverifikasi **SHA-256** terhadap checksum resmi setelah selesai. Jika tidak cocok, berkas dihapus dan status menjadi “Checksum tidak cocok — unduh ulang”.
 - Tombol **Periksa checksum model** memverifikasi ulang model Whisper dan Qwen terpasang; model pembicara dan pengurang derau diverifikasi saat dibuka/diunduh.
@@ -146,7 +146,7 @@ APK hasil build: `app/build/outputs/apk/release/app-release.apk` bila ditandatan
 app/src/main/
   cpp/                     whisper.cpp + JNI (whisper_jni.cpp)
   jniLibs/                 library native sherpa-onnx / ONNX Runtime siap pakai
-  assets/                  model/label YAMNet, lisensi, wav benchmark bawaan
+  assets/                  label YAMNet dan teks lisensi pihak ketiga
   java/id/notula/app/
     capture/               Pelacak aplikasi via Akses penggunaan (tanpa Accessibility Service)
     core/                  model, preferensi, bus state, penyimpanan sesi
@@ -170,6 +170,10 @@ Jika Notula membantu Anda — mengikuti percakapan, panggilan, kelas, atau video
 - ONNX Runtime — MIT.
 - Google ML Kit — Google Terms of Service.
 - TensorFlow Lite / LiteRT (deteksi bunyi YAMNet) — Apache-2.0.
+- AndroidX / Jetpack Compose, Kotlin, OkHttp, Apache Commons Compress, Material Icons — Apache-2.0.
+- Label AudioSet — CC BY 4.0 (dataset) / CC BY-SA 4.0 (ontologi dan terjemahan Indonesia).
+- Model unduhan — Whisper (MIT), Qwen3-ASR, 3D-Speaker CAM++, VoxLock, DPDFNet (Apache-2.0), GTCRN (MIT).
 - Font Google Fonts — SIL Open Font License 1.1.
+- Teks lisensi dan atribusi lengkap: `app/src/main/assets/licenses.txt`.
 - Kode aplikasi ini dibuat khusus untuk proyek Notula.
 - Library native: whisper.cpp disertakan dari sumber di `app/src/main/cpp/whisper.cpp`; sherpa-onnx dan ONNX Runtime disertakan sebagai binary siap pakai di `app/src/main/jniLibs/` (lihat rilis upstream masing-masing untuk asal-usulnya).

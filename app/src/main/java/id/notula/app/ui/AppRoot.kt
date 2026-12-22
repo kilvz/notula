@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -162,6 +163,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             ) {
                 bumpIfChanged(
                     caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
                         caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                 )
             }
@@ -169,6 +171,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         }
         if (cm != null) runCatching { cm.registerDefaultNetworkCallback(cb) }
         onDispose {
+            handler.removeCallbacksAndMessages(null)
             if (cm != null) runCatching { cm.unregisterNetworkCallback(cb) }
         }
     }
@@ -190,15 +193,21 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
 
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    var toastJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     BackHandler(enabled = tab != TAB_LIVE) { tab = TAB_LIVE }
 
     fun toast(msg: String) {
-        scope.launch { snackbar.showSnackbar(msg) }
+        if (msg.isBlank()) return
+        toastJob?.cancel()
+        toastJob = scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(msg)
+        }
     }
 
     val permSp = remember {
-        ctx.getSharedPreferences("notula_prefs", Context.MODE_PRIVATE)
+        ctx.applicationContext.getSharedPreferences("notula_prefs", Context.MODE_PRIVATE)
     }
     fun permFlagKey(permission: String): String = when (permission) {
         Manifest.permission.RECORD_AUDIO -> "perm_requested_mic_v1"
@@ -231,7 +240,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                     Uri.parse("package:" + ctx.packageName)
                 )
             )
-        }.onFailure { toast(UiStrings.s122) }
+        }.onFailure { toast(UiText.settingsOpenFailed) }
     }
     fun launchPermissionRequest(perms: Array<String>) {
         val missing = perms.filter {
@@ -246,12 +255,12 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             openAppSettings()
             return
         }
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         if (now - lastPermRequest < 1500) return
         lastPermRequest = now
         runCatching { fixPermLauncher.launch(ask.toTypedArray()) }
             .onSuccess { markPermRequested(ask) }
-            .onFailure { toast(it.message ?: UiStrings.s122) }
+            .onFailure { toast(it.message ?: UiText.permissionRequestFailed) }
     }
     fun requestPermission(permission: String) = launchPermissionRequest(arrayOf(permission))
     fun requestMissingPermissions() = launchPermissionRequest(missingPermissions())
@@ -262,6 +271,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             if (event == Lifecycle.Event.ON_RESUME) {
                 overlayPermitted = Settings.canDrawOverlays(ctx)
                 permTick++
+                runCatching { trimIconCache() }
                 // Migrasi model ke folder publik: sekali saja per sesi (guard
                 // AtomicBoolean bersama di NotulaApp, jadi tidak balapan dengan
                 // migrasi saat startup), di scope komposisi yang terkelola.
@@ -404,7 +414,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         if (result.resultCode == Activity.RESULT_OK && data != null) {
             CaptureService.start(ctx, result.resultCode, data)
                 .onSuccess { startOverlayIfEnabled() }
-                .onFailure { toast(it.message ?: UiStrings.s122) }
+                .onFailure { toast(it.message ?: UiText.startFailed) }
         } else {
             toast(UiStrings.s120)
         }
@@ -427,7 +437,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         } else {
             CaptureService.start(ctx)
                 .onSuccess { startOverlayIfEnabled() }
-                .onFailure { toast(it.message ?: UiStrings.s122) }
+                .onFailure { toast(it.message ?: UiText.startFailed) }
         }
     }
 
@@ -463,13 +473,14 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     // autoStart=true hanya dari layar Live (tombol overlay = mulai merekam).
     // Dari Settings, menyalakan overlay tidak boleh ikut memulai rekaman.
     fun toggleOverlay(autoStart: Boolean = false) {
-        if (OverlayState.active.value) {
+        val permitted = Settings.canDrawOverlays(ctx)
+        if (OverlayState.active.value || (prefs.overlayEnabled && permitted)) {
             pendingOverlayAutoStart = false
             History.prefs.update { it.copy(overlayEnabled = false) }
             OverlayService.stop(ctx)
             return
         }
-        if (Settings.canDrawOverlays(ctx)) {
+        if (permitted) {
             overlayPermitted = true
             History.prefs.update { it.copy(overlayEnabled = true) }
             OverlayService.start(ctx)
@@ -600,7 +611,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 } else {
                     runCatching { permissionLauncher.launch(toAsk.toTypedArray()) }
                         .onSuccess { markPermRequested(toAsk) }
-                        .onFailure { toast(it.message ?: UiStrings.s122) }
+                        .onFailure { toast(it.message ?: UiText.permissionRequestFailed) }
                 }
             } finally {
                 starting = false
@@ -635,7 +646,11 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 toast(UiStrings.s365)
                 return@launch
             }
-            FileJob.start(ctx, uri, name)
+            if (customModelImporting.get()) {
+                toast(UiText.busyWaiting)
+                return@launch
+            }
+            FileJob.start(ctx.applicationContext, uri, name)
             tab = TAB_LIVE
         }
     }
@@ -789,11 +804,18 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                             }
                             // Bersihkan model kustom lama di SEMUA root kandidat
                             // (termasuk setelah pengguna mengganti lokasi simpan).
+                            val targetCanonical = runCatching { target.canonicalFile }
+                                .getOrDefault(target)
                             val roots = (id.notula.app.core.ModelPaths.candidates(appCtx) +
-                                dir).distinctBy { it.absolutePath }
+                                dir).mapNotNull { root ->
+                                runCatching { root.canonicalFile }.getOrNull()
+                            }.distinctBy { it.path }
                             roots.forEach { root ->
                                 root.listFiles()?.forEach { old ->
-                                    if (old != target && old.name.startsWith("custom-") &&
+                                    val oldCanonical = runCatching { old.canonicalFile }
+                                        .getOrDefault(old)
+                                    if (oldCanonical != targetCanonical &&
+                                        old.name.startsWith("custom-") &&
                                         (old.name.endsWith(".bin") ||
                                             old.name.endsWith(".bin.tmp"))
                                     ) {
@@ -815,11 +837,17 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 }
             }
             withContext(Dispatchers.Main) {
-                result.onSuccess { toast(UiStrings.s195) }
-                    .onFailure { t ->
-                        val msg = t.message?.takeIf { it.isNotBlank() } ?: UiStrings.s087
-                        toast(msg)
+                val msg = result.fold(
+                    onSuccess = { UiStrings.s195 },
+                    onFailure = { t ->
+                        t.message?.takeIf { it.isNotBlank() } ?: UiStrings.s087
                     }
+                )
+                runCatching {
+                    android.widget.Toast.makeText(
+                        appCtx, msg, android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
             }
         }
     }
@@ -844,7 +872,14 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 onRequestPermission = { perm -> requestPermission(perm) },
                 onOpenApps = { showApps = true },
                 onPickModel = { pickCustomModel() },
-                onDownloadModel = { id -> ModelManager.download(ctx, id, manual = true) }
+                onDownloadModel = { modelId ->
+                    if (id.notula.app.core.SessionGuard.isBusy() ||
+                        customModelImporting.get()
+                    ) toast(UiText.busyWaiting)
+                    else ModelManager.download(
+                        ctx.applicationContext, modelId, manual = true
+                    )
+                }
             )
         } else {
         Column(Modifier.fillMaxSize()) {
@@ -875,15 +910,27 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                                 toast(UiStrings.s366)
                             } else {
                                 scope.launch {
-                                    val id = withContext(Dispatchers.IO) {
-                                        if (LocalModels.byId(prefs.localModelId) != null) {
-                                            prefs.localModelId
+                                    val modelId = withContext(Dispatchers.IO) {
+                                        val effective = if (prefs.autoModel) {
+                                            prefs.bestModelId?.takeIf { it.isNotBlank() }
+                                                ?: prefs.localModelId
+                                        } else prefs.localModelId
+                                        if (LocalModels.byId(effective) != null) {
+                                            effective
                                         } else {
                                             LocalModels.recommended(ctx).id
                                         }
                                     }
-                                    ModelManager.download(ctx, id, manual = true)
-                                    tab = TAB_SETTINGS
+                                    if (id.notula.app.core.SessionGuard.isBusy() ||
+                                        customModelImporting.get()
+                                    ) {
+                                        toast(UiText.busyWaiting)
+                                    } else {
+                                        ModelManager.download(
+                                            ctx.applicationContext, modelId, manual = true
+                                        )
+                                        tab = TAB_SETTINGS
+                                    }
                                 }
                             }
                         }
@@ -905,7 +952,14 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                         overlayActive = overlayActive,
                         overlayPermitted = overlayPermitted,
                         onPickModel = { pickCustomModel() },
-                        onDownloadModel = { id -> ModelManager.download(ctx, id, manual = true) },
+                        onDownloadModel = { modelId ->
+                            if (id.notula.app.core.SessionGuard.isBusy() ||
+                                customModelImporting.get()
+                            ) toast(UiText.busyWaiting)
+                            else ModelManager.download(
+                                ctx.applicationContext, modelId, manual = true
+                            )
+                        },
                         onBack = { tab = TAB_LIVE }
                     )
                 }
@@ -919,7 +973,10 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 84.dp, start = 16.dp, end = 16.dp)
+                .padding(
+                    bottom = if (prefs.onboardingDone) 84.dp else 16.dp,
+                    start = 16.dp, end = 16.dp
+                )
         )
 
         if (showApps) {
@@ -938,6 +995,7 @@ private fun isUnmetered(context: android.content.Context): Boolean = runCatching
     val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
     val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
     caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
         caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
 }.getOrDefault(false)
 
@@ -980,7 +1038,11 @@ private fun BottomNav(current: Int, onSelect: (Int) -> Unit) {
                 )
                 if (active) {
                     Spacer(Modifier.width(7.dp))
-                    Text(label, color = TextHigh, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        label, color = TextHigh, fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

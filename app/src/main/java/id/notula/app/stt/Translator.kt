@@ -77,7 +77,8 @@ object Translator {
     }
 
     private fun mlkitTag(tag: String): String {
-        val v = tag.trim().lowercase(Locale.ROOT).substringBefore('-')
+        val v = tag.trim().lowercase(Locale.ROOT)
+            .substringBefore('-').substringBefore('_')
         return when (v) {
             "fil", "tl" -> "tl"
             "in", "ind" -> "id"
@@ -167,9 +168,17 @@ object Translator {
 
     /** Kode target efektif; "same" memakai bahasa audio eksplisit (mis. id). */
     fun targetFor(prefs: Prefs): String? = when {
-        prefs.outputLanguage != "same" -> prefs.outputLanguage
-        prefs.language != "auto" && prefs.language.isNotBlank() -> prefs.language
-        else -> null
+        prefs.outputLanguage.trim().equals("same", ignoreCase = true) -> {
+            val audio = prefs.language.trim()
+            audio.takeIf { it.isNotBlank() && !it.equals("auto", true) }
+        }
+        else -> {
+            val out = prefs.outputLanguage.trim()
+            out.takeIf {
+                it.isNotBlank() && !it.equals("auto", ignoreCase = true) &&
+                    !it.equals("none", ignoreCase = true)
+            }
+        }
     }
 
     fun needsTranslation(text: String, prefs: Prefs): Boolean {
@@ -177,7 +186,10 @@ object Translator {
         // Mesin Gemini sudah menerjemahkan di dalam request cloud yang sama
         // saat translateTo aktif; jangan terjemahkan ulang hasilnya.
         if (prefs.engine == Engine.GEMINI &&
-            prefs.translateTo.trim().let { it.isNotBlank() && it != "none" }
+            prefs.translateTo.trim().let {
+                it.isNotBlank() && !it.equals("none", ignoreCase = true) &&
+                    !it.equals("auto", ignoreCase = true) && !it.equals("same", ignoreCase = true)
+            }
         ) return false
         val nonLatin = NON_LATIN.containsMatchIn(text)
         val target = targetFor(prefs)
@@ -212,7 +224,7 @@ object Translator {
                 }.also { detectedSource = it }
                 if (source != null &&
                     mlkitTag(source) == mlkitTag(target) &&
-                    !NON_LATIN.containsMatchIn(text)
+                    !(NON_LATIN.containsMatchIn(text) && isLatinScriptTarget(target))
                 ) return@withContext text
                 result = try {
                     withTimeoutOrNull(20_000) {
@@ -312,7 +324,7 @@ object Translator {
                     .toHttpUrlOrNull()!!.newBuilder()
                     .addQueryParameter("client", "gtx")
                     .addQueryParameter("sl", sl)
-                    .addQueryParameter("tl", targetCode.trim())
+                    .addQueryParameter("tl", mlkitTag(targetCode))
                     .addQueryParameter("dt", "t")
                     .build()
                 // Teks transkrip dikirim lewat POST body (bukan query URL)

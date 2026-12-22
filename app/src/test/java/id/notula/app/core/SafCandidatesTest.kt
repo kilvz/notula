@@ -24,6 +24,20 @@ class SafCandidatesTest {
         assertTrue(ModelPaths.safCandidatePaths("").isEmpty())
         assertTrue(ModelPaths.safCandidatePaths("///").isEmpty())
     }
+    @Test fun rejectsTraversalAndInvalidPaths() {
+        assertTrue(ModelPaths.safCandidatePaths("../secret").isEmpty())
+        assertTrue(ModelPaths.safCandidatePaths("a/../b").isEmpty())
+        assertTrue(ModelPaths.safCandidatePaths("a/./b").isEmpty())
+        assertTrue(ModelPaths.safCandidatePaths("a\\b").isNotEmpty())
+        assertTrue(ModelPaths.safCandidatePaths("a\u0000b").isEmpty())
+        assertTrue(ModelPaths.safCandidatePaths("/abs/path").isEmpty())
+        assertTrue(ModelPaths.safCandidatePaths("C:/windows").isEmpty())
+    }
+    @Test fun includesNotulaWithoutModelsSubfolder() {
+        val paths = ModelPaths.safCandidatePaths("ggml-base.bin")
+        assertTrue(paths.contains(listOf("Notula", "ggml-base.bin")))
+        assertTrue(paths.contains(listOf("notula", "ggml-base.bin")))
+    }
     @Test fun noDuplicates() {
         val paths = ModelPaths.safCandidatePaths("ggml-base.bin")
         assertEquals(paths.size, paths.distinct().size)

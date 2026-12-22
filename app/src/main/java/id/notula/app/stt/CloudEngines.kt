@@ -22,11 +22,17 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import android.util.Base64
 
+internal fun JSONObject.optText(name: String): String =
+    if (isNull(name)) "" else optString(name, "")
+
+internal fun JSONArray.optText(index: Int): String =
+    if (isNull(index)) "" else optString(index, "")
+
 internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
     cont.invokeOnCancellation { runCatching { cancel() } }
     enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) {
-            if (!cont.isCancelled) cont.resumeWithException(e)
+            if (cont.isActive) cont.resumeWithException(e)
         }
         override fun onResponse(call: Call, response: Response) {
             if (!cont.isActive) {
@@ -158,9 +164,20 @@ class OpenAiCompatibleEngine(
             val key = Http.apiKeyHeader(apiKey)
             val mdl = Http.requireModel(model)
             if (!Http.isAllowedBaseUrl(trimmedBase)) throw IOException(UiText.customUrlNeedsHttps)
-            val endpoint = trimmedBase.toHttpUrlOrNull()?.newBuilder()
-                ?.addPathSegment("audio")?.addPathSegment("transcriptions")?.build()
+            if (key.isEmpty() && !Http.isLoopbackBaseUrl(trimmedBase)) {
+                throw IOException(UiText.fillApiKeyFirst(label))
+            }
+            val base = trimmedBase.toHttpUrlOrNull()
                 ?: throw IOException(UiText.customUrlNeedsHttps)
+            val endpoint = base.newBuilder().apply {
+                val segs = base.pathSegments
+                if (!(segs.size >= 2 && segs[segs.size - 2] == "audio" &&
+                        segs[segs.size - 1] == "transcriptions")
+                ) {
+                    addPathSegment("audio")
+                    addPathSegment("transcriptions")
+                }
+            }.build()
             val wav = AudioUtil.encodeWav(samples, sampleRate)
             val body = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
@@ -183,7 +200,7 @@ class OpenAiCompatibleEngine(
             Http.apiClient.newCall(req).await().use { res ->
                 val text = res.readBodyBounded()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
-                Http.parseJsonObject(text).optString("text").trim()
+                Http.parseJsonObject(text).optText("text").trim()
             }
         }
 }
@@ -209,9 +226,14 @@ class GeminiEngine(
 
             val safeTranslate = translateTo.trim()
                 .replace(Regex("[\r\n\u0000-\u001F]+"), " ").take(40)
-            val wantsTranslation = safeTranslate.isNotBlank() && safeTranslate != "none"
-            val safeLang = if (language != "auto") {
-                (id.notula.app.core.LangCodes.qwenName(language) ?: language)
+            val translateKey = safeTranslate.lowercase(java.util.Locale.ROOT)
+            val wantsTranslation = safeTranslate.isNotBlank() &&
+                translateKey !in setOf("none", "auto", "same")
+            val languageKey = language.trim().lowercase(java.util.Locale.ROOT)
+            val safeLang = if (languageKey.isNotBlank() &&
+                languageKey !in setOf("auto", "same")
+            ) {
+                (id.notula.app.core.LangCodes.qwenName(language) ?: language.trim())
                     .replace(Regex("[\r\n\u0000-\u001F]+"), " ").take(40)
             } else null
             val instruction = buildString {
@@ -261,12 +283,12 @@ class GeminiEngine(
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 val root = Http.parseJsonObject(text)
                 val blocked = root.optJSONObject("promptFeedback")
-                    ?.optString("blockReason")?.takeIf { it.isNotBlank() }
+                    ?.optText("blockReason")?.takeIf { it.isNotBlank() }
                 if (blocked != null) throw IOException(UiText.geminiBlocked(blocked))
                 val candidates = root.optJSONArray("candidates") ?: return@use ""
                 if (candidates.length() == 0) return@use ""
                 val candidate = candidates.optJSONObject(0)
-                val finish = candidate?.optString("finishReason").orEmpty()
+                val finish = candidate?.optText("finishReason").orEmpty()
                 if (finish.isNotBlank() && finish != "STOP") {
                     debugLog("GeminiEngine") { "finishReason=$finish" }
                     if (finish in setOf("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT")) {
@@ -279,11 +301,11 @@ class GeminiEngine(
                 for (i in 0 until parts.length()) {
                     val part = parts.optJSONObject(i) ?: continue
                     if (part.optBoolean("thought", false)) continue
-                    sb.append(part.optString("text"))
+                    sb.append(part.optText("text"))
                 }
                 val out = sb.toString().trim()
-                if (finish == "MAX_TOKENS" && out.isEmpty()) {
-                    throw IOException(UiText.transcriptionFailed)
+                if (finish == "MAX_TOKENS") {
+                    throw IOException(UiText.geminiTruncated)
                 }
                 out
             }
@@ -325,7 +347,7 @@ class ElevenLabsEngine(
             Http.apiClient.newCall(req).await().use { res ->
                 val text = res.readBodyBounded()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
-                Http.parseJsonObject(text).optString("text").trim()
+                Http.parseJsonObject(text).optText("text").trim()
             }
         }
 }
@@ -372,7 +394,7 @@ class DeepgramEngine(
                 val channel = root.optJSONObject("results")?.optJSONArray("channels")?.optJSONObject(0)
                     ?: return@use ""
                 val alt = channel.optJSONArray("alternatives")?.optJSONObject(0) ?: return@use ""
-                alt.optString("transcript").trim()
+                alt.optText("transcript").trim()
             }
         }
 }

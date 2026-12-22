@@ -168,7 +168,10 @@ object UpdateChecker {
                         if (!isSafeUrl(candidate)) continue
                         val lower = name.lowercase(Locale.ROOT)
                         // Lewati artefak non-rilis / varian yang salah.
-                        if ("play" in lower || "debug" in lower || "unsigned" in lower) continue
+                        if (Regex("""(^|[-_.])play([-_.]|$)""").containsMatchIn(lower) ||
+                            Regex("""(^|[-_.])debug([-_.]|$)""").containsMatchIn(lower) ||
+                            Regex("""(^|[-_.])unsigned([-_.]|$)""").containsMatchIn(lower)
+                        ) continue
                         // Cocokkan token ABI berbatas delimiter (x86 tidak
                         // boleh cocok dengan x86_64). ABI yang tidak didukung
                         // mendapat skor 0 dan tidak pernah dipilih.
@@ -231,7 +234,15 @@ object UpdateChecker {
             ?: return Ver(listOf(0L), null)
         val core = m.groupValues[1].split('.').map { it.toLongOrNull() ?: Long.MAX_VALUE }
         val rest = m.groupValues[2]
-        val preRaw = rest.substringBefore('+')
+        // Suffix tak dikenal (mis. "1.60abc") bukan versi semver yang sah.
+        if (rest.isNotEmpty() && !rest.startsWith("-") && !rest.startsWith("+")) {
+            return Ver(listOf(0L), null)
+        }
+        val withoutBuild = rest.substringBefore('+')
+        if (withoutBuild.startsWith("-") && withoutBuild.drop(1).isBlank()) {
+            return Ver(listOf(0L), null)
+        }
+        val preRaw = withoutBuild
             .takeIf { it.startsWith("-") }?.drop(1)?.takeIf { it.isNotBlank() }
         val pre = preRaw?.split('.', '-')?.map { it.lowercase(Locale.ROOT) }
         return Ver(core, pre)

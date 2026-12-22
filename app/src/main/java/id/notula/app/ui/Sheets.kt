@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -51,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,10 +106,15 @@ suspend fun loadInstalledApps(context: android.content.Context): List<InstalledA
         var anySuccess = false
         var firstError: Throwable? = null
         fun tryQuery(block: () -> List<android.content.pm.ApplicationInfo>) {
-            runCatching(block).onSuccess { list ->
+            try {
+                val list = block()
                 anySuccess = true
                 list.forEach { info -> appInfos.putIfAbsent(info.packageName, info) }
-            }.onFailure { if (firstError == null) firstError = it }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                if (firstError == null) firstError = t
+            }
         }
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         tryQuery { queryInfos(launcherIntent, 0) }
@@ -145,19 +152,21 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var apps by remember { mutableStateOf<List<InstalledApp>?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
-    var reload by remember { mutableStateOf(0) }
+    var reload by rememberSaveable { mutableStateOf(0) }
     androidx.compose.runtime.LaunchedEffect(reload) {
         apps = null
         loadError = null
-        runCatching { loadInstalledApps(appCtx) }
-            .onSuccess { apps = it }
-            .onFailure {
-                loadError = it.message?.takeIf { m -> m.isNotBlank() }
-                    ?: UiText.loadAppsFailed
-                apps = emptyList()
-            }
+        try {
+            apps = loadInstalledApps(appCtx)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            loadError = t.message?.takeIf { m -> m.isNotBlank() }
+                ?: UiText.loadAppsFailed
+            apps = emptyList()
+        }
     }
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val filtered = remember(apps, query) {
         val list = apps ?: emptyList()
         val q = query.trim()
@@ -208,6 +217,7 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
                     Box(
                         Modifier
                             .heightIn(min = 48.dp)
+                            .widthIn(min = 48.dp)
                             .clip(RoundedCornerShape(9.dp))
                             .clickable(role = Role.Button) {
                                 History.prefs.update { it.copy(selectedApps = emptySet()) }
@@ -248,6 +258,7 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
                                 Spacer(Modifier.height(8.dp))
                                 Box(
                                     Modifier.heightIn(min = 48.dp)
+                                        .widthIn(min = 48.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(Surface2)
                                         .clickable(role = Role.Button) { reload++ }
@@ -270,7 +281,7 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
                         app.pkg
                     ) {
                         if (value == null) {
-                            value = withContext(Dispatchers.IO) {
+                            value = appIconCache.get(app.pkg) ?: withContext(Dispatchers.IO) {
                                 runCatching {
                                     appCtx.packageManager.getApplicationIcon(app.pkg)
                                         .toImageBitmap(96)

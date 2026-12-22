@@ -6,7 +6,7 @@ CAPTION LANGSUNG, CARA KAMU
 • Mode Mic + aplikasi merekam keduanya sekaligus dan memberi label sumbernya
 
 PRIVASI PENUH DI HP (FITUR CLOUD OPSIONAL)
-Transkripsi bisa berjalan sepenuhnya di perangkat dengan model lokal Whisper atau Qwen — tanpa akun, tanpa iklan, tanpa analitik. Atau pakai API key milikmu sendiri (OpenAI, Groq, Gemini, ElevenLabs, Deepgram, atau server sendiri) untuk akurasi model cloud yang lebih tinggi. Kunci API tersimpan terenkripsi di perangkat dan hanya dikirim ke penyedia yang kamu pilih.
+Transkripsi bisa berjalan sepenuhnya di perangkat dengan model lokal Whisper atau Qwen — tanpa akun, tanpa iklan, tanpa analitik. Atau pakai API key milikmu sendiri (OpenAI, Groq, Gemini, ElevenLabs, Deepgram, atau server sendiri) untuk akurasi model cloud yang lebih tinggi. Kunci API tersimpan terenkripsi di perangkat dan hanya dikirim ke penyedia yang kamu pilih (menempelkan kunci juga memicu permintaan daftar model ke penyedia tersebut). Server kustom wajib HTTPS (HTTP hanya untuk localhost).
 
 UNTUK BANYAK BAHASA
 Paksa bahasa yang diucapkan secara eksplisit agar kata pendek lebih jarang salah terdeteksi, lalu terjemahkan transkrip ke bahasa pilihanmu bila perlu — dengan ML Kit on-device, Google (online) yang mengirim teks transkrip (bukan audio) ke Google Translate, atau di dalam permintaan cloud Gemini bila mesin itu dipilih. Jika Selalu terjemahkan mati, teks Cina/Arab/non-Latin tetap diterjemahkan ke bahasa output beraksara Latin (memakai Google Translate bila Google (online) dipilih). Stempel waktu, gulir otomatis, dan pilihan font membuat caption nyaman dibaca.

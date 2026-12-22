@@ -155,6 +155,16 @@ Java_id_notula_app_stt_WhisperLib_nativeTranscribe(
         }
         if (n <= 0 || n > kMaxSamples) return nullptr;
 
+        // Cek hidup/abort SEBELUM alokasi PCM besar (hingga ~38 MB).
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            auto it = g_live.find(ptr);
+            if (it == g_live.end()) return nullptr;
+            if (it->second->aborted.load(std::memory_order_relaxed)) {
+                return emptyBytes(env);
+            }
+        }
+
         std::vector<float> pcm(static_cast<size_t>(n));
         env->GetFloatArrayRegion(samples, 0, n, pcm.data());
         if (env->ExceptionCheck()) {
@@ -226,7 +236,18 @@ Java_id_notula_app_stt_WhisperLib_nativeTranscribe(
                 if (text) {
                     size_t remain = kMaxOutputBytes - out.size();
                     size_t len = std::char_traits<char>::length(text);
-                    out.append(text, len > remain ? remain : len);
+                    if (len <= remain) {
+                        out.append(text, len);
+                    } else {
+                        // Jangan potong di tengah urutan UTF-8 multi-byte.
+                        size_t cut = remain;
+                        while (cut > 0 &&
+                               (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) {
+                            --cut;
+                        }
+                        out.append(text, cut);
+                        break;
+                    }
                 }
             }
         }

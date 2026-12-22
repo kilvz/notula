@@ -48,6 +48,7 @@ import id.notula.app.NotulaApp
 import id.notula.app.core.Engine
 import id.notula.app.core.History
 import id.notula.app.core.Prefs
+import id.notula.app.core.PrefsStore
 import id.notula.app.core.UiStrings
 import id.notula.app.core.UiText
 import id.notula.app.ui.theme.Line
@@ -66,15 +67,45 @@ private val KEY_COMMIT_SEQS = java.util.concurrent.ConcurrentHashMap<Engine, jav
 private val KEY_COMMITTED_SEQS = java.util.concurrent.ConcurrentHashMap<Engine, java.util.concurrent.atomic.AtomicLong>()
 private val KEY_LIVE_STATES =
     java.util.concurrent.ConcurrentHashMap<Engine, Pair<Any, MutableState<String>>>()
+private val KEY_DIRTY =
+    java.util.concurrent.ConcurrentHashMap<Engine, java.util.concurrent.atomic.AtomicBoolean>()
+private val KEY_CLEAR_EPOCHS =
+    java.util.concurrent.ConcurrentHashMap<Engine, java.util.concurrent.atomic.AtomicLong>()
+private val KEY_EDIT_KEY_EPOCHS =
+    java.util.concurrent.ConcurrentHashMap<Engine, java.util.concurrent.atomic.AtomicInteger>()
+private val KEY_IN_FLIGHT =
+    java.util.concurrent.ConcurrentHashMap<Engine, java.util.concurrent.atomic.AtomicInteger>()
+private val KEY_USER_EDITS =
+    java.util.concurrent.ConcurrentHashMap<Engine, java.util.concurrent.atomic.AtomicLong>()
+
+private fun dirtyFlag(engine: Engine) = KEY_DIRTY.computeIfAbsent(engine) {
+    java.util.concurrent.atomic.AtomicBoolean(false)
+}
+private fun clearEpoch(engine: Engine) = KEY_CLEAR_EPOCHS.computeIfAbsent(engine) {
+    java.util.concurrent.atomic.AtomicLong(0)
+}
+private fun editKeyEpoch(engine: Engine) = KEY_EDIT_KEY_EPOCHS.computeIfAbsent(engine) {
+    java.util.concurrent.atomic.AtomicInteger(0)
+}
+private fun inFlight(engine: Engine) = KEY_IN_FLIGHT.computeIfAbsent(engine) {
+    java.util.concurrent.atomic.AtomicInteger(0)
+}
+private fun userEdits(engine: Engine) = KEY_USER_EDITS.computeIfAbsent(engine) {
+    java.util.concurrent.atomic.AtomicLong(0)
+}
 
 /** Batalkan tulisan antre milik engine dan kosongkan field (dipanggil di Main). */
 fun clearApiKeyDraftSync(engine: Engine) {
+    clearEpoch(engine).incrementAndGet()
     val seq = KEY_COMMIT_SEQS.computeIfAbsent(engine) {
         java.util.concurrent.atomic.AtomicLong(0)
     }.incrementAndGet()
     KEY_COMMITTED_SEQS.computeIfAbsent(engine) {
         java.util.concurrent.atomic.AtomicLong(0)
     }.updateAndGet { maxOf(it, seq) }
+    // Programatik: bukan suntingan pengguna, jadi jangan pernah memicu
+    // commit("") tertunda dari blur/lifecycle/debounce.
+    dirtyFlag(engine).set(false)
     KEY_LIVE_STATES[engine]?.second?.value = ""
 }
 
@@ -83,7 +114,10 @@ fun clearApiKeyDraftSync(engine: Engine) {
  * membuka request, agar key baru tidak tertinggal debounce 500 ms.
  */
 suspend fun flushApiKey(engine: Engine): Boolean {
-    val raw = KEY_LIVE_STATES[engine]?.second?.value ?: return true
+    val live = KEY_LIVE_STATES[engine] ?: return true
+    val raw = live.second.value
+    val dirty = dirtyFlag(engine)
+    val epoch = clearEpoch(engine).get()
     val seq = KEY_COMMIT_SEQS.computeIfAbsent(engine) {
         java.util.concurrent.atomic.AtomicLong(0)
     }.incrementAndGet()
@@ -91,16 +125,53 @@ suspend fun flushApiKey(engine: Engine): Boolean {
         java.util.concurrent.atomic.AtomicLong(0)
     }
     val mutex = KEY_COMMIT_LOCKS.computeIfAbsent(engine) { Mutex() }
+    val flight = inFlight(engine)
+    flight.incrementAndGet()
+    try {
     return mutex.withLock {
         if (seq <= committed.get()) return@withLock true
-        if (raw.trim() == History.prefs.prefs.keyOf(engine)) {
+        if (!dirty.get() || clearEpoch(engine).get() != epoch) {
             committed.updateAndGet { maxOf(it, seq) }
+            return@withLock true
+        }
+        // Dibaca di dalam mutex: commit kosong sebelumnya bisa saja baru
+        // memajukan epoch milik field ini; perubahan origin eksternal tidak
+        // memajukan editKeyEpoch sehingga tetap terdeteksi STALE_EPOCH.
+        val keyEpoch = editKeyEpoch(engine).get()
+        if (raw.trim() == History.prefs.prefs.keyOf(engine) &&
+            !History.prefs.keyLoadFailed()
+        ) {
+            committed.updateAndGet { maxOf(it, seq) }
+            if (live.second.value == raw) dirty.set(false)
             true
         } else {
-            val ok = History.prefs.setKey(engine, raw)
-            committed.updateAndGet { maxOf(it, seq) }
-            ok
+            val result = History.prefs.setKey(engine, raw, keyEpoch)
+            when (result.status) {
+                PrefsStore.SetKeyStatus.SAVED -> {
+                    committed.updateAndGet { maxOf(it, seq) }
+                    // Tulis kosong milik field ini menaikkan epoch; majukan
+                    // editKeyEpoch agar ketikan baru selama IO tidak basi.
+                    editKeyEpoch(engine).compareAndSet(keyEpoch, result.epoch)
+                    if (live.second.value == raw && clearEpoch(engine).get() == epoch) {
+                        dirty.set(false)
+                    }
+                    true
+                }
+                PrefsStore.SetKeyStatus.STALE_EPOCH -> {
+                    if (clearEpoch(engine).get() != epoch) return@withLock true
+                    // Draf untuk origin/state kunci lama: jangan diam-diam
+                    // dibuang; biarkan tetap di field dan laporkan gagal.
+                    false
+                }
+                PrefsStore.SetKeyStatus.FAILED -> {
+                    if (clearEpoch(engine).get() != epoch) return@withLock true
+                    false
+                }
+            }
         }
+    }
+    } finally {
+        flight.decrementAndGet()
     }
 }
 
@@ -119,6 +190,9 @@ fun ApiKeyField(
     val textState = remember(engine) { mutableStateOf(prefs.keyOf(engine)) }
     var visible by remember(engine) { mutableStateOf(false) }
     var focused by remember(engine) { mutableStateOf(false) }
+    // Hanya suntingan pengguna yang memicu debounce; perubahan programatik
+    // (clearApiKeyDraftSync / sinkronisasi eksternal) tidak boleh commit ulang.
+    var editSeq by remember(engine) { mutableStateOf(0L) }
     val commitMutex = KEY_COMMIT_LOCKS.computeIfAbsent(engine) { Mutex() }
     val commitSeq = KEY_COMMIT_SEQS.computeIfAbsent(engine) {
         java.util.concurrent.atomic.AtomicLong(0)
@@ -138,28 +212,62 @@ fun ApiKeyField(
 
     fun commit(raw: String = textState.value) {
         val target = engine
+        val dirty = dirtyFlag(target)
+        // Hanya suntingan pengguna yang boleh ditulis; state yang dibersihkan
+        // secara programatik tidak boleh menulis string kosong.
+        if (!dirty.get()) return
+        val epoch = clearEpoch(target).get()
         // Jangan ada fast-path tanpa menaikkan seq: revert A → B → A harus
         // membatalkan penulisan B yang masih antre.
         val seq = commitSeq.incrementAndGet()
         val appCtx = ctx.applicationContext
+        val flight = inFlight(target)
+        flight.incrementAndGet()
         // Enkripsi Keystore tidak boleh di main thread; urutan commit dijaga
         // agar nilai lama yang terlambat tidak menimpa nilai terbaru.
         NotulaApp.appScope.launch(Dispatchers.IO) {
+            try {
             commitMutex.withLock {
                 if (seq <= committedSeq.get()) return@withLock
-                if (raw.trim() == History.prefs.prefs.keyOf(target)) {
+                if (clearEpoch(target).get() != epoch) return@withLock
+                val keyEpoch = editKeyEpoch(target).get()
+                if (raw.trim() == History.prefs.prefs.keyOf(target) &&
+                    !History.prefs.keyLoadFailed()
+                ) {
                     committedSeq.updateAndGet { maxOf(it, seq) }
+                    if (textState.value == raw) dirty.set(false)
                     return@withLock
                 }
-                val ok = History.prefs.setKey(target, raw)
-                committedSeq.updateAndGet { maxOf(it, seq) }
-                if (!ok) withContext(Dispatchers.Main) {
+                var showError = false
+                val result = History.prefs.setKey(target, raw, keyEpoch)
+                when (result.status) {
+                    PrefsStore.SetKeyStatus.SAVED -> {
+                        committedSeq.updateAndGet { maxOf(it, seq) }
+                        editKeyEpoch(target).compareAndSet(keyEpoch, result.epoch)
+                        if (textState.value == raw && clearEpoch(target).get() == epoch) {
+                            dirty.set(false)
+                        }
+                    }
+                    PrefsStore.SetKeyStatus.STALE_EPOCH -> {
+                        // Konteks berubah (origin/kunci dipulihkan): biarkan
+                        // draf tampil & dirty; beri tahu pengguna, jangan
+                        // diam-diam menganggapnya tersimpan.
+                        if (clearEpoch(target).get() == epoch) showError = true
+                    }
+                    PrefsStore.SetKeyStatus.FAILED -> {
+                        if (clearEpoch(target).get() == epoch) showError = true
+                    }
+                }
+                if (showError) withContext(Dispatchers.Main) {
                     Toast.makeText(
                         appCtx,
                         UiText.couldNotStoreApiKey,
                         Toast.LENGTH_LONG
                     ).show()
                 }
+            }
+            } finally {
+                flight.decrementAndGet()
             }
         }
     }
@@ -179,16 +287,37 @@ fun ApiKeyField(
         }
     }
 
+    // Field baru dimulai dari prefs: tunggu commit onDispose lama selesai,
+    // dan jangan sentuh bila pengguna sudah mengetik sejak mount.
+    LaunchedEffect(engine) {
+        val genAtMount = userEdits(engine).get()
+        while (inFlight(engine).get() > 0) delay(16)
+        commitMutex.withLock {
+            if (userEdits(engine).get() != genAtMount) return@withLock
+            val stored = History.prefs.prefs.keyOf(engine)
+            val hadDirty = dirtyFlag(engine).get()
+            val behind = commitSeq.get() > committedSeq.get()
+            if (hadDirty || behind || textState.value.trim() != stored) {
+                dirtyFlag(engine).set(false)
+                committedSeq.updateAndGet { maxOf(it, commitSeq.get()) }
+                textState.value = stored
+                editKeyEpoch(engine).set(History.prefs.keyWriteEpoch(engine))
+            }
+        }
+    }
+
     // Debounce: simpan otomatis sesudah berhenti mengetik ~500ms.
-    LaunchedEffect(engine, textState.value) {
+    LaunchedEffect(engine, editSeq) {
+        if (editSeq == 0L) return@LaunchedEffect
         delay(500)
         commit(textState.value)
     }
 
     // Sinkronkan bila key berubah dari luar saat field tidak fokus.
     val externalKey = prefs.keyOf(engine)
-    LaunchedEffect(engine, externalKey) {
-        if (!focused && commitSeq.get() == committedSeq.get() &&
+    LaunchedEffect(engine, externalKey, focused) {
+        if (!focused && !dirtyFlag(engine).get() &&
+            commitSeq.get() == committedSeq.get() &&
             externalKey != textState.value
         ) {
             textState.value = externalKey
@@ -197,8 +326,14 @@ fun ApiKeyField(
 
     OutlinedTextField(
         value = textState.value,
-        onValueChange = { textState.value = it },
-        label = { Text("API key", fontSize = 12.sp) },
+        onValueChange = {
+            textState.value = it.replace("\r", "").replace("\n", "")
+            userEdits(engine).incrementAndGet()
+            editKeyEpoch(engine).set(History.prefs.keyWriteEpoch(engine))
+            dirtyFlag(engine).set(true)
+            editSeq++
+        },
+        label = { Text(UiText.apiKeyLabel, fontSize = 12.sp) },
         placeholder = { Text(engine.keyHint, fontSize = 12.sp) },
         leadingIcon = {
             Icon(Icons.Rounded.Key, null, tint = TextLow, modifier = Modifier.size(18.dp))

@@ -77,6 +77,7 @@ another free no-key option.
 | Foreground app package (Usage Access, optional) | No (on-device only; no screen content) | No | Yes | No | Yes (revoke Usage Access / uninstall) |
 | Analytics/crash SDKs | None | — | — | — | — |
 
+- Imported audio files are declared under **Audio (voice or sound recordings)** in the Data Safety form; no separate Files and docs category is declared because only audio content is processed.
 - Data encrypted in transit: **Yes** (HTTPS; cleartext only for localhost).
 - Privacy policy: https://kilvz.github.io/notula/privacy-policy.html
 

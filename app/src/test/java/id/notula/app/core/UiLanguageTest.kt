@@ -22,6 +22,16 @@ class UiLanguageTest {
             // Bahasa audio lain (mis. Arab) -> UI Inggris.
             UiStrings.syncLanguage("ar")
             assertTrue(UiStrings.isEnglish)
+
+            // Normalisasi huruf besar, spasi, dan subtag region.
+            UiStrings.syncLanguage(" ID ")
+            assertFalse(UiStrings.isEnglish)
+            UiStrings.syncLanguage("id-ID")
+            assertFalse(UiStrings.isEnglish)
+            UiStrings.syncLanguage("in_ID")
+            assertFalse(UiStrings.isEnglish)
+            UiStrings.syncLanguage("EN-us")
+            assertTrue(UiStrings.isEnglish)
         } finally {
             UiStrings.syncLanguage("auto")
             UiStrings.refreshLocale()

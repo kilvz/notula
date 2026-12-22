@@ -49,6 +49,9 @@ class SessionStore(private val context: Context) {
             return true
         }
         val main = readFile(file)
+        // Kegagalan sementara pada berkas utama (IO/Keystore) tidak boleh
+        // diganti backup lama: backup bisa kehilangan sesi terbaru.
+        if (main is ReadResult.TransientFailure) return false
         val backupResult = if (main is ReadResult.Ok) null else readFile(backup)
         val chosen = when {
             main is ReadResult.Ok -> main
@@ -65,8 +68,11 @@ class SessionStore(private val context: Context) {
             if (!mainUsable) {
                 // Migrasi plaintext/backup ke format terenkripsi. Bila gagal,
                 // data tetap di memori dan percobaan tulis berikutnya mengulang.
-                val migrated = runCatching { persistLocked(sorted) }.getOrDefault(false)
-                if (migrated) mainUsable = true
+                val migrated = runCatching { persistLocked(sorted) }.getOrNull()
+                if (migrated != null) {
+                    mainUsable = true
+                    _sessions.value = migrated
+                }
             }
             // Hapus backup plaintext HANYA setelah file utama terenkripsi dan
             // terbukti bisa dibaca; jangan pernah menghapus satu-satunya salinan.
@@ -130,8 +136,8 @@ class SessionStore(private val context: Context) {
             if (!ensureLoadedLocked()) return@synchronized false
             val next = (_sessions.value.filterNot { it.id == session.id } + session)
                 .sortedByDescending { it.startedAt }
-            if (!persistLocked(next)) return@synchronized false
-            _sessions.value = next
+            val persisted = persistLocked(next) ?: return@synchronized false
+            _sessions.value = persisted
             revision++
             true
         }
@@ -154,10 +160,9 @@ class SessionStore(private val context: Context) {
             val updated = transform(current) ?: return@withContext null
             val next = (_sessions.value.filterNot { it.id == id } + updated)
                 .sortedByDescending { it.startedAt }
-            if (!persistLocked(next)) {
-                throw IllegalStateException(UiText.historySaveFailed)
-            }
-            _sessions.value = next
+            val persisted = persistLocked(next)
+                ?: throw IllegalStateException(UiText.historySaveFailed)
+            _sessions.value = persisted
             revision++
             updated
         }
@@ -196,8 +201,9 @@ class SessionStore(private val context: Context) {
             val updated = transform(current) ?: return@withContext UpdateOutcome.Missing
             val next = (_sessions.value.filterNot { it.id == id } + updated)
                 .sortedByDescending { it.startedAt }
-            if (!persistLocked(next)) throw IllegalStateException(UiText.historySaveFailed)
-            _sessions.value = next
+            val persisted = persistLocked(next)
+                ?: throw IllegalStateException(UiText.historySaveFailed)
+            _sessions.value = persisted
             revision++
             UpdateOutcome.Updated(updated)
         }
@@ -209,8 +215,8 @@ class SessionStore(private val context: Context) {
             val current = _sessions.value
             val next = current.filterNot { it.id == id }
             if (next.size == current.size) return@synchronized true
-            if (!persistLocked(next)) return@synchronized false
-            _sessions.value = next
+            val persisted = persistLocked(next) ?: return@synchronized false
+            _sessions.value = persisted
             revision++
             true
         }
@@ -221,6 +227,10 @@ class SessionStore(private val context: Context) {
         if (file.exists() && !runCatching { file.delete() }.getOrDefault(false)) ok = false
         if (backup.exists() && !runCatching { backup.delete() }.getOrDefault(false)) ok = false
         if (tmp.exists() && !runCatching { tmp.delete() }.getOrDefault(false)) ok = false
+        val backupTmp = File(backup.absolutePath + ".tmp")
+        if (backupTmp.exists() &&
+            !runCatching { backupTmp.delete() }.getOrDefault(false)
+        ) ok = false
         // Hapus juga salinan karantina .corrupt-* (bisa berisi transkrip
         // plaintext lama / embedding biometrik) agar tidak tertinggal.
         val files = runCatching { context.filesDir.listFiles() }.getOrNull()
@@ -360,35 +370,69 @@ class SessionStore(private val context: Context) {
     /** Ringkas data lama (mulai embedding biometrik) agar muat batas baca. */
     private fun fitWithinBudget(list: List<Session>): List<Session> {
         val budget = 60L * 1024L * 1024L
+        fun fits(candidate: List<Session>): Boolean =
+            estimatedEncryptedBytes(encodeSessions(candidate)) <= budget
+
+        if (fits(list)) return list
+        // Urutkan indeks dari sesi terlama tanpa mengubah urutan daftar asli.
+        val oldestFirst = list.indices.sortedBy { list[it].startedAt }
+        val withEmb = oldestFirst.filter { list[it].lines.any { l -> l.speakerEmb != null } }
+        fun stripPrefix(count: Int): List<Session> {
+            if (count <= 0) return list
+            val stripIdx = withEmb.take(count).toHashSet()
+            return list.mapIndexed { idx, s ->
+                if (idx in stripIdx && s.lines.any { it.speakerEmb != null }) {
+                    s.copy(lines = s.lines.map { it.copy(speakerEmb = null) })
+                } else s
+            }
+        }
+        // Tahap 1: buang embedding pembicara dari sesi terlama satu per satu
+        // (binary search karena ukuran mengecil monoton) sampai muat.
         var candidate = list
-        var json = encodeSessions(candidate)
-        if (estimatedEncryptedBytes(json) <= budget) return candidate
-        // Tahap 1: buang embedding pembicara dari sesi terlama.
-        candidate = candidate.map { s ->
-            if (s.lines.any { it.speakerEmb != null }) {
-                s.copy(lines = s.lines.map { it.copy(speakerEmb = null) })
-            } else s
+        if (withEmb.isNotEmpty()) {
+            var lo = 1
+            var hi = withEmb.size
+            var best: List<Session>? = null
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                val stripped = stripPrefix(mid)
+                if (fits(stripped)) {
+                    best = stripped
+                    hi = mid - 1
+                } else {
+                    lo = mid + 1
+                }
+            }
+            if (best != null) {
+                debugLog("SessionStore") { "embedding sesi lama dikosongkan agar muat batas" }
+                return best
+            }
+            candidate = stripPrefix(withEmb.size)
         }
-        json = encodeSessions(candidate)
-        if (estimatedEncryptedBytes(json) <= budget) {
-            debugLog("SessionStore") { "embedding sesi lama dikosongkan agar muat batas" }
-            return candidate
+        // Tahap 2: buang sesi terlama sampai muat, urutan input dipertahankan.
+        var lo = 1
+        var hi = oldestFirst.size
+        var best: List<Session>? = emptyList()
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val dropIdx = oldestFirst.take(mid).toHashSet()
+            val kept = candidate.filterIndexed { idx, _ -> idx !in dropIdx }
+            if (fits(kept)) {
+                best = kept
+                hi = mid - 1
+            } else {
+                lo = mid + 1
+            }
         }
-        // Tahap 2: buang sesi terlama sampai muat.
-        val sortedOldestFirst = candidate.sortedBy { it.startedAt }
-        var drop = 0
-        candidate = sortedOldestFirst
-        while (candidate.isNotEmpty() &&
-            estimatedEncryptedBytes(encodeSessions(candidate)) > budget
-        ) {
-            drop++
-            candidate = sortedOldestFirst.drop(drop)
+        val result = best ?: emptyList()
+        debugLog("SessionStore") {
+            "riwayat terbesar dipangkas ${candidate.size - result.size} sesi terlama"
         }
-        debugLog("SessionStore") { "riwayat terbesar dipangkas $drop sesi terlama" }
-        return candidate
+        return result
     }
 
-    private fun persistLocked(list: List<Session>): Boolean {
+    /** @return daftar yang benar-benar dipersist (setelah dipangkas) atau null. */
+    private fun persistLocked(list: List<Session>): List<Session>? {
         return runCatching {
             // Jaga ukuran hasil enkripsi (+33% Base64) tetap di bawah batas baca
             // 64 MB agar riwayat tidak terkunci permanen setelah restart.
@@ -396,8 +440,8 @@ class SessionStore(private val context: Context) {
             // Enkripsi dulu SEBELUM menyentuh berkas/mengkarantina apa pun.
             val json = encodeSessions(safeList)
             // Jangan pernah menulis riwayat (biometrik speakerEmb) dalam plaintext.
-            val cipher = KeystoreCrypto.encryptText(json) ?: return@runCatching false
-            if (!quarantineUnreadableLocked()) return@runCatching false
+            val cipher = KeystoreCrypto.encryptText(json) ?: return@runCatching null
+            if (!quarantineUnreadableLocked()) return@runCatching null
             val bytes = (PREFIX + cipher).toByteArray(Charsets.UTF_8)
             FileOutputStream(tmp).use { out ->
                 out.write(bytes)
@@ -431,11 +475,11 @@ class SessionStore(private val context: Context) {
             if (!tmp.renameTo(file)) {
                 // Gagal mengganti: berkas lama masih utuh di tempatnya.
                 runCatching { tmp.delete() }
-                return@runCatching false
+                return@runCatching null
             }
             mainUsable = true
-            true
-        }.onFailure { runCatching { tmp.delete() } }.getOrDefault(false)
+            safeList
+        }.onFailure { runCatching { tmp.delete() } }.getOrNull()
     }
 
     companion object {

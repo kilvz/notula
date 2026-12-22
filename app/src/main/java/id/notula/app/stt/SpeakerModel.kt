@@ -94,11 +94,13 @@ object SpeakerModel {
     }
 
     fun reportStartFailure() {
-        if (_progress.value.active) return
-        _progress.value = Progress(
-            active = false,
-            error = UiText.downloadStartFailed
-        )
+        synchronized(lock) {
+            if (_progress.value.active) return
+            _progress.value = Progress(
+                active = false,
+                error = UiText.downloadStartFailed
+            )
+        }
     }
 
     fun download(ctx: Context) {
@@ -141,8 +143,7 @@ object SpeakerModel {
                             return@launch
                         }
                         try {
-                            run(appCtx, gen)
-                            done.set(_progress.value.done)
+                            done.set(run(appCtx, gen))
                         } finally {
                             SessionGuard.exitLocal()
                         }
@@ -181,12 +182,15 @@ object SpeakerModel {
         }
     }
 
-    private fun run(ctx: Context, gen: Int) {
+    private fun run(ctx: Context, gen: Int): Boolean {
         fun cancelled() = gen != generation.get()
         val target = ModelPaths.target(ctx, REL)
         val part = File(target.absolutePath + ".part")
-        try {
-            target.parentFile?.mkdirs()
+        return try {
+            val dir = target.parentFile ?: ctx.filesDir
+            if (!dir.exists() && !dir.mkdirs() && !dir.exists()) {
+                error(UiText.saveModelFailed)
+            }
             // Sudah utuh? Verifikasi hash, bukan hanya ukuran. Di mode SAF
             // berkas lokal yang utuh tetap harus disalin ke folder pilihan.
             val localValid = target.isFile && target.length() == EXPECTED_SIZE &&
@@ -197,6 +201,7 @@ object SpeakerModel {
                         ctx, REL, EXPECTED_SIZE, EXPECTED_SHA256
                     ) != null
                     if (!safOk) {
+                        if (cancelled()) throw CancellationException("cancelled")
                         if (!ModelPaths.copyToSaf(ctx, REL, target)) {
                             error(UiText.copyToFolderFailed)
                         }
@@ -204,6 +209,7 @@ object SpeakerModel {
                     // Staging lokal dipertahankan (sama seperti ModelManager)
                     // agar tidak menyalin ulang 30 MB dari SAF tiap sesi.
                 }
+                if (cancelled()) throw CancellationException("cancelled")
                 emit(
                     gen,
                     Progress(
@@ -212,11 +218,12 @@ object SpeakerModel {
                         done = true
                     )
                 )
-                return
+                return true
             }
             if (ModelPaths.isSafMode() &&
                 ModelPaths.safValidDocument(ctx, REL, EXPECTED_SIZE, EXPECTED_SHA256) != null
             ) {
+                if (cancelled()) throw CancellationException("cancelled")
                 emit(
                     gen,
                     Progress(
@@ -225,14 +232,12 @@ object SpeakerModel {
                         done = true
                     )
                 )
-                return
+                return true
             }
             // Cek ruang di volume tujuan nyata (staging target).
             val have = if (part.isFile) part.length().coerceAtMost(EXPECTED_SIZE) else 0L
             val need = EXPECTED_SIZE - have
-            val free = (target.parentFile ?: ctx.filesDir).usableSpace
-            val spaceBase = target.parentFile ?: ctx.filesDir
-            if (need > 0 && spaceBase.exists() && free < need) {
+            if (need > 0 && dir.usableSpace < need) {
                 val mb = ((need + 1024L * 1024L - 1L) / (1024L * 1024L)).coerceAtLeast(1L)
                 error(UiText.notEnoughStorageMb(mb))
             }
@@ -289,8 +294,10 @@ object SpeakerModel {
                     done = true
                 )
             )
+            true
         } catch (t: CancellationException) {
             emit(gen, Progress())
+            false
         } catch (t: Throwable) {
             if (cancelled()) {
                 emit(gen, Progress())
@@ -298,15 +305,12 @@ object SpeakerModel {
                 emit(
                     gen,
                     Progress(
-                        active = false,
+                        active = false, total = EXPECTED_SIZE,
                         error = t.message ?: UiText.speakerDownloadFailed
                     )
                 )
             }
-        } finally {
-            synchronized(lock) {
-                if (gen == generation.get()) job = null
-            }
+            false
         }
     }
 }

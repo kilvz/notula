@@ -22,6 +22,9 @@ class SoundDetector(
     private val labelLang: String = "en"
 ) : Closeable {
 
+    private val safeThreshold: Float =
+        if (threshold.isFinite()) threshold.coerceIn(0f, 1f) else 0.35f
+
     private val useIndonesian: Boolean = run {
         val tag = labelLang.trim().lowercase(Locale.ROOT)
         val base = tag.substringBefore('-').substringBefore('_')
@@ -91,6 +94,9 @@ class SoundDetector(
             require(outputShape.size == 1 || outputShape[0] > 0) {
                 "Shape output YAMNet dinamis tidak didukung: ${outputShape.contentToString()}"
             }
+            require(outputShape.last() == labels.size) {
+                "Jumlah kelas YAMNet (${outputShape.last()}) != label (${labels.size})"
+            }
             inSize = inputShape.last()
             outSize = outputShape.last()
             in1d = inputShape.size == 1
@@ -124,7 +130,7 @@ class SoundDetector(
                 FileInputStream(fd.fileDescriptor).use { input ->
                     return input.channel.map(
                         FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength
-                    )
+                    ).order(ByteOrder.nativeOrder())
                 }
             }
         } catch (e: Exception) {
@@ -205,13 +211,16 @@ class SoundDetector(
         // Argmax melewati kelas yang diabaikan (Speech/Silence/…), agar
         // suara non-ucapan tetap terdeteksi meski ucapan skor tertinggi.
         var best = -1
-        var bestScore = threshold
+        var bestScore = safeThreshold
         for (frame in outputArr) {
             for (i in frame.indices) {
                 val score = frame[i]
                 if (score >= bestScore) {
                     val raw = labels.getOrNull(i) ?: continue
                     if (ignored(raw)) continue
+                    // Kelas yang masih cooldown tidak boleh menutupi bunyi lain.
+                    val last = cooldown[i] ?: -10_000L
+                    if (offsetMs - last < 2_500) continue
                     bestScore = score
                     best = i
                 }
@@ -229,8 +238,6 @@ class SoundDetector(
         }
         // Cooldown per indeks kelas, bukan teks label: dua kelas berbeda yang
         // kebetulan diterjemahkan sama tetap tidak saling menekan.
-        val last = cooldown[best] ?: -10_000L
-        if (offsetMs - last < 2_500) return null
         cooldown[best] = offsetMs
         return label to offsetMs
     }

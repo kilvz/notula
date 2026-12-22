@@ -1,6 +1,7 @@
 package id.notula.app.ui
 
 import id.notula.app.core.UiText
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,9 +40,12 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.notula.app.core.History
 import id.notula.app.core.Prefs
+import id.notula.app.ui.theme.Amber
 import id.notula.app.ui.theme.Line
 import id.notula.app.ui.theme.Mint
 import id.notula.app.ui.theme.Surface1
@@ -85,6 +91,7 @@ private val bgSwatches: List<Pair<String, Int>>
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // Sanitasi sekali di awal: nilai NaN/Inf dari prefs lama tidak boleh
     // mencapai roundToInt() atau Slider.
@@ -98,7 +105,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
         ?.coerceIn(0.2f, 1f) ?: 0.78f
     fun channelLum(c: Int): Double {
         val s = c / 255.0
-        return if (s <= 0.03928) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4)
+        return if (s <= 0.04045) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4)
     }
     fun luminance(argb: Int): Double =
         0.2126 * channelLum((argb shr 16) and 0xFF) +
@@ -113,11 +120,19 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
         }
         return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
     }
-    val effectiveBg = blend(prefs.overlayBgColor, 0xFF08080E.toInt(), safeBgAlpha)
-    val lum1 = luminance(prefs.overlayTextColor)
-    val lum2 = luminance(effectiveBg)
-    val contrast = ((maxOf(lum1, lum2) + 0.05) / (minOf(lum1, lum2) + 0.05)).toFloat()
-    val lowContrast = contrast < 3f
+    fun contrastOf(bg: Int): Double {
+        val textAlpha = ((prefs.overlayTextColor ushr 24) and 0xFF) / 255f
+        val fg = blend(prefs.overlayTextColor, bg, textAlpha)
+        val l1 = luminance(fg)
+        val l2 = luminance(bg)
+        return (maxOf(l1, l2) + 0.05) / (minOf(l1, l2) + 0.05)
+    }
+    // Transparansi background berarti overlay bisa berada di atas aplikasi
+    // gelap maupun terang; pakai kontras terburuk agar peringatan akurat.
+    val contrastDark = contrastOf(blend(prefs.overlayBgColor, 0xFF12121C.toInt(), safeBgAlpha))
+    val contrastLight = contrastOf(blend(prefs.overlayBgColor, 0xFFFFFFFF.toInt(), safeBgAlpha))
+    val contrast = minOf(contrastDark, contrastLight)
+    val lowContrast = contrast < 4.5
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -193,7 +208,12 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                         .background(Color(0xFF6EE7C8).copy(alpha = safeBubbleAlpha)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Aa", color = Color(0xFF0B0B12), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Aa",
+                        color = if (safeBubbleAlpha >= 0.45f) Color(0xFF0B0B12)
+                        else Color(0xFFFFFFFF.toInt()),
+                        fontSize = 9.sp, fontWeight = FontWeight.Bold
+                    )
                 }
             }
 
@@ -210,6 +230,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                     Box(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
+                            .widthIn(min = 48.dp)
                             .clip(RoundedCornerShape(9.dp))
                             .background(if (active) Violet.copy(alpha = 0.18f) else Surface2.copy(alpha = 0.6f))
                             .border(
@@ -364,8 +385,11 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     UiText.lowContrastWarning,
-                    color = Color(0xFFFFD166),
-                    fontSize = 10.5.sp
+                    color = Amber,
+                    fontSize = 11.sp,
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    }
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -384,10 +408,12 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
             Row(
                 Modifier
                     .heightIn(min = 48.dp)
+                    .widthIn(min = 48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Surface2.copy(alpha = 0.6f))
                     .clickable(role = Role.Button) {
                         History.prefs.update { it.copy(overlayWidth = 0, overlayHeight = 0) }
+                        Toast.makeText(ctx, UiText.overlaySizeReset, Toast.LENGTH_SHORT).show()
                     }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically

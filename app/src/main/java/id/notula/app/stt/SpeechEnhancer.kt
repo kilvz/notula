@@ -32,12 +32,27 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
     private var sampleFile: File? = null
 
     init {
+        cleanupStaleSamples()
         if (!validPaths()) {
             initFailed = true
         } else if (modelId != "voxlock") {
             if (buildDenoiser(null) == null) initFailed = true
         }
         // VoxLock sengaja lazy: denoiser dibuat setelah 3 dtk sampel terkumpul.
+    }
+
+    /** Hapus WAV sampel enroll VoxLock yatim dari sesi yang crash sebelumnya. */
+    private fun cleanupStaleSamples() {
+        if (modelId != "voxlock") return
+        runCatching { id.notula.app.core.AppCtx.get().cacheDir }.getOrNull()?.let { dir ->
+            runCatching {
+                dir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.name.startsWith("voxlock-sample-") &&
+                        f.name.endsWith(".wav")
+                    ) runCatching { f.delete() }
+                }
+            }
+        }
     }
 
     private fun validPaths(): Boolean {
@@ -51,7 +66,10 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
     }
 
     private fun buildDenoiser(voiceSamplePath: String?): OfflineSpeechDenoiser? = try {
-        if (!validPaths()) return null
+        if (!validPaths()) {
+            initFailed = true
+            return null
+        }
         val modelConfig = when (modelId) {
             "dpdfnet" -> OfflineSpeechDenoiserModelConfig(
                 dpdfnet = OfflineSpeechDenoiserDpdfNetModelConfig(model = paths[0]),
@@ -108,7 +126,11 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
         // Minimal 3 detik sebelum VoxLock punya jendela enroll yang sah.
         if (sampleCount < 48_000) return null
         val appCtx = runCatching { id.notula.app.core.AppCtx.get() }.getOrNull()
-            ?: return null
+            ?: run {
+                // Tanpa Context aplikasi, jangan ulangi tulis/hapus WAV tiap segmen.
+                initFailed = true
+                return null
+            }
         val file = runCatching {
             val f = File(appCtx.cacheDir, "voxlock-sample-${System.nanoTime()}.wav")
             f.writeBytes(id.notula.app.util.AudioUtil.encodeWav(sampleBuf, 16000))
@@ -122,6 +144,11 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
         if (d == null) {
             runCatching { file.delete() }
             sampleFile = null
+        } else {
+            // Sampel enroll sudah tersimpan di WAV untuk denoiser; buffer memori
+            // tidak diperlukan lagi.
+            sampleBuf = ShortArray(0)
+            sampleCount = 0
         }
         return d
     }

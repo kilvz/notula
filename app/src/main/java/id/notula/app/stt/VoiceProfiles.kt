@@ -77,9 +77,9 @@ class VoiceStore(context: Context) {
     private val _profiles = MutableStateFlow<List<VoiceProfile>>(emptyList())
     val profiles: StateFlow<List<VoiceProfile>> = _profiles.asStateFlow()
 
-    suspend fun load() = withContext(Dispatchers.IO) {
+    suspend fun load(): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (!ensureLoadedLocked()) return@withLock
+            if (!ensureLoadedLocked()) return@withLock false
             if (legacyPlaintext && persistLocked()) {
                 legacyPlaintext = false
                 // Setelah migrasi berhasil, buang sisa file plaintext lama
@@ -93,6 +93,7 @@ class VoiceStore(context: Context) {
                     }
                 }
             }
+            true
         }
     }
 
@@ -105,6 +106,7 @@ class VoiceStore(context: Context) {
     private fun ensureLoadedLocked(): Boolean {
         if (loaded) return true
         val main = readFile(file)
+        if (main.state == ReadState.TRANSIENT) return false
         val bak = if (main.state == ReadState.OK) null else readFile(bakFile)
         val chosen = when {
             main.state == ReadState.OK -> main
@@ -302,19 +304,21 @@ class VoiceStore(context: Context) {
                 }
                 existing.copy(
                     name = clean,
-                    gender = g ?: existing.gender,
+                    gender = normalizeGender(existing.gender) ?: g ?: existing.gender,
                     samples = (existing.samples + 1).coerceAtMost(12),
                     emb = normalize(merged)
-                )
+                ).let { if (it.emb.all { v -> v == 0f }) it.copy(emb = FloatArray(0), samples = 0) else it }
             }
             existing != null && validEmb != null -> {
                 // Profil nama-saja atau dimensi embedding berubah (model
                 // diganti): mulai centroid baru dari sampel ini.
                 existing.copy(
                     name = clean,
-                    gender = g ?: existing.gender,
+                    gender = normalizeGender(existing.gender) ?: g ?: existing.gender,
                     samples = 1,
-                    emb = normalize(validEmb!!.copyOf())
+                    emb = normalize(validEmb!!.copyOf()).let { v ->
+                        if (v.all { it == 0f }) FloatArray(0) else v
+                    }
                 )
             }
             existing != null -> existing.copy(
@@ -404,7 +408,7 @@ class VoiceStore(context: Context) {
                 }
                 val updated = existing.copy(
                     name = clean,
-                    gender = g ?: existing.gender,
+                    gender = normalizeGender(existing.gender) ?: g ?: existing.gender,
                     samples = when {
                         sameDim -> (existing.samples + 1).coerceAtMost(12)
                         validEmb != null -> 1
@@ -430,31 +434,56 @@ class VoiceStore(context: Context) {
      * sama dengan save/rename, sehingga keputusan "nama milik profil lain"
      * tidak bisa didahului mutasi konkuren.
      */
+    data class TrackedResolution(
+        val resolution: SpeakerResolution?,
+        val before: List<VoiceProfile>,
+        val after: List<VoiceProfile>
+    )
+
     suspend fun resolveSpeakerAssignment(
         oldId: String?,
         name: String,
         gender: String,
         emb: FloatArray?
-    ): SpeakerResolution? {
+    ): SpeakerResolution? = resolveSpeakerAssignmentTracked(oldId, name, gender, emb)
+        ?.resolution
+
+    /**
+     * Seperti [resolveSpeakerAssignment], tetapi mengembalikan snapshot
+     * sebelum/sesudah yang diambil DI DALAM mutex agar rollback tidak
+     * menimpa atau menghapus mutasi profil konkuren.
+     */
+    suspend fun resolveSpeakerAssignmentTracked(
+        oldId: String?,
+        name: String,
+        gender: String,
+        emb: FloatArray?
+    ): TrackedResolution? {
         val clean = name.trim().take(40)
         if (clean.isBlank()) return null
         return withContext(Dispatchers.IO) {
             mutex.withLock {
                 if (!ensureLoadedLocked()) return@withLock null
+                val before = _profiles.value
                 val oldProfile = oldId?.let { byId(it) }
                 val owner = byName(clean)
                 val wasRegistered = oldId != null && oldProfile != null &&
                     !isClusterId(oldId)
                 if (oldId != null && owner != null && owner.id != oldId && oldProfile != null) {
-                    return@withLock SpeakerResolution(owner, reassignOther = wasRegistered)
+                    return@withLock TrackedResolution(
+                        SpeakerResolution(owner, reassignOther = wasRegistered),
+                        before, _profiles.value
+                    )
                 }
                 val learnedEmb = if (oldProfile != null) null else emb
                 // Profil terdaftar yang diganti nama tidak boleh mengubah
                 // gender tersimpan hanya dari satu baris transkrip.
                 val effectiveGender = if (oldProfile != null) "?" else gender
                 val profile = saveLocked(oldId, clean, effectiveGender, learnedEmb)
-                    ?: return@withLock null
-                SpeakerResolution(profile, reassignOther = false)
+                TrackedResolution(
+                    profile?.let { SpeakerResolution(it, reassignOther = false) },
+                    before, _profiles.value
+                )
             }
         }
     }
@@ -554,24 +583,29 @@ class VoiceStore(context: Context) {
         }
     }
 
-    suspend fun clear() = withContext(Dispatchers.IO) {
+    suspend fun clear(): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
+            var ok = true
             // Sinkron dengan ensureLoadedLocked(): thread yang sedang memuat
             // berkas lama tidak boleh mengisi ulang _profiles setelah clear.
             synchronized(this@VoiceStore) {
-                loaded = true
-                preserveCorrupt = false
-                mainUsable = false
-                legacyPlaintext = false
-                _profiles.value = emptyList()
-                ClusterNames.clear()
                 // Hapus SEMUA varian: utama, .tmp, .bak, .bak.tmp, .corrupt-*.
                 file.parentFile?.listFiles()?.forEach { f ->
                     if (f.isFile && f.name.startsWith(file.name)) {
-                        runCatching { f.delete() }
+                        val deleted = runCatching { f.delete() }.getOrDefault(false)
+                        if (!deleted && f.exists()) ok = false
                     }
                 }
+                if (ok) {
+                    loaded = true
+                    preserveCorrupt = false
+                    mainUsable = false
+                    legacyPlaintext = false
+                    _profiles.value = emptyList()
+                    ClusterNames.clear()
+                }
             }
+            ok
         }
     }
 
@@ -630,10 +664,10 @@ class VoiceStore(context: Context) {
             mainUsable = true
             legacyPlaintext = false
             return true
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             runCatching { tmpFile.delete() }
             runCatching { File(file.parentFile, bakFile.name + ".tmp").delete() }
-            debugLog("VoiceStore") { "persist gagal: ${e.message}" }
+            debugLog("VoiceStore") { "persist gagal: ${t.message}" }
             return false
         }
     }

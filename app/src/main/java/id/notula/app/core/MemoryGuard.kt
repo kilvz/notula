@@ -83,9 +83,9 @@ object MemoryGuard {
 
         if (preferredIndex >= 0) {
             if (ok(preferred)) return LocalChoice(preferred, null)
-            val ramLimited = prefs.rejectedModels.contains(preferred) ||
-                prefs.corruptModels.contains(preferred) ||
-                !LocalModels.isInstalled(context, preferred) ||
+            val ramLimited = !prefs.rejectedModels.contains(preferred) &&
+                !prefs.corruptModels.contains(preferred) &&
+                LocalModels.isInstalled(context, preferred) &&
                 !canLoad(context, preferred)
             // hanya boleh turun
             for (i in (preferredIndex + 1) until ORDER.size) {

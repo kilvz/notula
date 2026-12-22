@@ -57,7 +57,8 @@ object ModelPaths {
     private val migrateLock = Any()
 
     internal fun lockFor(relative: String): Any {
-        val key = relative.lowercase(Locale.US)
+        val key = safeParts(relative)?.joinToString("/")?.lowercase(Locale.US)
+            ?: relative.replace('\\', '/').trim('/').lowercase(Locale.US)
         val fresh = Any()
         return pathLocks.putIfAbsent(key, fresh) ?: fresh
     }
@@ -136,12 +137,16 @@ object ModelPaths {
             verifiedHashes[key]?.let { return it.equals(sha256, ignoreCase = true) }
         }
         val hash = Hash.sha256(file) ?: return false
-        if (hash.equals(sha256, ignoreCase = true) && useCache) verifiedHashes[key] = hash
+        if (hash.equals(sha256, ignoreCase = true) && useCache) {
+            if (verifiedHashes.size > 256) verifiedHashes.clear()
+            verifiedHashes[key] = hash
+        }
         return hash.equals(sha256, ignoreCase = true)
     }
 
     internal fun rememberVerified(file: File, sha256: String) {
         if (file.isFile) {
+            if (verifiedHashes.size > 256) verifiedHashes.clear()
             verifiedHashes["${file.absolutePath}|${file.length()}|${file.lastModified()}"] = sha256
         }
     }
@@ -205,19 +210,40 @@ object ModelPaths {
         return runCatching { safRoot(context)?.listFiles() != null }.getOrDefault(false)
     }
 
-    private fun walkPath(root: DocumentFile, parts: List<String>): DocumentFile? {
-        var cur = root
+    /**
+     * Semua dokumen yang cocok dengan [parts] mulai dari [root] (multi-match
+     * pada tiap segmen, termasuk duplikat nama/case). Null = error baca
+     * provider (izin dicabut/IO), bukan "tidak ada".
+     */
+    private fun walkPaths(root: DocumentFile, parts: List<String>): List<DocumentFile>? {
+        var cur = listOf(root)
         for ((i, part) in parts.withIndex()) {
             val last = i == parts.lastIndex
-            val found = runCatching {
-                cur.listFiles().firstOrNull {
-                    it.name.equals(part, ignoreCase = true) && if (last) !it.isDirectory else it.isDirectory
-                }
-            }.getOrNull() ?: return null
-            if (last) return found
-            cur = found
+            val next = ArrayList<DocumentFile>()
+            for (dir in cur) {
+                val children = runCatching { dir.listFiles() }.getOrNull() ?: return null
+                children.filter {
+                    it.name.equals(part, ignoreCase = true) &&
+                        if (last) !it.isDirectory else it.isDirectory
+                }.forEach { next += it }
+            }
+            cur = next
+            if (cur.isEmpty()) return emptyList()
         }
-        return null
+        return cur
+    }
+
+    private fun collectSafDocuments(
+        root: DocumentFile,
+        relative: String
+    ): List<DocumentFile>? {
+        val parts = safeParts(relative) ?: return emptyList()
+        val found = LinkedHashMap<String, DocumentFile>()
+        for (candidate in safCandidatePaths(relative)) {
+            val docs = walkPaths(root, candidate) ?: return null
+            for (doc in docs) found[doc.uri.toString()] = doc
+        }
+        return found.values.toList()
     }
 
     /**
@@ -230,12 +256,16 @@ object ModelPaths {
     /** Pecah path relatif dengan aman; tolak traversal (`..`) dan NUL. */
     private fun safeParts(relative: String): List<String>? {
         val norm = relative.replace('\\', '/')
-        if (norm.indexOf('\u0000') >= 0) return null
+        if (norm.isEmpty() || norm.indexOf('\u0000') >= 0) return null
+        if (norm.startsWith("/") || norm.contains(":")) return null
         val parts = norm.split('/').filter { it.isNotEmpty() }
         if (parts.isEmpty()) return null
         if (parts.any { it == "." || it == ".." }) return null
         return parts
     }
+
+    private fun normalizedRel(relative: String): String? =
+        safeParts(relative)?.joinToString("/")
 
     /** Urutan kandidat path relatif di pohon SAF (murni, bisa diuji unit test). */
     fun safCandidatePaths(relative: String): List<List<String>> {
@@ -254,12 +284,7 @@ object ModelPaths {
     /** Semua dokumen yang cocok dengan [relative] (termasuk duplikat di subfolder). */
     fun safDocuments(context: Context, relative: String): List<DocumentFile> {
         val root = safRoot(context) ?: return emptyList()
-        val parts = safeParts(relative) ?: return emptyList()
-        val found = LinkedHashMap<String, DocumentFile>()
-        for (candidate in safCandidatePaths(relative)) {
-            walkPath(root, candidate)?.let { found[it.uri.toString()] = it }
-        }
-        return found.values.toList()
+        return collectSafDocuments(root, relative) ?: emptyList()
     }
 
     fun safDocument(context: Context, relative: String): DocumentFile? {
@@ -287,10 +312,60 @@ object ModelPaths {
 
     private data class SafValidCacheEntry(val atElapsed: Long, val valid: Boolean)
     private val safValidCache = java.util.concurrent.ConcurrentHashMap<String, SafValidCacheEntry>()
+    /** Naik saat berkas SAF diubah/dihapus agar adopsi yang berjalan tahu hasilnya basi. */
+    private val safMutationEpoch = java.util.concurrent.atomic.AtomicLong(0)
+
+    private enum class SafValidity { VALID, INVALID, IO_ERROR }
+
+    /** Status validitas dokumen SAF; IO_ERROR dibedakan dari tidak valid. */
+    private fun safValidity(
+        context: Context,
+        relative: String,
+        expectedSize: Long,
+        expectedSha256: String
+    ): SafValidity {
+        if (safTreeUri() == null) return SafValidity.INVALID
+        val root = safRoot(context) ?: return SafValidity.IO_ERROR
+        val parts = safeParts(relative) ?: return SafValidity.INVALID
+        val docs = LinkedHashMap<String, DocumentFile>()
+        var sawIoError = false
+        for (candidate in safCandidatePaths(relative)) {
+            val found = walkPaths(root, candidate)
+            if (found == null) {
+                // Prefiks lain tidak terbaca: jangan batalkan dokumen yang
+                // sudah ditemukan di kandidat sebelumnya.
+                sawIoError = true
+                continue
+            }
+            for (doc in found) docs[doc.uri.toString()] = doc
+        }
+        if (docs.isEmpty()) {
+            return if (sawIoError) SafValidity.IO_ERROR else SafValidity.INVALID
+        }
+        val shaKnown = expectedSha256.isNotBlank()
+        var ioError = false
+        for (doc in docs.values) {
+            val size = documentSize(context, doc)
+            val sizeOk = expectedSize <= 0L || size == expectedSize ||
+                (size == 0L && shaKnown)
+            if (!sizeOk) continue
+            if (!shaKnown) return SafValidity.VALID
+            val hash = safSha256(context, doc)
+            if (hash == null) {
+                ioError = true
+                continue
+            }
+            if (hash.equals(expectedSha256, ignoreCase = true)) {
+                return SafValidity.VALID
+            }
+        }
+        return if (ioError || sawIoError) SafValidity.IO_ERROR else SafValidity.INVALID
+    }
 
     /**
      * Versi cache singkat (15 dtk) untuk pemeriksaan UI/isInstalled saat
      * provider melaporkan ukuran 0: hindari hash ulang file hingga ~1,6 GB.
+     * Error I/O sementara tidak di-cache agar tidak memblokir 15 dtk.
      */
     fun safValidDocumentCached(
         context: Context,
@@ -298,12 +373,16 @@ object ModelPaths {
         expectedSize: Long,
         expectedSha256: String
     ): Boolean {
-        val key = "$relative|$expectedSize|$expectedSha256"
+        val tree = safTreeUri()?.toString().orEmpty()
+        val key = "$tree|$relative|$expectedSize|$expectedSha256"
         val now = android.os.SystemClock.elapsedRealtime()
         safValidCache[key]?.let { if (now - it.atElapsed <= 15_000L) return it.valid }
-        val valid = safValidDocument(context, relative, expectedSize, expectedSha256) != null
-        if (safValidCache.size > 64) safValidCache.clear()
-        safValidCache[key] = SafValidCacheEntry(now, valid)
+        val state = safValidity(context, relative, expectedSize, expectedSha256)
+        val valid = state == SafValidity.VALID
+        if (state != SafValidity.IO_ERROR) {
+            if (safValidCache.size > 64) safValidCache.clear()
+            safValidCache[key] = SafValidCacheEntry(now, valid)
+        }
         return valid
     }
 
@@ -337,10 +416,18 @@ object ModelPaths {
         if (!isSafMode() || !safAccessValid(context)) return 0
         if (SessionGuard.isBusy()) return 0
         synchronized(adoptLock) {
+            // Hashing bisa memakan waktu lama (hingga ~1,6 GB); jangan pegang
+            // SessionGuard.gate selama streaming agar sesi baru tidak tertahan.
             if (SessionGuard.isBusy()) return 0
+            val startTree = safTreeUri()
+            val startEpoch = safMutationEpoch.get()
             val verified = mutableListOf<String>()
             val corrupt = mutableListOf<String>()
             for (model in LocalModels.ALL) {
+                // Folder berubah / berkas diubah selama hashing: buang hasil.
+                if (safTreeUri() != startTree ||
+                    safMutationEpoch.get() != startEpoch
+                ) return 0
                 val docs = safDocuments(context, model.file)
                 if (docs.isEmpty()) continue
                 var verifiedOne = false
@@ -375,12 +462,21 @@ object ModelPaths {
                     corruptOne && !ambiguous -> corrupt += model.id
                 }
             }
-            if (verified.isNotEmpty() || corrupt.isNotEmpty()) {
-                History.prefs.update {
-                    it.copy(
-                        verifiedModels = (it.verifiedModels + verified) - corrupt.toSet(),
-                        corruptModels = (it.corruptModels + corrupt) - verified.toSet()
-                    )
+            if (!isSafMode() || safTreeUri() != startTree ||
+                safMutationEpoch.get() != startEpoch
+            ) return 0
+            synchronized(SessionGuard.gate) {
+                if (SessionGuard.isBusy() || !isSafMode() ||
+                    safTreeUri() != startTree ||
+                    safMutationEpoch.get() != startEpoch
+                ) return 0
+                if (verified.isNotEmpty() || corrupt.isNotEmpty()) {
+                    History.prefs.update {
+                        it.copy(
+                            verifiedModels = (it.verifiedModels + verified) - corrupt.toSet(),
+                            corruptModels = (it.corruptModels + corrupt) - verified.toSet()
+                        )
+                    }
                 }
             }
             return verified.size
@@ -401,24 +497,24 @@ object ModelPaths {
      * menyentuh berkas bernama sama di subfolder asing (mis. Download/other/).
      */
     fun deleteSaf(context: Context, relative: String): Boolean {
-        val root = safRoot(context)
-        val parts = safeParts(relative)
-        val docs = if (root == null || parts == null) emptyList() else {
-            val found = LinkedHashMap<String, DocumentFile>()
-            for (candidate in safCandidatePaths(relative)) {
-                walkPath(root, candidate)?.let { found[it.uri.toString()] = it }
+        val rel = normalizedRel(relative) ?: return false
+        synchronized(lockFor(rel)) {
+            val root = safRoot(context) ?: return false
+            // Null = error baca provider/izin dicabut: JANGAN anggap kosong.
+            val docs = collectSafDocuments(root, rel) ?: return false
+            if (docs.isEmpty()) return true
+            safMutationEpoch.incrementAndGet()
+            var allGone = true
+            var anyDeleted = false
+            for (doc in docs) {
+                val gone = runCatching {
+                    DocumentsContract.deleteDocument(context.contentResolver, doc.uri)
+                }.getOrDefault(false)
+                if (gone) anyDeleted = true else allGone = false
             }
-            found.values.toList()
+            if (anyDeleted) clearSafValidCache()
+            return allGone
         }
-        if (docs.isEmpty()) return true
-        var allGone = true
-        for (doc in docs) {
-            val gone = runCatching {
-                DocumentsContract.deleteDocument(context.contentResolver, doc.uri)
-            }.getOrDefault(false)
-            if (!gone) allGone = false
-        }
-        return allGone
     }
 
     /**
@@ -432,10 +528,12 @@ object ModelPaths {
      */
     fun copyToSaf(context: Context, relative: String, source: File): Boolean {
         if (!source.isFile) return false
-        if (safeParts(relative) == null) return false
-        synchronized(lockFor(relative)) {
-            return runCatching { copyToSafLocked(context, relative, source) }
+        val rel = normalizedRel(relative) ?: return false
+        synchronized(lockFor(rel)) {
+            val ok = runCatching { copyToSafLocked(context, rel, source) }
                 .getOrDefault(false)
+            if (ok) safMutationEpoch.incrementAndGet()
+            return ok
         }
     }
 
@@ -443,7 +541,8 @@ object ModelPaths {
         var dir = safRoot(context) ?: return false
         val parts = safeParts(relative) ?: return false
         for (part in parts.dropLast(1)) {
-            val existing = runCatching { dir.listFiles() }.getOrDefault(emptyArray())
+            val listing = runCatching { dir.listFiles() }.getOrNull() ?: return false
+            val existing = listing
                 .firstOrNull { it.name.equals(part, ignoreCase = true) && it.isDirectory }
             dir = existing ?: run {
                 val created = dir.createDirectory(part) ?: return false
@@ -459,6 +558,7 @@ object ModelPaths {
         }
         val name = parts.last()
         val stamp = System.nanoTime()
+        val sourceLen = source.length()
         val tmpName = "$name.tmp-$stamp"
         val tmp = dir.createFile("application/octet-stream", tmpName) ?: return false
         fun deleteTmp() {
@@ -466,25 +566,28 @@ object ModelPaths {
         }
         // Tulis salinan baru ke dokumen sementara dulu.
         val written = runCatching {
-            val out = context.contentResolver.openOutputStream(tmp.uri, "w")
+            val out = context.contentResolver.openOutputStream(tmp.uri, "wt")
                 ?: return@runCatching null
             out.use { o -> source.inputStream().use { copyWithDigest(it, o) } }
         }.getOrNull()
-        if (written == null || written.first != source.length()) {
+        if (written == null || written.first != sourceLen) {
             deleteTmp()
             return false
         }
-        // Validasi: ukuran menurut provider bila andal; bila provider
-        // melaporkan 0/berbeda, baca ulang dan cocokkan hash-nya.
-        if (documentSize(context, tmp) != source.length()) {
-            val readBack = safSha256(context, tmp)
-            if (readBack == null || !readBack.equals(written.second, ignoreCase = true)) {
-                deleteTmp()
-                return false
-            }
+        // Validasi selalu baca-ulang SHA-256: ukuran provider bisa sama
+        // meski isi korup/terpotong saat penulisan.
+        val readBack = safSha256(context, tmp)
+        if (readBack == null || !readBack.equals(written.second, ignoreCase = true)) {
+            deleteTmp()
+            return false
         }
         // Tukar dengan berkas lama (semua duplikat bernama sama).
-        val existing = runCatching { dir.listFiles() }.getOrDefault(emptyArray())
+        val dirListing = runCatching { dir.listFiles() }.getOrNull()
+        if (dirListing == null) {
+            deleteTmp()
+            return false
+        }
+        val existing = dirListing
             .filter { it.isFile && it.name.equals(name, ignoreCase = true) }
         if (existing.isEmpty()) {
             if (!runCatching { tmp.renameTo(name) }.getOrDefault(false) ||
@@ -493,6 +596,7 @@ object ModelPaths {
                 deleteTmp()
                 return false
             }
+            clearSafValidCache()
             return true
         }
         val backups = mutableListOf<Pair<DocumentFile, String>>()
@@ -520,6 +624,7 @@ object ModelPaths {
         backups.forEach { (old, _) ->
             runCatching { DocumentsContract.deleteDocument(context.contentResolver, old.uri) }
         }
+        clearSafValidCache()
         return true
     }
 
@@ -604,9 +709,9 @@ object ModelPaths {
         expectedSha256: String? = null,
         expectedSize: Long = -1L
     ): File? {
-        if (safeParts(relative) == null) return null
-        synchronized(lockFor(relative)) {
-            return stagedCopyLocked(context, relative, expectedSha256, expectedSize)
+        val rel = normalizedRel(relative) ?: return null
+        synchronized(lockFor(rel)) {
+            return stagedCopyLocked(context, rel, expectedSha256, expectedSize)
         }
     }
 
@@ -617,7 +722,7 @@ object ModelPaths {
         expectedSize: Long
     ): File? {
         val staged = File(internalRoot(context), relative)
-        val sha = expectedSha256 ?: knownSha256(relative)
+        val sha = expectedSha256 ?: knownSha256(relative) ?: return null
         val wantSize = if (expectedSize > 0) expectedSize else knownSize(relative)
         // Coba semua kandidat SAF: duplikat korup di satu lokasi tidak boleh
         // menutupi salinan utuh di lokasi lain.
@@ -636,7 +741,7 @@ object ModelPaths {
         if (cands.isEmpty()) return null
         // Salinan staging lama hanya dipakai ulang bila ukuran persis dan
         // (bila dikenal) hash-nya cocok.
-        if (sha != null && staged.isFile && staged.length() > 0) {
+        if (staged.isFile && staged.length() > 0) {
             val anyExpected = cands.map { it.expected }.firstOrNull { it > 0 } ?: -1L
             if ((anyExpected <= 0 || staged.length() == anyExpected) &&
                 fileMatchesSha(staged, sha)
@@ -665,7 +770,7 @@ object ModelPaths {
             }.getOrNull()
             val ok = copied != null && copied.first > 0 &&
                 (expected <= 0 || copied.first == expected) &&
-                (sha == null || copied.second.equals(sha, ignoreCase = true))
+                copied.second.equals(sha, ignoreCase = true)
             if (!ok) {
                 runCatching { tmp.delete() }
                 continue
@@ -674,7 +779,7 @@ object ModelPaths {
                 runCatching { tmp.delete() }
                 continue
             }
-            if (sha != null) rememberVerified(staged, sha)
+            rememberVerified(staged, sha)
             return staged.takeIf { it.isFile && it.length() > 0 }
         }
         return null
@@ -737,14 +842,14 @@ object ModelPaths {
         expectedSha256: String? = null,
         expectedSize: Long = -1L
     ): NativeHandle? {
-        if (safeParts(relative) == null) return null
+        val rel = normalizedRel(relative) ?: return null
         // Jangan pernah menyerahkan berkas tanpa SHA-256 resmi ke parser native.
-        val sha = (expectedSha256 ?: knownSha256(relative)) ?: return null
+        val sha = (expectedSha256 ?: knownSha256(rel)) ?: return null
         if (isSafMode()) {
-            val staged = stagedCopy(context, relative, sha, expectedSize) ?: return null
+            val staged = stagedCopy(context, rel, sha, expectedSize) ?: return null
             return NativeHandle(staged.absolutePath)
         }
-        val wantSize = if (expectedSize > 0) expectedSize else knownSize(relative)
+        val wantSize = if (expectedSize > 0) expectedSize else knownSize(rel)
         // Coba semua lokasi kandidat: salinan basi/rusak di satu lokasi
         // (mis. folder publik /sdcard yang diubah aplikasi lain) tidak
         // boleh menutupi salinan utuh di lokasi lain. Hash wajib cocok
@@ -755,7 +860,7 @@ object ModelPaths {
         // ada, tidak perlu membaca/menghitung hash ulang file di penyimpanan
         // bersama (bisa >1 GB) pada setiap sesi.
         val ordered = candidates(context).asSequence()
-            .map { File(it, relative) }
+            .map { File(it, rel) }
             .filter { it.isFile && it.canRead() }
             .sortedBy { if (it.absolutePath.startsWith(internalBase)) 0 else 1 }
         for (candidate in ordered) {
@@ -769,7 +874,7 @@ object ModelPaths {
             }
             // verifiedPrivateCopy menyalin + menghitung SHA-256 sekali jalan;
             // salinan private itulah yang diserahkan ke native (anti-TOCTOU).
-            val staged = verifiedPrivateCopy(context, relative, candidate, sha, wantSize)
+            val staged = verifiedPrivateCopy(context, rel, candidate, sha, wantSize)
                 ?: continue
             return NativeHandle(staged.absolutePath)
         }
@@ -813,7 +918,7 @@ object ModelPaths {
         if (safeParts(relative) == null) return null
         return candidates(context).asSequence()
             .map { File(it, relative) }
-            .firstOrNull { it.exists() && it.canRead() }
+            .firstOrNull { it.isFile && it.canRead() }
     }
 
     /** Cari berkas yang ada, terbaca, DAN berukuran persis [expectedSize] di semua lokasi kandidat. */
@@ -827,7 +932,10 @@ object ModelPaths {
             }
     }
 
-    fun target(context: Context, relative: String): File = File(root(context), relative)
+    fun target(context: Context, relative: String): File {
+        val rel = normalizedRel(relative) ?: throw IllegalArgumentException("invalid relative path")
+        return File(root(context), rel)
+    }
 
     fun isPublicActive(): Boolean {
         if (!hasPublicAccess()) return false
@@ -914,7 +1022,9 @@ object ModelPaths {
  * Kembalikan true hanya bila [dst] kini berisi isi [src].
  */
 internal fun replaceModelFile(src: File, dst: File): Boolean {
-    if (src.absolutePath == dst.absolutePath) return dst.isFile
+    val same = runCatching { src.canonicalPath == dst.canonicalPath }
+        .getOrDefault(src.absolutePath == dst.absolutePath)
+    if (same) return dst.isFile
     if (!src.isFile) return false
     dst.parentFile?.mkdirs()
     if (runCatching { src.renameTo(dst) }.getOrDefault(false)) return dst.isFile

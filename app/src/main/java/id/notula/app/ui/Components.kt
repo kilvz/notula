@@ -18,6 +18,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -35,6 +37,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -284,7 +287,12 @@ fun Waveform(active: Boolean, modifier: Modifier = Modifier, color: Color = Mint
 }
 
 @Composable
-fun RecordButton(recording: Boolean, busy: Boolean = false, onClick: () -> Unit) {
+fun RecordButton(
+    recording: Boolean,
+    busy: Boolean = false,
+    stopping: Boolean = false,
+    onClick: () -> Unit
+) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scale by androidx.compose.animation.core.animateFloatAsState(
@@ -292,7 +300,7 @@ fun RecordButton(recording: Boolean, busy: Boolean = false, onClick: () -> Unit)
         label = "press"
     )
     // Denyut hanya saat merekam/berhenti; saat idle tidak perlu 60 fps terus.
-    val glow = if (recording || busy) {
+    val glow = if (recording || busy || stopping) {
         val transition = rememberInfiniteTransition(label = "glow")
         transition.animateFloat(
             initialValue = 0.35f,
@@ -301,7 +309,7 @@ fun RecordButton(recording: Boolean, busy: Boolean = false, onClick: () -> Unit)
             label = "glow"
         ).value
     } else 0.35f
-    val ring = if (recording) Coral else Violet
+    val ring = if (recording || stopping) Coral else Violet
     Box(
         Modifier
             .scale(scale)
@@ -310,16 +318,15 @@ fun RecordButton(recording: Boolean, busy: Boolean = false, onClick: () -> Unit)
             .background(
                 Brush.linearGradient(
                     listOf(
-                        ring.copy(alpha = if (recording || busy) glow else 0.55f),
+                        ring.copy(alpha = if (recording || busy || stopping) glow else 0.55f),
                         Mint.copy(alpha = 0.35f)
                     )
                 )
             )
             .padding(5.dp)
             .semantics {
-                if (busy) {
-                    contentDescription = if (recording) UiText.stopping else UiText.busy
-                }
+                if (stopping) contentDescription = UiText.stopping
+                else if (busy) contentDescription = UiText.busy
             }
             .clickable(interactionSource = source, indication = null, enabled = !busy, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
@@ -340,9 +347,10 @@ fun RecordButton(recording: Boolean, busy: Boolean = false, onClick: () -> Unit)
                 )
             } else {
                 Icon(
-                    imageVector = if (recording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                    contentDescription = if (recording) UiStrings.s038 else UiStrings.s203,
-                    tint = if (recording) Coral else TextHigh,
+                    imageVector = if (recording || stopping) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                    contentDescription = if (stopping || busy) null
+                    else if (recording) UiStrings.s038 else UiStrings.s203,
+                    tint = if (recording || stopping) Coral else TextHigh,
                     modifier = Modifier.size(36.dp)
                 )
             }
@@ -426,7 +434,7 @@ fun SpeakerBadge(
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val color = when (gender?.uppercase()) {
+    val color = when (gender?.uppercase(java.util.Locale.ROOT)) {
         "W" -> VioletSoft
         "M" -> Mint
         else -> TextMid
@@ -435,7 +443,10 @@ fun SpeakerBadge(
         modifier
             .then(
                 if (onClick != null) {
-                    Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { onClick() }
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .widthIn(min = 48.dp)
+                        .clickable(role = Role.Button) { onClick() }
                 } else Modifier
             ),
         contentAlignment = Alignment.CenterStart
@@ -475,7 +486,10 @@ fun TranscriptRow(
                 .padding(start = 6.dp, top = 1.dp, bottom = 1.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("♪", color = TextLow, fontSize = 10.sp)
+            Text(
+                "♪", color = TextLow, fontSize = 10.sp,
+                modifier = Modifier.clearAndSetSemantics {}
+            )
             Spacer(Modifier.width(5.dp))
             Text(
                 line.text,
@@ -485,6 +499,7 @@ fun TranscriptRow(
                 fontWeight = FontWeight(prefs.fontWeight.coerceIn(100, 900)),
                 fontStyle = FontStyle.Italic,
                 letterSpacing = uiLetterSpacing(prefs.letterSpacing).sp,
+                lineHeight = (uiFontSize(prefs.fontSize) * 0.8f * uiLineHeight(prefs.lineHeight)).sp,
                 modifier = Modifier.weight(1f, fill = false)
             )
             if (prefs.showTimestamps) {
@@ -568,9 +583,11 @@ fun SliderRow(
             Text(valueText, color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
         Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
+            value = if (value.isFinite()) value.coerceIn(range.start, range.endInclusive)
+            else range.start,
             onValueChange = onChange,
             valueRange = range,
+            modifier = Modifier.semantics { stateDescription = valueText },
             colors = SliderDefaults.colors(
                 thumbColor = VioletSoft,
                 activeTrackColor = Violet,
@@ -632,7 +649,13 @@ fun IconChip(
             .clip(RoundedCornerShape(12.dp))
             .background(Surface2.copy(alpha = 0.8f))
             .border(1.dp, Line.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
-            .then(if (onClick != null) Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { onClick() } else Modifier)
+            .then(
+                if (onClick != null) Modifier
+                    .heightIn(min = 48.dp)
+                    .widthIn(min = 48.dp)
+                    .clickable(role = Role.Button) { onClick() }
+                else Modifier
+            )
             .padding(contentPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -664,7 +687,7 @@ fun DividerLine() {
 @Composable
 fun SectionHeader(text: String, modifier: Modifier = Modifier) {
     Text(
-        text.uppercase(),
+        text.uppercase(java.util.Locale.ROOT),
         modifier = modifier.padding(start = 4.dp, bottom = 8.dp),
         color = TextLow,
         fontSize = 11.sp,

@@ -21,13 +21,18 @@ val playKeystoreProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 val releaseTaskRequested = gradle.startParameter.taskNames.any { task ->
-    // Hanya task packaging/signing yang benar-benar butuh signing config;
-    // testReleaseUnitTest/lintRelease -Pplay=true harus bisa jalan tanpa
-    // keystore Play (dipakai CI & developer).
+    // Hanya task packaging/signing RELEASE yang butuh signing config;
+    // testReleaseUnitTest/lintRelease/assembleDebug -Pplay=true harus bisa
+    // jalan tanpa keystore Play (dipakai CI & developer).
     val name = task.substringAfterLast(':').lowercase()
-    name.startsWith("assemble") || name.startsWith("bundle") ||
-        name.startsWith("package") || name.startsWith("sign")
+    name.contains("release") && (
+        name.startsWith("assemble") || name.startsWith("bundle") ||
+            name.startsWith("package") || name.startsWith("sign")
+        )
 }
+
+fun buildConfigString(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
     namespace = "id.notula.app"
@@ -89,8 +94,8 @@ android {
         versionName = "1.60"
 
         buildConfigField("boolean", "PLAY", playBuild.toString())
-        buildConfigField("String", "GITHUB_OWNER", "\"$ghOwner\"")
-        buildConfigField("String", "GITHUB_REPO", "\"$ghRepo\"")
+        buildConfigField("String", "GITHUB_OWNER", buildConfigString(ghOwner))
+        buildConfigField("String", "GITHUB_REPO", buildConfigString(ghRepo))
         // "in" adalah kode legacy Android untuk Indonesia; sertakan "id" juga
         // agar folder values-id/ tidak tersaring oleh resourceConfigurations.
         resourceConfigurations += listOf("in", "id", "en")
@@ -202,7 +207,11 @@ dependencies {
     // Deteksi bunyi on-device (YAMNet)
     // LiteRT (penerus TensorFlow Lite): API Java yang sama
     // (org.tensorflow.lite.Interpreter), library native 16 KB aligned.
-    implementation("com.google.ai.edge.litert:litert:2.4.1")
+    implementation("com.google.ai.edge.litert:litert:2.4.2")
+    constraints {
+        // CVE-2026-102554 pada guava transitive (fixed 33.7.2-android).
+        implementation("com.google.guava:guava:33.8.0-android")
+    }
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")

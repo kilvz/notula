@@ -16,7 +16,7 @@
 <body>
 <h1>Notula Privacy Policy</h1>
 <p class="meta">Applies to the Android app <strong>Notula</strong> (speech-to-text transcription).
-Last updated: December 21, 2026.</p>
+Last updated: December 22, 2026.</p>
 
 <p>Notula is a speech transcription app that runs primarily on your device.
 This policy explains what data the app processes, where that data is sent
@@ -92,9 +92,12 @@ and does not share your data for marketing.</p>
 <h2>3. App permissions</h2>
 <ul>
   <li><strong>Microphone</strong> — to record the speech being transcribed.</li>
-  <li><strong>Notifications</strong> — to show the status of ongoing recording/transcription.</li>
-  <li><strong>Internet / network access</strong> — for cloud engines, online translation,
-  model downloads, and (direct-APK only) the GitHub update check.</li>
+  <li><strong>Notifications</strong> — to show the status of ongoing recording/transcription and model downloads.</li>
+  <li><strong>Internet / network access</strong> (<code>INTERNET</code>, <code>ACCESS_NETWORK_STATE</code>) — for cloud engines, online translation,
+  model downloads, connection checks, and (direct-APK only) the GitHub update check.</li>
+  <li><strong>Foreground services</strong> (<code>FOREGROUND_SERVICE</code> with microphone, media-projection, data-sync and special-use subtypes) — keep recording, the optional floating overlay, and model downloads running while you switch apps or lock the screen; each service shows a persistent notification.</li>
+  <li><strong>Wake lock</strong> (<code>WAKE_LOCK</code>) — keeps the CPU awake only while a recording session is active so long sessions are not interrupted.</li>
+  <li><strong>Package visibility queries</strong> (<code>&lt;queries&gt;</code>) — limited to launchable apps, Android speech-recognition services, and text-processing handlers; the app does not request <code>QUERY_ALL_PACKAGES</code>.</li>
   <li><strong>Display over other apps (overlay)</strong> — only for the floating captions
   that you enable yourself; can be turned off at any time.</li>
   <li><strong>Screen/app-audio capture</strong> — only after you approve the system dialog
@@ -114,7 +117,7 @@ and does not share your data for marketing.</p>
 <h2>4. Storage and deletion</h2>
 <p>Local data is stored on your device. You can delete it at any time:</p>
 <ul>
-  <li>Transcripts: the "Delete" button on the main screen (History), or per session in History.</li>
+  <li>Transcripts: the "Delete" button in the transcript screen's chip row, or per session in History.</li>
   <li>Voice profiles: delete per profile in Settings → Speakers → Voice profiles.</li>
   <li>Models: delete models in Settings → Local model; downloaded/staged copies in internal
   storage are removed with the app or by deleting that model.</li>

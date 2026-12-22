@@ -54,11 +54,11 @@ class DownloadService : Service() {
         private const val KIND_DENOISE = "denoise"
         private const val KIND_SPEAKER = "speaker"
         private const val TAG = "DownloadService"
-        /** Job unduhan terakhir (termasuk yang baru dibatalkan) untuk di-join
-         *  sebelum unduhan baru masuk SessionGuard; mencegah busy palsu. */
-        @Volatile private var previousJob: Job? = null
-        /** Kunci statis: previousJob dibagi antar-instance service. */
-        private val previousJobLock = Any()
+        /** Semua job unduhan yang belum benar-benar selesai (termasuk yang
+         *  dibatalkan) agar job baru menunggu semuanya melepas SessionGuard/file. */
+        private val activeJobs = LinkedHashSet<Job>()
+        /** Kunci statis: activeJobs dibagi antar-instance service. */
+        private val jobsLock = Any()
 
         fun startWhisper(context: Context, id: String, manual: Boolean = false): Boolean {
             val i = Intent(context, DownloadService::class.java).apply {
@@ -168,6 +168,8 @@ class DownloadService : Service() {
                 when (reqKind) {
                     KIND_QWEN -> QwenManager.notifyBusy()
                     KIND_WHISPER -> ModelManager.notifyBusy()
+                    KIND_DENOISE -> DenoiseModel.notifyBusy()
+                    KIND_SPEAKER -> SpeakerModel.notifyBusy()
                 }
             } else {
                 val n = buildNotification(0f, UiText.preparingDownload, true)
@@ -244,15 +246,17 @@ class DownloadService : Service() {
             return START_NOT_STICKY
         }
         synchronized(stateLock) { lastNotif = initial }
-        val prevJob = synchronized(previousJobLock) { previousJob }
+        runCatching { getSystemService(NotificationManager::class.java)?.cancel(NOTIF_DONE_ID) }
+        val priorJobs = synchronized(jobsLock) { activeJobs.toList() }
         val started = scope.launch(start = CoroutineStart.LAZY) {
             val self = kotlinx.coroutines.currentCoroutineContext()[Job]
             try {
-                // Tunggu job lama (biasanya baru dibatalkan) benar-benar selesai
+                // Tunggu SEMUA job lama (termasuk yang baru dibatalkan) selesai
                 // melepas SessionGuard/file sebelum mulai unduhan baru.
-                if (prevJob != null && prevJob !== self) {
+                for (prev in priorJobs) {
+                    if (prev === self) continue
                     try {
-                        prevJob.join()
+                        prev.join()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Throwable) {}
@@ -268,6 +272,7 @@ class DownloadService : Service() {
                         val downloaded: Long
                         val total: Long
                         var current: String
+                        var extracting = false
                         when (kind) {
                             KIND_QWEN -> {
                                 val q = QwenManager.progress.value
@@ -284,6 +289,7 @@ class DownloadService : Service() {
                                 downloaded = if (running) d.downloaded else 0L
                                 total = if (running) d.total else 0L
                                 current = ""
+                                extracting = d.extracting
                             }
                             KIND_SPEAKER -> {
                                 val sp = SpeakerModel.progress.value
@@ -311,10 +317,15 @@ class DownloadService : Service() {
                             KIND_SPEAKER -> UiText.speakerEmbedding
                             else -> activeModelId
                         }
-                        val text = if (total > 0)
-                            "${downloaded / 1024 / 1024} / ${total / 1024 / 1024} MB · $label"
-                        else label
-                        updateNotification(gen, fraction, text, !running)
+                        val text = when {
+                            extracting -> "${UiText.extractingModel} · $label"
+                            total > 0 -> String.format(
+                                java.util.Locale.US, "%.1f / %.1f MB · %s",
+                                downloaded / 1048576.0, total / 1048576.0, label
+                            )
+                            else -> label
+                        }
+                        updateNotification(gen, fraction, text, !running || extracting)
                         delay(700)
                     }
                 }
@@ -341,13 +352,8 @@ class DownloadService : Service() {
                 if (!isActive) return@launch
                 var doneFraction = 0f
                 var doneText = ""
-                var stopId = 0
                 synchronized(stateLock) {
                     if (gen != generation) return@launch
-                    active = false
-                    activeKind = null
-                    job = null
-                    stopId = latestStartId
                     if (ok) {
                         doneFraction = 1f
                         doneText = UiText.downloadDone
@@ -361,16 +367,25 @@ class DownloadService : Service() {
                         doneText = err ?: UiText.downloadFailedTap
                     }
                 }
+                // Tetap active=true selama notifikasi/stopForeground agar
+                // ACTION_START baru ditolak (busy) dan tidak dicabut foreground-nya.
                 postDoneNotification(doneFraction, doneText)
                 ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                var stopId = 0
+                synchronized(stateLock) {
+                    if (gen == generation) {
+                        active = false
+                        activeKind = null
+                        job = null
+                    }
+                    stopId = latestStartId
+                }
                 stopSelf(stopId)
             } finally {
-                synchronized(previousJobLock) {
-                    if (previousJob === self) previousJob = null
-                }
+                synchronized(jobsLock) { activeJobs.remove(self) }
             }
         }
-        synchronized(previousJobLock) { previousJob = started }
+        synchronized(jobsLock) { activeJobs.add(started) }
         var installed = false
         synchronized(stateLock) {
             if (generation == gen && active) {
@@ -380,9 +395,7 @@ class DownloadService : Service() {
         }
         if (!installed) {
             started.cancel()
-            synchronized(previousJobLock) {
-                if (previousJob === started) previousJob = null
-            }
+            synchronized(jobsLock) { activeJobs.remove(started) }
             return START_NOT_STICKY
         }
         started.start()
@@ -412,7 +425,10 @@ class DownloadService : Service() {
             KIND_SPEAKER -> SpeakerModel.cancel()
         }
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf(startId)
+        postDoneNotification(0f, UiText.downloadTimedOut)
+        getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
+        val latest = synchronized(stateLock) { latestStartId }
+        stopSelf(if (latest > 0) latest else startId)
     }
 
     private fun startForegroundCompat(notification: Notification): Boolean {

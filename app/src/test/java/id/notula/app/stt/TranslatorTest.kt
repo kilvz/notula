@@ -58,6 +58,9 @@ class TranslatorTest {
         assertTrue(Translator.needsTranslation("你好", p.copy(translateAlways = false)))
         assertFalse(Translator.needsTranslation("café déjà vu", p.copy(translateAlways = false)))
         assertFalse(Translator.needsTranslation("   ", p))
+        assertNull(Translator.targetFor(Prefs(outputLanguage = "")))
+        assertNull(Translator.targetFor(Prefs(outputLanguage = "auto")))
+        assertFalse(Translator.needsTranslation("你好", Prefs(outputLanguage = "", translateAlways = false)))
     }
 
     @Test fun geminiCloudTranslationIsNotRepeatedLocally() {

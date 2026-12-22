@@ -41,6 +41,11 @@ object AudioFileDecoder {
         private val emit: (ShortArray, Int) -> Unit
     ) {
         private val ratio = fromRate.toDouble() / TARGET_RATE.toDouble()
+        private val avgWindow = if (ratio > 1.0) ratio.toInt().coerceIn(2, 8) else 1
+        private val historyLen = if (avgWindow > 1) avgWindow else 0
+        private val history = ShortArray(historyLen)
+        private var historyPos = 0
+        private var historyCount = 0
         private var nextPos = 0.0       // posisi input global output berikutnya
         private var inputStart = 0L     // indeks global sampel pertama chunk ini
         private var prev: Short = 0     // sampel terakhir chunk sebelumnya
@@ -69,9 +74,20 @@ object AudioFileDecoder {
                 nextPos += ratio
             }
             if (outCount > 0) emit(out, outCount)
+            rememberTail(mono, count)
             prev = mono[count - 1]
             hasPrev = true
             inputStart += count
+        }
+
+        private fun rememberTail(mono: ShortArray, count: Int) {
+            if (historyLen <= 0) return
+            val from = maxOf(0, count - historyLen)
+            for (i in from until count) {
+                history[historyPos] = mono[i]
+                historyPos = (historyPos + 1) % historyLen
+                if (historyCount < historyLen) historyCount++
+            }
         }
 
         fun flush() {
@@ -80,21 +96,31 @@ object AudioFileDecoder {
             if (lastIdx < 0) return
             val out = ShortArray(4)
             var outCount = 0
+            // Di ekor gunakan rata-rata jendela low-pass terakhir, bukan sampel
+            // mentah, agar tidak ada lonjakan di sambungan akhir.
+            var sum = 0L
+            var n = 0
+            if (historyCount > 0 && historyLen > 0) {
+                for (k in 0 until historyCount) {
+                    sum += history[(historyPos - historyCount + k + historyLen * 4) % historyLen]
+                    n++
+                }
+            } else {
+                sum = prev.toLong()
+                n = 1
+            }
+            val tail = Math.round(sum.toDouble() / n).toInt()
+                .coerceIn(-32768, 32767).toShort()
             while (nextPos <= lastIdx.toDouble()) {
                 if (outCount == out.size) {
                     emit(out, outCount)
                     outCount = 0
                 }
-                // Di ekor, sampel berikutnya di-clamp ke sampel terakhir.
-                out[outCount++] = prev
+                out[outCount++] = tail
                 nextPos += ratio
             }
             if (outCount > 0) emit(out, outCount)
         }
-
-        private val avgWindow = if (ratio > 1.0) {
-            ratio.toInt().coerceIn(2, 8)
-        } else 1
 
         private fun averagedAt(mono: ShortArray, globalIdx: Long): Double {
             if (avgWindow <= 1) return valueAt(mono, globalIdx).toDouble()
@@ -112,13 +138,21 @@ object AudioFileDecoder {
             // sederhana untuk menekan aliasing frekuensi tinggi.
             val a = averagedAt(mono, i0)
             val b = averagedAt(mono, i0 + 1)
-            return ((a * (1.0 - frac)) + (b * frac)).toInt()
+            return Math.round(((a * (1.0 - frac)) + (b * frac)))
                 .coerceIn(-32768, 32767).toShort()
         }
 
-        private fun valueAt(mono: ShortArray, globalIdx: Long): Int = when {
-            globalIdx < inputStart -> prev.toInt()
-            else -> mono[(globalIdx - inputStart).toInt()].toInt()
+        private fun valueAt(mono: ShortArray, globalIdx: Long): Int {
+            if (globalIdx >= inputStart) {
+                val idx = (globalIdx - inputStart).toInt()
+                return if (idx in mono.indices) mono[idx].toInt() else prev.toInt()
+            }
+            val back = inputStart - globalIdx
+            if (historyLen > 0 && back in 1..historyCount.toLong()) {
+                val idx = ((historyPos - back.toInt()) % historyLen + historyLen) % historyLen
+                return history[idx].toInt()
+            }
+            return 0
         }
     }
 
@@ -244,7 +278,10 @@ object AudioFileDecoder {
                                 dec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                 inputDone = true
                             } else {
-                                dec.queueInputBuffer(inIdx, 0, size, extractor.sampleTime, 0)
+                                dec.queueInputBuffer(
+                                    inIdx, 0, size,
+                                    extractor.sampleTime.coerceAtLeast(0L), 0
+                                )
                                 extractor.advance()
                             }
                         }
@@ -271,7 +308,11 @@ object AudioFileDecoder {
                     else -> if (outIdx >= 0) {
                         try {
                             val buf = dec.getOutputBuffer(outIdx)
-                            if (buf != null && info.size > 0 && info.offset >= 0) {
+                            val isCodecConfig = (info.flags and
+                                MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                            if (!isCodecConfig && buf != null &&
+                                info.size > 0 && info.offset >= 0
+                            ) {
                                 val cap = buf.capacity().toLong()
                                 val start = info.offset.toLong()
                                 val endLong = minOf(start + info.size.toLong(), cap)

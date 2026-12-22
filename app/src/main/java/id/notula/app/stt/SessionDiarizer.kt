@@ -26,7 +26,7 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
         var profileId: String?,
         val vectors: MutableList<FloatArray> = ArrayList(),
         /** Klaster milik profil terdaftar: hanya boleh cocok dengan ambang tinggi. */
-        val registered: Boolean = false
+        var registered: Boolean = false
     ) {
         // FloatArray di data class: equals/hashCode struktural eksplisit.
         override fun equals(other: Any?): Boolean =
@@ -97,7 +97,11 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
             var created = false
             val idx = byProfile[profile.id] ?: run {
                 created = true
-                val unit = VoiceStore.normalize(emb.copyOf())
+                val seed = profile.emb.takeIf {
+                    it.isNotEmpty() && it.size == emb.size &&
+                        it.all { v -> v.isFinite() } && it.any { v -> v != 0f }
+                } ?: emb
+                val unit = VoiceStore.normalize(seed.copyOf())
                 clusters += Cluster(
                     label = profile.name,
                     gender = profileGender,
@@ -260,6 +264,15 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
         } else {
             keys.forEach { nameOverrides[it] = name to profileId }
         }
+        if (profileId != null) {
+            // Klaster anonim yang baru di-rename ke profil terdaftar harus
+            // dikenali sebagai klaster profil itu (hindari duplikat).
+            val boundIdx = clusters.indexOfFirst { c ->
+                val pid = c.profileId
+                pid == profileId || keys.any { it == pid }
+            }
+            if (boundIdx >= 0) byProfile.putIfAbsent(profileId, boundIdx)
+        }
     }
 
     internal fun putNameOverride(clusterId: String, value: Pair<String, String?>) {
@@ -272,6 +285,16 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
         nameOverrides.remove(clusterId)
         // Juga entri yang menunjuk ke profil ini sebagai hasil rename.
         nameOverrides.entries.removeIf { it.value.second == clusterId }
+        byProfile.remove(clusterId)
+        // Klaster terdaftar milik profil yang dihapus kembali ke label generik
+        // agar segmen baru tidak memakai nama/profilId yang sudah tidak ada.
+        clusters.forEach { c ->
+            if (c.profileId == clusterId) {
+                c.profileId = null
+                c.registered = false
+                c.label = VoiceStore.label(c.gender) ?: c.label
+            }
+        }
     }
 
     /** Gabungkan nama profil lama ke profil baru secara atomik (VoiceStore.rename). */
@@ -285,6 +308,16 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
             // Klaster terdaftar lama mungkin belum punya override; arahkan juga.
             nameOverrides[oldProfileId] = newName to newProfileId
             nameOverrides[newProfileId] = newName to newProfileId
+            // Pindahkan ikatan byProfile dari id lama ke id baru agar tidak
+            // membuat klaster duplikat setelah rename profil.
+            val oldIdx = byProfile.remove(oldProfileId)
+            val idx = oldIdx ?: clusters.indexOfFirst { it.profileId == oldProfileId }
+            if (idx in clusters.indices) {
+                clusters[idx].profileId = newProfileId
+                byProfile.putIfAbsent(newProfileId, idx)
+            }
+            val newIdx = clusters.indexOfFirst { it.profileId == newProfileId }
+            if (newIdx >= 0) byProfile.putIfAbsent(newProfileId, newIdx)
         }
 
     internal fun clearNameOverrides() = synchronized(lock) {

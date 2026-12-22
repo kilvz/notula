@@ -14,6 +14,9 @@ OkHttp — Apache License 2.0
 Copyright Square, Inc.
 https://square.github.io/okhttp
 
+AndroidX DocumentFile — Apache License 2.0
+https://developer.android.com/jetpack/androidx/releases/documentfile
+
 whisper.cpp (termasuk ggml) — MIT License
 Copyright (c) 2023-2026 The ggml authors / Georgi Gerganov and contributors
 https://github.com/ggml-org/whisper.cpp
@@ -33,8 +36,10 @@ https://github.com/google-ai-edge/LiteRT
 
 Label AudioSet (yamnet_labels.txt, terjemahan yamnet_labels_id.txt) —
 Google AudioSet, dirilis di bawah Creative Commons Attribution 4.0
-International (CC BY 4.0) untuk dataset dan CC BY-SA 4.0 untuk ontologi;
-yamnet_labels_id.txt adalah versi terjemahan/dimodifikasi.
+International (CC BY 4.0) untuk dataset dan CC BY-SA 4.0 untuk ontologi.
+yamnet_labels_id.txt adalah versi terjemahan/dimodifikasi oleh proyek
+Notula (2026): 521 label diterjemahkan ke Bahasa Indonesia dan beberapa
+istilah disesuaikan; versi modifikasi ini dilisensikan di bawah CC BY-SA 4.0.
 https://research.google.com/audioset/
 https://creativecommons.org/licenses/by/4.0/
 https://creativecommons.org/licenses/by-sa/4.0/
@@ -66,12 +71,15 @@ https://fonts.google.com/icons
 Model-model yang diunduh aplikasi memiliki lisensi masing-masing dari
 penerbitnya dan diunduh langsung ke perangkat pengguna:
 - Whisper (MIT), Qwen3-ASR (Apache-2.0), 3D-Speaker CAM++ (Apache-2.0)
-- Denoise: GTCRN (MIT), DPDFNet (lisensi repositori upstream proyek
-  DPDFNet; lihat halaman rilis model sherpa-onnx), VoxLock (Apache-2.0)
+- Denoise: GTCRN (MIT, https://github.com/Xiaobin-Rong/gtcrn),
+  DPDFNet (Apache-2.0, https://github.com/ceva-ip/DPDFNet),
+  VoxLock (Apache-2.0, https://github.com/arbazsiddiqui/voxlock)
 
 ================================================================
-MIT License (whisper.cpp / ggml — Copyright (c) 2023-2026 The ggml authors;
-ONNX Runtime — Copyright (c) Microsoft Corporation. All rights reserved.)
+MIT License (whisper.cpp / ggml — Copyright (c) 2023-2026 The ggml authors
+and Georgi Gerganov and contributors; ONNX Runtime — Copyright (c) Microsoft
+Corporation. All rights reserved.; GTCRN — Copyright Xiaobin-Rong and
+contributors)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

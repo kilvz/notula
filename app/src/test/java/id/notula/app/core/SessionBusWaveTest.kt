@@ -21,8 +21,11 @@ class SessionBusWaveTest {
         assertEquals(1f, out.last(), 0.0001f)
         assertEquals(0f, out.first(), 0.0001f)
         SessionBus.pushWave(Float.NaN)
+        SessionBus.copyWave(out, now + 500_000_000L)
+        assertEquals(0f, out.last(), 0.0001f)
         SessionBus.pushWave(-1f)
         SessionBus.copyWave(out, now + 1_000_000_000L)
+        assertEquals(0f, out.last(), 0.0001f)
         assertTrue(out.all { it.isFinite() && it in 0f..1f })
 
         SessionBus.clearWave()

@@ -1,6 +1,6 @@
 # Play Console Checklist — Notula
 
-> **Status snapshot 2026-12-21 (source v1.60).** Check Play Console for the
+> **Status snapshot 2026-12-22 (source v1.60).** Check Play Console for the
 > live listing/review state. No upload to Google Play is performed automatically
 > by this repository; older notes referenced a v1.40/bundle 41 submission
 > (2026-12-07), so re-verify every Console form against the current v1.60

@@ -24,7 +24,8 @@ class VadSegmenter(
 
     // Pre-roll ±160 ms: konsonan lemah sebelum energi melewati ambang ikut
     // disertakan saat onset ucapan terdeteksi.
-    private val preRollCapacity = (rate * 160 / 1000).coerceAtLeast(1)
+    private val preRollCapacity = (rate.toLong() * 160L / 1000L)
+        .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
     private val preRoll = ShortArray(preRollCapacity)
     private var preRollPos = 0
     private var preRollCount = 0
@@ -99,7 +100,10 @@ class VadSegmenter(
         if (chunk.isEmpty()) return null
         var i = 0
         while (i < chunk.size) {
-            val remainingCap = capacity - len
+            // Sisakan ruang untuk pre-roll yang akan ditambahkan saat onset,
+            // agar potongan besar tidak kehilangan sampel di ekor chunk.
+            val reserve = if (speechSamples == 0L && preRollCount > 0) preRollCount else 0
+            val remainingCap = capacity - len - reserve
             val take = minOf(chunk.size - i, remainingCap.coerceAtLeast(1))
             val piece = if (i == 0 && take == chunk.size) chunk else chunk.copyOfRange(i, i + take)
             pushPiece(piece)?.let { ready.addLast(it) }
@@ -130,8 +134,11 @@ class VadSegmenter(
             val windowSamples = (rate * 2.5f).toLong().coerceAtLeast(1L)
             if (noiseWindowSamples >= windowSamples) {
                 if (noiseWindowMin > noiseFloor) {
+                    // Jangan naikkan noiseFloor melewati ambang ucapan pelan:
+                    // derau latar yang diklasifikasikan voiced tetap teredam,
+                    // tetapi ucapan berkelanjutan tidak terpotong di tengah.
                     noiseFloor = (noiseFloor * 0.75f + noiseWindowMin * 0.25f)
-                        .coerceIn(0.0015f, 0.05f)
+                        .coerceIn(0.0015f, 0.012f)
                 }
                 noiseWindowMin = Float.MAX_VALUE
                 noiseWindowSamples = 0L
