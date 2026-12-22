@@ -394,9 +394,14 @@ object Translator {
         }
         val targetDownloaded = isModelDownloaded(target)
         val sourceDownloaded = isModelDownloaded(source)
+        // Snapshot sekali agar status jaringan tidak berubah di antara cek
+        // unmetered dan pemasangan requireWifi().
+        val netState = currentNetworkState()
         // Unduhan model sumber maupun tujuan tidak boleh terjadi di jaringan
         // berbayar (metered) walau model tujuan sudah ada.
-        if ((!targetDownloaded || !sourceDownloaded) && !hasUnmeteredNetwork()) return null
+        if ((!targetDownloaded || !sourceDownloaded) && netState == NetState.NONE) {
+            return null
+        }
 
         val holder = acquireTranslator(key, source, target)
         val released = AtomicBoolean(false)
@@ -408,11 +413,11 @@ object Translator {
             // Unduh model sekali saja (hanya bila jaringan unmetered atau
             // sudah terunduh); setelah itu berjalan offline.
             // ML Kit DownloadConditions hanya menyediakan requireWifi() (tidak
-            // ada requireUnmetered): di Wi-Fi batasan tetap berlaku selama
-            // unduhan; di jaringan unmetered non-Wi-Fi (Ethernet/seluler
-            // unmetered), cek hasUnmeteredNetwork() di atas bersifat pre-flight.
+            // ada requireUnmetered): pada snapshot Wi-Fi batasan tetap berlaku
+            // selama unduhan; pada snapshot unmetered non-Wi-Fi
+            // (Ethernet/seluler unmetered), cek jaringan di atas pre-flight.
             val conditionsBuilder = DownloadConditions.Builder()
-            if (isWifiNetwork()) conditionsBuilder.requireWifi()
+            if (netState == NetState.WIFI) conditionsBuilder.requireWifi()
             val downloadTask = holder.client.downloadModelIfNeeded(conditionsBuilder.build())
             pendingTask = downloadTask
             downloadTask.await()
@@ -439,21 +444,24 @@ object Translator {
         }
     }
 
-    private fun isWifiNetwork(): Boolean = runCatching {
-        val ctx = id.notula.app.core.AppCtx.get()
-        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
-            ?: return false
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
-    }.getOrDefault(false)
+    private enum class NetState { NONE, WIFI, UNMETERED_NON_WIFI }
 
-    private fun hasUnmeteredNetwork(): Boolean = runCatching {
+    private fun currentNetworkState(): NetState = runCatching {
         val ctx = id.notula.app.core.AppCtx.get()
-        val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return false
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-    }.getOrDefault(false)
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+            ?: return NetState.NONE
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+            ?: return NetState.NONE
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        ) return NetState.NONE
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+            NetState.WIFI
+        } else {
+            NetState.UNMETERED_NON_WIFI
+        }
+    }.getOrDefault(NetState.NONE)
 
     private fun guessScriptLanguage(text: String): String? {
         var hasHiraganaKatakana = false

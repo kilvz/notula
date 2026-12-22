@@ -333,11 +333,11 @@ object UiText {
     // ------------------------------------------------------------ settings
     val translationEngineNoteLong: String get() = t(
         "Google (online) sends transcript text—not audio—to Google Translate, then falls back to ML Kit if unavailable. " +
-            "Local model (ML Kit) runs fully on-device after a one-time model download over Wi-Fi. " +
+            "Local model (ML Kit) runs fully on-device after a one-time model download over an unmetered network (such as Wi-Fi). " +
             "If Always translate is off, only non-Latin script (Chinese, Arabic, etc.) is converted to Latin letters. " +
             "If you pick the Gemini cloud engine, Gemini translates inside that same cloud request instead.",
         "Google (online) mengirim teks transkrip—bukan audio—ke Google Translate, lalu fallback ke ML Kit bila gagal. " +
-            "Model lokal (ML Kit) berjalan sepenuhnya on-device setelah unduh model sekali lewat Wi-Fi. " +
+            "Model lokal (ML Kit) berjalan sepenuhnya on-device setelah unduh model sekali lewat jaringan unmetered/tak terbatas (seperti Wi-Fi). " +
             "Jika Selalu terjemahkan mati, hanya aksara non-Latin (Cina, Arab, dll.) yang diubah ke huruf Latin. " +
             "Jika memilih mesin cloud Gemini, Gemini menerjemahkan di dalam permintaan cloud yang sama."
     )
