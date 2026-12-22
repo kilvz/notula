@@ -370,28 +370,25 @@ fun LocalModelsCard(
                 )
             }
             if (!publicStorage && !BuildConfig.PLAY && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Text(
-                    UiStrings.s124,
-                    color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Violet.copy(alpha = 0.14f))
-                        .clickable {
-                            runCatching {
-                                ctx.startActivity(
-                                    Intent(
-                                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                        Uri.parse("package:" + ctx.packageName)
-                                    )
-                                )
-                            }.onFailure {
-                                runCatching {
-                                    ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                                }
-                            }
+                PillButton(
+                    text = UiStrings.s124,
+                    color = VioletSoft,
+                    background = Violet.copy(alpha = 0.14f),
+                    fontSize = 11.sp
+                ) {
+                    runCatching {
+                        ctx.startActivity(
+                            Intent(
+                                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                Uri.parse("package:" + ctx.packageName)
+                            )
+                        )
+                    }.onFailure {
+                        runCatching {
+                            ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
                         }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                )
+                    }
+                }
             }
         }
         if (BuildConfig.PLAY) {
@@ -437,29 +434,25 @@ fun LocalModelsCard(
                     Spacer(Modifier.height(6.dp))
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        UiStrings.s234,
-                        color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Mint.copy(alpha = 0.12f))
-                            .clickable {
-                                guarded {
-                                    scope.launch {
-                                        val found = withContext(Dispatchers.IO) {
-                                            runCatching {
-                                                ModelPaths.adoptExistingSafModels(ctx)
-                                            }.getOrDefault(0)
-                                        }
-                                        cancelDownloadIfAdopted(found)
-                                        modelsRev++
-                                        safScanMsg = if (found > 0) UiText.modelsFound(found) else
-                                            UiText.noModelsInFolder
-                                    }
+                    PillButton(
+                        text = UiStrings.s234,
+                        color = Mint,
+                        background = Mint.copy(alpha = 0.12f)
+                    ) {
+                        guarded {
+                            scope.launch {
+                                val found = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        ModelPaths.adoptExistingSafModels(ctx)
+                                    }.getOrDefault(0)
                                 }
+                                cancelDownloadIfAdopted(found)
+                                modelsRev++
+                                safScanMsg = if (found > 0) UiText.modelsFound(found) else
+                                    UiText.noModelsInFolder
                             }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                        }
+                    }
                     Spacer(Modifier.width(10.dp))
                     safScanMsg?.let { msg ->
                         Text(msg, color = TextLow, fontSize = 10.sp, lineHeight = 14.sp)
@@ -506,9 +499,10 @@ fun LocalModelsCard(
         Spacer(Modifier.height(8.dp))
         Row(
             Modifier
+                .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(Mint.copy(alpha = 0.10f))
-                .clickable {
+                .clickable(role = Role.Button) {
                     guarded {
                         if (downloadsActive()) {
                             Toast.makeText(
@@ -524,11 +518,13 @@ fun LocalModelsCard(
                                 if (id.notula.app.core.SessionGuard.isBusy() ||
                                     downloadsActive()
                                 ) {
-                                    Toast.makeText(
-                                        ctx,
-                                        UiText.waitActiveDownload,
-                                        Toast.LENGTH_LONG
-                                    ).show()
+                                    val msg = when {
+                                        id.notula.app.core.SessionGuard.isLocalTaskActive() ->
+                                            UiText.modelTaskBusy
+                                        downloadsActive() -> UiText.waitActiveDownload
+                                        else -> UiStrings.s108
+                                    }
+                                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
                                     return@launch
                                 }
                                 val recInstalled = withContext(Dispatchers.IO) {
@@ -944,23 +940,20 @@ fun LocalModelsCard(
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    UiStrings.s099,
-                    color = Coral, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(Coral.copy(alpha = 0.10f))
-                        .clickable { guarded { customDelete = true } }
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                )
+                PillButton(
+                    text = UiStrings.s099,
+                    color = Coral,
+                    background = Coral.copy(alpha = 0.10f)
+                ) { guarded { customDelete = true } }
             }
         }
         Spacer(Modifier.height(8.dp))
         Row(
             Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .clickable { guarded { onPickModel() } }
+                .clickable(role = Role.Button) { guarded { onPickModel() } }
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
