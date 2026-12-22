@@ -3,6 +3,7 @@ package id.notula.app.util
 import id.notula.app.core.Prefs
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Test
 
 class AudioGainTest {
@@ -20,7 +21,11 @@ class AudioGainTest {
         // Nilai non-finite diperlakukan unity tanpa mengembalikan array sumber.
         val nan = AudioUtil.applyGain(src, Float.NaN)
         assertArrayEquals(src, nan)
+        assertNotSame(src, nan)
+        assertArrayEquals(src, AudioUtil.applyGain(src, Float.POSITIVE_INFINITY))
+        assertArrayEquals(src, AudioUtil.applyGain(src, Float.NEGATIVE_INFINITY))
         // Clamp ke 0.1..4 dan pemotongan aman.
+        assertArrayEquals(shortArrayOf(100, 100), AudioUtil.applyGain(shortArrayOf(1000, 1000), 0.01f))
         assertArrayEquals(shortArrayOf(4000, 4000), AudioUtil.applyGain(shortArrayOf(1000, 1000), 100f))
         assertEquals(32767, AudioUtil.applyGain(shortArrayOf(20000), 4f)[0].toInt())
     }

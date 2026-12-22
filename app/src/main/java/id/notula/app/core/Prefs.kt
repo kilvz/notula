@@ -33,6 +33,7 @@ class PrefsStore(context: Context) {
      * agar pencabutan permanen (atau biarkan flag invalid tetap aktif).
      */
     private fun sanitizeDecryptedKeys(raw: Map<String, String>): Map<String, String> {
+        sanitizeCommitFailed = false
         val keys = raw.filterKeys { it != CUSTOM_ORIGIN_KEY }
             .filterValues { it.isNotBlank() }
             .toMutableMap()
@@ -51,19 +52,31 @@ class PrefsStore(context: Context) {
                 if (!out[Engine.CUSTOM.name].isNullOrBlank() && !rawMeta.isNullOrBlank()) {
                     out[CUSTOM_ORIGIN_KEY] = rawMeta
                 }
-                val enc = KeystoreCrypto.encryptKeys(out)
-                if (enc != null) {
-                    val edit = sp.edit()
-                    if (out.keys.none { it != CUSTOM_ORIGIN_KEY }) {
-                        edit.remove("keys_enc_v2")
+                if (out.keys.none { it != CUSTOM_ORIGIN_KEY }) {
+                    // Tidak ada kunci tersisa: hapus ciphertext langsung tanpa
+                    // perlu enkripsi ulang (tidak bergantung Keystore).
+                    if (!sp.edit()
+                            .remove("keys_enc_v2")
+                            .remove(PENDING_REVOKED_KEYS)
+                            .commit()
+                    ) sanitizeCommitFailed = true
+                } else {
+                    val enc = KeystoreCrypto.encryptKeys(out)
+                    if (enc != null) {
+                        if (!sp.edit()
+                                .putString("keys_enc_v2", enc)
+                                .remove(PENDING_REVOKED_KEYS)
+                                .commit()
+                        ) sanitizeCommitFailed = true
                     } else {
-                        edit.putString("keys_enc_v2", enc)
+                        sanitizeCommitFailed = true
                     }
-                    edit.remove(PENDING_REVOKED_KEYS).commit()
                 }
             } else {
                 // Tidak ada kunci tersembunyi dengan nama itu; bersihkan daftar.
-                sp.edit().remove(PENDING_REVOKED_KEYS).commit()
+                if (!sp.edit().remove(PENDING_REVOKED_KEYS).commit()) {
+                    sanitizeCommitFailed = true
+                }
             }
         }
         val hasCustomOriginMeta = raw.containsKey(CUSTOM_ORIGIN_KEY)
@@ -80,11 +93,15 @@ class PrefsStore(context: Context) {
                 val enc = KeystoreCrypto.encryptKeys(keys)
                 val edit = sp.edit()
                 if (enc == null) {
-                    edit.putBoolean(CUSTOM_ORIGIN_INVALID, true).commit()
+                    if (!edit.putBoolean(CUSTOM_ORIGIN_INVALID, true).commit()) {
+                        sanitizeCommitFailed = true
+                    }
                 } else {
                     if (keys.isEmpty()) edit.remove("keys_enc_v2")
                     else edit.putString("keys_enc_v2", enc)
-                    edit.putBoolean(CUSTOM_ORIGIN_INVALID, false).commit()
+                    if (!edit.putBoolean(CUSTOM_ORIGIN_INVALID, false).commit()) {
+                        sanitizeCommitFailed = true
+                    }
                 }
             } else if (!hasCustomOriginMeta && currentOrigin != null) {
                 // Migrasi data lama: simpan origin di dalam blob agar perubahan
@@ -92,12 +109,15 @@ class PrefsStore(context: Context) {
                 val encMap = keys.toMutableMap().apply {
                     put(CUSTOM_ORIGIN_KEY, currentOrigin)
                 }
-                KeystoreCrypto.encryptKeys(encMap)?.let {
-                    sp.edit().putString("keys_enc_v2", it).commit()
+                val enc = KeystoreCrypto.encryptKeys(encMap)
+                if (enc == null || !sp.edit().putString("keys_enc_v2", enc).commit()) {
+                    sanitizeCommitFailed = true
                 }
             }
         } else if (pendingInvalid) {
-            sp.edit().putBoolean(CUSTOM_ORIGIN_INVALID, false).commit()
+            if (!sp.edit().putBoolean(CUSTOM_ORIGIN_INVALID, false).commit()) {
+                sanitizeCommitFailed = true
+            }
         }
         return keys
     }
@@ -137,6 +157,8 @@ class PrefsStore(context: Context) {
         java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
     /** Ciphertext lama ada tetapi gagal didekripsi saat startup. */
     private var keysLoadFailed = false
+    /** Ada penulisan pembersihan kunci yang gagal; jangan anggap pulih penuh. */
+    private var sanitizeCommitFailed = false
 
     /** Epoch penulisan kunci saat ini; dipakai KeyField agar commit usang batal. */
     fun keyWriteEpoch(engine: Engine): Int =
@@ -345,7 +367,7 @@ class PrefsStore(context: Context) {
                 // menunggu commit (draf tetap tampil, tidak diam-diam ditimpa).
                 bumpChangedKeyEpochs(cur, next, originChanged = false, includeInsertions = true)
             }
-            keysLoadFailed = false
+            if (!sanitizeCommitFailed) keysLoadFailed = false
         }
     }
 
@@ -395,7 +417,11 @@ class PrefsStore(context: Context) {
                 if (old != null) {
                     val oldSafe = if (originChanged) old - Engine.CUSTOM.name else old
                     recoveredKeys = oldSafe
-                    requested.copy(keys = oldSafe + requested.keys)
+                    // Kunci yang sengaja dihapus oleh perubahan ini tidak boleh
+                    // dihidupkan lagi oleh hasil pemulihan.
+                    val removedNow = prev.keys.keys - requested.keys.keys
+                    val keptOld = oldSafe.filterKeys { it !in removedNow }
+                    requested.copy(keys = keptOld + requested.keys)
                 } else {
                     // Masih gagal: jangan sentuh ciphertext; simpan field non-kunci.
                     val safe = requested.copy(
@@ -422,7 +448,10 @@ class PrefsStore(context: Context) {
                     _state.value = updated
                     next = updated
                     ok = true
-                    if (recoveredKeys != null) keysLoadFailed = false
+                    if (recoveredKeys != null && (changedNow || !sanitizeCommitFailed)) {
+                        keysLoadFailed = false
+                        sanitizeCommitFailed = false
+                    }
                     bumpChangedKeyEpochs(prev, updated, originChanged)
                     recoveredKeys?.let { rec ->
                         Engine.entries.forEach { e ->
@@ -577,7 +606,9 @@ class PrefsStore(context: Context) {
                 revoked.add(engine.name)
                 val edit = sp.edit().putStringSet(PENDING_REVOKED_KEYS, revoked)
                 if (engine == Engine.CUSTOM) edit.putBoolean(CUSTOM_ORIGIN_INVALID, true)
-                edit.commit()
+                if (!edit.commit()) {
+                    return SetKeyResult(SetKeyStatus.FAILED, keyWriteEpoch(engine))
+                }
             }
             val ok = updateCheckedGuarded({
                 val keys = if (trimmed.isBlank()) it.keys - engine.name

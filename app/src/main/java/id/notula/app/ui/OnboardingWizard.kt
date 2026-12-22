@@ -826,7 +826,7 @@ private fun SummaryStep(prefs: Prefs, permTick: Int) {
         initialValue = null,
         prefs.localModelId, prefs.autoModel, prefs.bestModelId, prefs.customModelPath,
         prefs.storageChoice, prefs.storageTreeUri,
-        prefs.corruptModels, prefs.rejectedModels,
+        prefs.corruptModels, prefs.rejectedModels, prefs.verifiedModels,
         modelProgress.done, modelProgress.active
     ) {
         value = withContext(Dispatchers.IO) {
@@ -840,6 +840,7 @@ private fun SummaryStep(prefs: Prefs, permTick: Int) {
     val qwenInstalled by produceState<Boolean?>(
         initialValue = null,
         prefs.engine, prefs.storageChoice, prefs.storageTreeUri,
+        prefs.corruptModels, prefs.verifiedModels,
         qwenProgress.done, qwenProgress.active
     ) {
         value = withContext(Dispatchers.IO) { QwenManager.isInstalled(ctx) }

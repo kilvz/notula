@@ -195,7 +195,7 @@ object Translator {
         val target = targetFor(prefs)
         // Konversi otomatis ke huruf Latin hanya bila target beraksara Latin.
         val convertNonLatin = nonLatin && isLatinScriptTarget(target)
-        if (prefs.outputLanguage == "same") {
+        if (prefs.outputLanguage.trim().equals("same", ignoreCase = true)) {
             // "Sama" tetap mengubah salah deteksi non-Latin hanya bila bahasa
             // audio eksplisit memakai aksara Latin (mis. Indonesia/English).
             return convertNonLatin

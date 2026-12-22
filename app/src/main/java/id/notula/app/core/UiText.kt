@@ -666,6 +666,10 @@ object UiText {
         "Wait for the current model task to finish first.",
         "Tunggu tugas model yang sedang berjalan selesai dulu."
     )
+    val modelReleasing: String get() = t(
+        "Previous model is still being released — try again in a moment.",
+        "Model sebelumnya masih dibersihkan — coba lagi sebentar."
+    )
     val storageAccessNeeded: String get() = t(
         "Allow All files access so models in /sdcard/Notula/models can be read.",
         "Izinkan Akses semua file agar model di /sdcard/Notula/models bisa dibaca."

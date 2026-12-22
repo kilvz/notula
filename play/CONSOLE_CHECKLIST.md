@@ -14,10 +14,10 @@
 3. Back on the main screen → microphone button → speak → STOP: transcript
    appears. All builds (Play and direct APK) can also import audio files via
    the File button in the chip row.
-4. Optional floating captions: tap Overlay, grant "display over other apps"
-   and screen-capture consent if prompted, start recording, show captions over
-   another app, stop from the overlay.
-5. Optional per-app audio filtering: enable Filter apps, pick apps, and grant
+4. Optional floating captions: from the transcript screen tap Overlay, grant
+   "display over other apps" and screen-capture consent if prompted; recording
+   starts automatically, show captions over another app, stop from the overlay.
+5. Optional per-app audio filtering: enable Restrict to specific apps, pick apps, and grant
    Usage Access in system Settings; without it filtered app-audio capture
    fails closed. The Play build never requests `MANAGE_EXTERNAL_STORAGE`.
 6. Optional speaker recognition: Settings → Speakers → Voice profiles → download

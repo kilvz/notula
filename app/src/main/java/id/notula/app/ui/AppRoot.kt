@@ -950,7 +950,6 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                         permTick = permTick,
                         onOpenOverlay = { showOverlay = true },
                         overlayActive = overlayActive,
-                        overlayPermitted = overlayPermitted,
                         onPickModel = { pickCustomModel() },
                         onDownloadModel = { modelId ->
                             if (id.notula.app.core.SessionGuard.isBusy() ||

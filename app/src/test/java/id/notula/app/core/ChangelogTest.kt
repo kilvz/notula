@@ -8,6 +8,7 @@ class ChangelogTest {
     @Test fun versionsDescending() {
         val vs = Changelog.entries.map { it.version }
         assertTrue(vs.isNotEmpty())
+        assertEquals(id.notula.app.BuildConfig.VERSION_NAME, vs.first())
         assertEquals("each version must appear once", vs.size, vs.toSet().size)
         for (v in listOf("1.60", "1.59", "1.58", "1.57", "1.50", "1.49", "1.48", "1.47")) {
             assertTrue("missing changelog entry $v", vs.contains(v))

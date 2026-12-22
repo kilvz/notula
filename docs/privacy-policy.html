@@ -97,7 +97,7 @@ and does not share your data for marketing.</p>
   model downloads, connection checks, and (direct-APK only) the GitHub update check.</li>
   <li><strong>Foreground services</strong> (<code>FOREGROUND_SERVICE</code> with microphone, media-projection, data-sync and special-use subtypes) — keep recording, the optional floating overlay, and model downloads running while you switch apps or lock the screen; each service shows a persistent notification.</li>
   <li><strong>Wake lock</strong> (<code>WAKE_LOCK</code>) — keeps the CPU awake only while a recording session is active so long sessions are not interrupted.</li>
-  <li><strong>Package visibility queries</strong> (<code>&lt;queries&gt;</code>) — limited to launchable apps, Android speech-recognition services, and text-processing handlers; the app does not request <code>QUERY_ALL_PACKAGES</code>.</li>
+  <li><strong>Package visibility queries</strong> (<code>&lt;queries&gt;</code>) — limited to launchable apps, Android speech-recognition services, and text-processing handlers; neither the Google Play build nor the direct-APK build requests <code>QUERY_ALL_PACKAGES</code> (the direct-APK build additionally queries installed apps where Android package visibility allows it).</li>
   <li><strong>Display over other apps (overlay)</strong> — only for the floating captions
   that you enable yourself; can be turned off at any time.</li>
   <li><strong>Screen/app-audio capture</strong> — only after you approve the system dialog
@@ -119,9 +119,13 @@ and does not share your data for marketing.</p>
 <ul>
   <li>Transcripts: the "Delete" button in the transcript screen's chip row, or per session in History.</li>
   <li>Voice profiles: delete per profile in Settings → Speakers → Voice profiles.</li>
-  <li>Models: delete models in Settings → Local model; downloaded/staged copies in internal
-  storage are removed with the app or by deleting that model.</li>
+  <li>Models: delete Whisper/Qwen models in Settings → Local model; downloaded speaker-recognition
+  and noise-reduction models and staged internal copies are stored in app-internal storage and
+  removed when you uninstall the app (or when you delete the corresponding model where the app
+  offers that action).</li>
   <li>API keys: clear the key in Settings (stored encrypted as described above).</li>
+  <li>Local diagnostics/crash log: kept on-device only, automatically deleted after 7 days, and
+  removed when you uninstall the app.</li>
   <li>Uninstalling the app deletes all internal app data (including encrypted history,
   voice profiles, keys, and staged internal model copies) and app-specific files. Model
   files stored in a folder you picked yourself through the system folder picker (SAF) or in

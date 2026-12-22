@@ -2,6 +2,7 @@ package id.notula.app.update
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import id.notula.app.BuildConfig
 import org.junit.Test
 
 class UpdateCheckerTest {
@@ -33,8 +34,8 @@ class UpdateCheckerTest {
 
     @Test
     fun onlyAllowsHttpsGithubHosts() {
-        val owner = "kilvz"
-        val repo = "notula"
+        val owner = BuildConfig.GITHUB_OWNER
+        val repo = BuildConfig.GITHUB_REPO
         assertTrue(UpdateChecker.isSafeUrl("https://github.com/$owner/$repo/releases/download/v1/a.apk"))
         assertTrue(UpdateChecker.isSafeUrl("https://objects.githubusercontent.com/foo"))
         assertTrue(UpdateChecker.isSafeUrl("HTTPS://GITHUB.COM/$owner/$repo/releases/download/v1/a.apk"))

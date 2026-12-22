@@ -254,7 +254,7 @@ fun LocalModelsCard(
         modelsRev, progress.done, progress.active, progress.modelId,
         qwen.done, qwen.active,
         prefs.storageChoice, prefs.storageTreeUri, publicStorage,
-        prefs.corruptModels, prefs.rejectedModels
+        prefs.corruptModels, prefs.rejectedModels, prefs.verifiedModels
     ) {
         uiState = withContext(Dispatchers.IO) {
             val folderName = prefs.storageTreeUri?.let { tree ->

@@ -2,6 +2,7 @@
 -keep class id.notula.app.stt.WhisperLib { *; }
 -keepclasseswithmembernames class * { native <methods>; }
 
-# sherpa-onnx JNI membaca field/refleksi konfigurasi dengan nama asli Kotlin
+# sherpa-onnx JNI reads Kotlin configuration fields/reflection by original names
 -keep class com.k2fsa.sherpa.onnx.** { *; }
--keepnames class * extends java.lang.Enum
+# Keep app enum class names (used for preference serialization)
+-keepnames class id.notula.app.** extends java.lang.Enum

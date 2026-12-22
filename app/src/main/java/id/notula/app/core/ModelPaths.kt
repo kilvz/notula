@@ -324,8 +324,9 @@ object ModelPaths {
         expectedSize: Long,
         expectedSha256: String
     ): SafValidity {
-        if (safTreeUri() == null) return SafValidity.INVALID
-        val root = safRoot(context) ?: return SafValidity.IO_ERROR
+        val tree = safTreeUri() ?: return SafValidity.INVALID
+        val root = runCatching { DocumentFile.fromTreeUri(context, tree) }.getOrNull()
+            ?: return SafValidity.IO_ERROR
         val parts = safeParts(relative) ?: return SafValidity.INVALID
         val docs = LinkedHashMap<String, DocumentFile>()
         var sawIoError = false
@@ -530,10 +531,8 @@ object ModelPaths {
         if (!source.isFile) return false
         val rel = normalizedRel(relative) ?: return false
         synchronized(lockFor(rel)) {
-            val ok = runCatching { copyToSafLocked(context, rel, source) }
+            return runCatching { copyToSafLocked(context, rel, source) }
                 .getOrDefault(false)
-            if (ok) safMutationEpoch.incrementAndGet()
-            return ok
         }
     }
 
@@ -581,18 +580,27 @@ object ModelPaths {
             deleteTmp()
             return false
         }
+        // Mulai mengubah berkas target: naikkan epoch sebelum swap agar
+        // adopsi SAF yang sedang berjalan tidak menulis hasil basi.
+        safMutationEpoch.incrementAndGet()
         // Tukar dengan berkas lama (semua duplikat bernama sama).
         val dirListing = runCatching { dir.listFiles() }.getOrNull()
         if (dirListing == null) {
             deleteTmp()
+            clearSafValidCache()
             return false
         }
-        val existing = dirListing
-            .filter { it.isFile && it.name.equals(name, ignoreCase = true) }
+        val existing = try {
+            dirListing.filter { it.isFile && it.name.equals(name, ignoreCase = true) }
+        } catch (t: Throwable) {
+            deleteTmp()
+            clearSafValidCache()
+            return false
+        }
         if (existing.isEmpty()) {
-            if (!runCatching { tmp.renameTo(name) }.getOrDefault(false) ||
-                !tmp.name.equals(name, ignoreCase = true)
-            ) {
+            val renamed = runCatching { tmp.renameTo(name) }.getOrDefault(false) &&
+                runCatching { tmp.name.equals(name, ignoreCase = true) }.getOrDefault(false)
+            if (!renamed) {
                 deleteTmp()
                 return false
             }
@@ -602,23 +610,36 @@ object ModelPaths {
         val backups = mutableListOf<Pair<DocumentFile, String>>()
         var swapOk = true
         for ((index, old) in existing.withIndex()) {
-            val origName = old.name ?: name
+            val origName = runCatching { old.name }.getOrNull() ?: name
             val backupName = "$name.bak-$stamp-$index"
-            if (runCatching { old.renameTo(backupName) }.getOrDefault(false)) {
+            if (runCatching { old.renameTo(backupName) }.getOrDefault(false) &&
+                runCatching { old.name.equals(backupName, ignoreCase = true) }
+                    .getOrDefault(false)
+            ) {
                 backups += old to origName
             } else {
+                // Provider bisa saja sudah mengganti nama sebelum gagal
+                // verifikasi; catat untuk rollback dan hentikan loop.
+                backups += old to origName
                 swapOk = false
                 break
             }
         }
         if (swapOk) {
             swapOk = runCatching { tmp.renameTo(name) }.getOrDefault(false) &&
-                tmp.name.equals(name, ignoreCase = true)
+                runCatching { tmp.name.equals(name, ignoreCase = true) }.getOrDefault(false)
         }
         if (!swapOk) {
             // Kembalikan berkas lama; salinan baru dibuang.
-            backups.forEach { (old, origName) -> runCatching { old.renameTo(origName) } }
+            var restoreOk = true
+            backups.forEach { (old, origName) ->
+                val renamed = runCatching { old.renameTo(origName) }.getOrDefault(false) &&
+                    runCatching { old.name.equals(origName, ignoreCase = true) }
+                        .getOrDefault(false)
+                if (!renamed) restoreOk = false
+            }
             deleteTmp()
+            if (!restoreOk && backups.isNotEmpty()) clearSafValidCache()
             return false
         }
         backups.forEach { (old, _) ->
@@ -967,12 +988,8 @@ object ModelPaths {
                 src.walkTopDown().filter { it.isFile }.toList()
             }.getOrDefault(emptyList())
             var complete = true
-            for (file in files) {
-                val rel = file.relativeTo(src).path.replace('\\', '/')
-                if (safeParts(rel) == null) continue
-                if (rel.endsWith(".part") || file.name.contains(".tmp") ||
-                    file.name.contains(".new-") || file.name.contains(".bak-")
-                ) continue
+            val failedDirs = mutableSetOf<String>()
+            fun copyOne(file: File, rel: String): Boolean {
                 synchronized(lockFor(rel)) {
                     if (SessionGuard.isBusy()) return false
                     val out = File(dst, rel)
@@ -980,14 +997,11 @@ object ModelPaths {
                     if (out.isFile && out.length() == file.length() &&
                         (sha == null || fileMatchesSha(out, sha, useCache = false))
                     ) {
-                        return@synchronized
+                        return true
                     }
                     out.parentFile?.mkdirs()
                     val free = (out.parentFile ?: dst).usableSpace
-                    if (free < file.length()) {
-                        complete = false
-                        return@synchronized
-                    }
+                    if (free < file.length()) return false
                     val tmp = File(out.absolutePath + ".tmp-" + System.nanoTime())
                     val copied = runCatching {
                         file.inputStream().use { inp ->
@@ -1002,11 +1016,41 @@ object ModelPaths {
                         (sha == null || copied.second.equals(sha, ignoreCase = true))
                     if (!ok || !replaceModelFile(tmp, out)) {
                         runCatching { tmp.delete() }
-                        complete = false
-                        return@synchronized
+                        return false
                     }
                     if (sha != null) rememberVerified(out, sha)
+                    return true
                 }
+            }
+            val markers = mutableListOf<Pair<File, String>>()
+            for (file in files) {
+                val rel = file.relativeTo(src).path.replace('\\', '/')
+                if (safeParts(rel) == null) continue
+                if (rel.endsWith(".part") || file.name.contains(".tmp") ||
+                    file.name.contains(".new-") || file.name.contains(".bak-")
+                ) continue
+                if (file.name == ".verified") {
+                    markers += file to rel
+                    continue
+                }
+                if (!copyOne(file, rel)) {
+                    complete = false
+                    var dir = rel.substringBeforeLast('/', "")
+                    while (true) {
+                        failedDirs += dir
+                        if (dir.isEmpty()) break
+                        dir = dir.substringBeforeLast('/', "")
+                    }
+                }
+            }
+            // Salin penanda .verified setelah semua bobot di direktorinya sukses.
+            for ((file, rel) in markers) {
+                val dir = rel.substringBeforeLast('/', "")
+                if (dir in failedDirs) {
+                    complete = false
+                    continue
+                }
+                if (!copyOne(file, rel)) complete = false
             }
             return complete
         }
@@ -1114,6 +1158,7 @@ internal fun downloadModelPart(
         activeCall.set(call)
         if (isCancelled()) {
             call.cancel()
+            activeCall.compareAndSet(call, null)
             throw CancellationException("cancelled")
         }
         var retryFresh = false
@@ -1140,7 +1185,7 @@ internal fun downloadModelPart(
                     throw IOException(UiText.downloadFailed)
                 }
                 if (!append && expected > 0 && res.code == 200 &&
-                    contentLength > 0 && contentLength != expected
+                    contentLength >= 0 && contentLength != expected
                 ) {
                     // Respons 200 dengan panjang berbeda (halaman portal/proxy) tidak
                     // boleh disimpan untuk di-resume sebagai awalan model.
@@ -1163,9 +1208,10 @@ internal fun downloadModelPart(
                         totalToken == null || totalInvalid ||
                         rangeStart != have ||
                         rangeEnd < rangeStart ||
+                        (rangeTotal != null && rangeEnd >= rangeTotal) ||
                         (expected > 0 && rangeEnd >= expected) ||
                         (expected > 0 && rangeTotal != null && rangeTotal != expected) ||
-                        (contentLength > 0 && rangeEnd - rangeStart + 1 != contentLength)
+                        (contentLength >= 0 && rangeEnd - rangeStart + 1 != contentLength)
                     if (rangeBad) {
                         if (have > 0 && !retriedFresh) {
                             runCatching { part.delete() }

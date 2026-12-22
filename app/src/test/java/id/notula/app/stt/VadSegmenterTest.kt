@@ -68,6 +68,14 @@ class VadSegmenterTest {
         assertEquals(40000, segment.size)
         assertEquals(500.toShort(), segment[0])
         assertEquals(8000.toShort(), segment[2560])
+        // Sisa 2.560 sampel ucapan tidak boleh hilang; teruskan ucapan agar
+        // memenuhi minSpeech lalu flush dan verifikasi ekornya.
+        assertNull(vad.push(ShortArray(2560) { 9000.toShort() }))
+        val tail = vad.flush()
+        assertNotNull(tail)
+        assertEquals(5120, tail!!.size)
+        assertEquals(8000.toShort(), tail[0])
+        assertEquals(9000.toShort(), tail[2560])
     }
 
     @Test

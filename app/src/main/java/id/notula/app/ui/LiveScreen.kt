@@ -160,7 +160,7 @@ fun LiveScreen(
         initialValue = true,
         prefs.engine, modelReady, prefs.customBaseUrl, prefs.keys,
         prefs.storageChoice, prefs.storageTreeUri, prefs.customModelPath,
-        prefs.corruptModels, qwenProgress.done, qwenProgress.active
+        prefs.corruptModels, prefs.verifiedModels, qwenProgress.done, qwenProgress.active
     ) {
         value = withContext(Dispatchers.IO) {
             when {

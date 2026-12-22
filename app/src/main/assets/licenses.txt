@@ -1,20 +1,28 @@
 LISENSI KOMPONEN PIHAK KETIGA — Notula
+THIRD-PARTY COMPONENT LICENSES — Notula
 
 Notula dibangun di atas komponen sumber terbuka berikut. Teks lengkap
 Apache License 2.0, MIT License, dan SIL Open Font License 1.1 disertakan
-di bagian bawah berkas ini.
+di bagian bawah berkas ini. / Notula is built on the open-source components
+below. Full texts of the Apache License 2.0, MIT License, and SIL Open Font
+License 1.1 are included at the bottom of this file.
 
 AndroidX & Jetpack Compose — Apache License 2.0
+Copyright (C) The Android Open Source Project
 https://developer.android.com/jetpack/androidx
+https://android.googlesource.com/platform/frameworks/support/+/refs/heads/androidx-main/LICENSE.txt
 
 Kotlin Standard Library & Kotlinx Coroutines — Apache License 2.0
+Copyright 2010-2026 JetBrains s.r.o. and Kotlin Programming Language contributors
 https://kotlinlang.org
+https://github.com/JetBrains/kotlin/blob/master/license/LICENSE.txt
 
 OkHttp — Apache License 2.0
 Copyright Square, Inc.
 https://square.github.io/okhttp
 
 AndroidX DocumentFile — Apache License 2.0
+Copyright (C) The Android Open Source Project
 https://developer.android.com/jetpack/androidx/releases/documentfile
 
 whisper.cpp (termasuk ggml) — MIT License
@@ -22,7 +30,8 @@ Copyright (c) 2023-2026 The ggml authors / Georgi Gerganov and contributors
 https://github.com/ggml-org/whisper.cpp
 
 sherpa-onnx — Apache License 2.0
-https://github.com/k2-fsa/sherpa-onnx
+Copyright k2-fsa and contributors
+https://github.com/k2-fsa/sherpa-onnx/blob/master/LICENSE
 
 ONNX Runtime — MIT License
 Copyright (c) Microsoft Corporation. All rights reserved.
@@ -32,7 +41,9 @@ Google ML Kit (Translate, Language Identification) — Google Terms of Service
 https://developers.google.com/ml-kit/terms
 
 YAMNet / LiteRT (penerus TensorFlow Lite) — Apache License 2.0
+Copyright Google LLC and contributors
 https://github.com/google-ai-edge/LiteRT
+https://github.com/google-ai-edge/LiteRT/blob/main/LICENSE
 
 Label AudioSet (yamnet_labels.txt, terjemahan yamnet_labels_id.txt) —
 Google AudioSet, dirilis di bawah Creative Commons Attribution 4.0
@@ -47,6 +58,11 @@ https://creativecommons.org/licenses/by-sa/4.0/
 Apache Commons Compress 1.27.1 — Apache License 2.0
 Copyright The Apache Software Foundation
 https://commons.apache.org/proper/commons-compress/
+
+Google Guava 33.8.0-android — Apache License 2.0
+Copyright The Guava Authors
+https://github.com/google/guava
+https://github.com/google/guava/blob/master/LICENSE
 
 Font Google (Google Fonts) — SIL Open Font License 1.1
 Inter — Copyright 2016 The Inter Project Authors
@@ -66,20 +82,24 @@ Teks lengkap SIL OFL 1.1 disertakan di akhir berkas ini.
 https://openfontlicense.org
 
 Material Icons — Apache License 2.0
+Copyright Google LLC
 https://fonts.google.com/icons
+https://github.com/google/material-design-icons/blob/master/LICENSE
 
 Model-model yang diunduh aplikasi memiliki lisensi masing-masing dari
 penerbitnya dan diunduh langsung ke perangkat pengguna:
-- Whisper (MIT), Qwen3-ASR (Apache-2.0), 3D-Speaker CAM++ (Apache-2.0)
-- Denoise: GTCRN (MIT, https://github.com/Xiaobin-Rong/gtcrn),
+- Whisper (MIT, https://github.com/ggml-org/whisper.cpp), Qwen3-ASR
+  (Apache-2.0, https://github.com/QwenLM/Qwen3-ASR), 3D-Speaker CAM++
+  (Apache-2.0, https://github.com/modelscope/3D-Speaker)
+- Denoise: GTCRN (MIT, Copyright (c) 2024 Rong Xiaobin,
+  https://github.com/Xiaobin-Rong/gtcrn),
   DPDFNet (Apache-2.0, https://github.com/ceva-ip/DPDFNet),
   VoxLock (Apache-2.0, https://github.com/arbazsiddiqui/voxlock)
 
 ================================================================
 MIT License (whisper.cpp / ggml — Copyright (c) 2023-2026 The ggml authors
 and Georgi Gerganov and contributors; ONNX Runtime — Copyright (c) Microsoft
-Corporation. All rights reserved.; GTCRN — Copyright Xiaobin-Rong and
-contributors)
+Corporation. All rights reserved.; GTCRN — Copyright (c) 2024 Rong Xiaobin)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

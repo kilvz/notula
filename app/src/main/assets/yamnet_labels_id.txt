@@ -30,7 +30,7 @@ Mantra
 Nyanyian anak-anak
 Nyanyian sintetis
 Nge-rap
-Dengungan
+Bersenandung
 Mengerang
 Erangan
 Bersiul
@@ -58,7 +58,7 @@ Tangan
 Menjentikkan jari
 Bertepuk tangan
 Bunyi jantung, detak jantung
-Gumaman jantung
+Bising jantung
 Bersorak
 Tepuk tangan
 Obrolan
@@ -111,7 +111,7 @@ Berkoak
 Merpati
 Dekut merpati
 Gagak
-Kekau
+Kaok
 Burung hantu
 Suara burung hantu
 Penerbangan burung, mengepakkan sayap
@@ -208,7 +208,7 @@ Didgeridoo
 Shofar
 Theremin
 Mangkuk bernyanyi
-Menggaruk (teknik)
+Scratching DJ (teknik)
 Musik pop
 Musik hip hop
 Beatbox
@@ -399,7 +399,7 @@ Peluit uap
 Mekanisme
 Roda gigi ratchet, tuas pengunci
 Jam
-Detik
+Detak
 Tik-tak
 Roda gigi
 Katrol
@@ -436,8 +436,8 @@ Retak
 Kaca
 Denting kaca/logam
 Hancur
-Cair
-Percikan, cipatan
+Cairan
+Percikan, cipratan
 Kecipak
 Bunyi becek
 Tetes
@@ -494,10 +494,10 @@ Boing
 Derak
 Diam
 Gelombang sinus
-Harmonis
+Harmonik
 Nada kicauan
 Efek suara
-Pulsa
+Denyut
 Di dalam, ruangan kecil
 Di dalam, ruangan atau aula besar
 Di dalam, ruang publik

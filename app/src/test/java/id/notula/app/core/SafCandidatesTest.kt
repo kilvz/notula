@@ -28,7 +28,8 @@ class SafCandidatesTest {
         assertTrue(ModelPaths.safCandidatePaths("../secret").isEmpty())
         assertTrue(ModelPaths.safCandidatePaths("a/../b").isEmpty())
         assertTrue(ModelPaths.safCandidatePaths("a/./b").isEmpty())
-        assertTrue(ModelPaths.safCandidatePaths("a\\b").isNotEmpty())
+        assertTrue(ModelPaths.safCandidatePaths("..\\secret").isEmpty())
+        assertTrue(ModelPaths.safCandidatePaths("\\abs").isEmpty())
         assertTrue(ModelPaths.safCandidatePaths("a\u0000b").isEmpty())
         assertTrue(ModelPaths.safCandidatePaths("/abs/path").isEmpty())
         assertTrue(ModelPaths.safCandidatePaths("C:/windows").isEmpty())
@@ -41,5 +42,9 @@ class SafCandidatesTest {
     @Test fun noDuplicates() {
         val paths = ModelPaths.safCandidatePaths("ggml-base.bin")
         assertEquals(paths.size, paths.distinct().size)
+    }
+    @Test fun normalizesBackslashes() {
+        val paths = ModelPaths.safCandidatePaths("a\\b")
+        assertEquals(listOf("a", "b"), paths.first())
     }
 }

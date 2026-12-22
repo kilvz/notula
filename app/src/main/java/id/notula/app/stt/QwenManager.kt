@@ -247,9 +247,7 @@ object QwenManager {
                 }
                 Check.BAD -> {
                     if (ModelPaths.isSafMode()) {
-                        if (ModelPaths.safDocuments(context, "qwen3-asr/.verified").isNotEmpty()) {
-                            ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
-                        }
+                        ModelPaths.deleteSaf(context, "qwen3-asr/.verified")
                     } else {
                         val m = File(root, ".verified")
                         if (m.exists()) runCatching { m.delete() }

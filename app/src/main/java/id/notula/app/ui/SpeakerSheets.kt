@@ -50,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -67,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import id.notula.app.NotulaApp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.notula.app.core.CaptureStatus
@@ -95,6 +97,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
@@ -208,6 +211,21 @@ fun SpeakerRenameDialog(
     )
 }
 
+/** Penanda enrollment sukses agar draf saveable tidak tersisa setelah rotasi. */
+private object SpeakerEnrollGuard {
+    data class Saved(val emb: String, val gender: String?, val name: String)
+    data class Draft(
+        val emb: String? = null,
+        val gender: String? = null,
+        val name: String = "",
+        val edited: Boolean = false
+    )
+    /** Save yang sedang berjalan (bertahan lintas rotasi). */
+    val saving = MutableStateFlow<Saved?>(null)
+    /** Draf sampel/ nama (bertahan lintas rotasi, dibersihkan setelah sukses/tutup). */
+    val draft = MutableStateFlow(Draft())
+}
+
 /** Kelola profil suara + unduh model pengenal + rekam sampel baru. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -234,14 +252,17 @@ fun SpeakerSheet(
     var analyzing by remember { mutableStateOf(false) }
     val localBusy = localCount > 0 && !recording && !analyzing
     val busyAny = captureBusy || localBusy
-    // Embedding/gender disimpan sebagai string saveable agar rekaman 5 detik
-    // tidak hilang saat rotasi/konfigurasi berubah.
-    var pendingEmbB64 by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingGender by rememberSaveable { mutableStateOf<String?>(null) }
+    val savingKey by SpeakerEnrollGuard.saving.collectAsStateWithLifecycle()
+    val draftState by SpeakerEnrollGuard.draft.collectAsStateWithLifecycle()
+    val savingInFlight = savingKey != null
+    // Embedding/gender/name disimpan di StateFlow singleton agar rekaman 5
+    // detik tidak hilang saat rotasi dan bisa dibersihkan dari appScope.
+    val pendingEmbB64 = draftState.emb
+    val pendingGender = draftState.gender
+    val pendingName = draftState.name
     val pendingEmb: FloatArray? = remember(pendingEmbB64) {
         VoiceStore.decodeEmb(pendingEmbB64)
     }
-    var pendingName by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var deleteProfile by remember { mutableStateOf<VoiceProfile?>(null) }
 
@@ -300,7 +321,9 @@ fun SpeakerSheet(
             ).show()
             return
         }
-        if (recording || analyzing || starting) return
+        if (recording || analyzing || starting ||
+            SpeakerEnrollGuard.saving.value != null
+        ) return
         starting = true
         scope.launch {
             if (!id.notula.app.core.SessionGuard.tryEnterLocal()) {
@@ -359,11 +382,17 @@ fun SpeakerSheet(
                     Toast.makeText(appCtx, UiStrings.s285, Toast.LENGTH_SHORT).show()
                     return@launch
                 }
-                pendingEmbB64 = VoiceStore.encodeEmb(emb)
-                pendingGender = guess.profile?.gender ?: guess.gender
+                val cur = SpeakerEnrollGuard.draft.value
                 // Jangan prefill label generik "Suara Wanita/Pria" sebagai nama
                 // profil; hanya profil terdaftar yang boleh diisi otomatis.
-                pendingName = guess.profile?.name.orEmpty()
+                // Nama yang sudah diketik pengguna tidak boleh ditimpa.
+                val keepName = cur.edited && cur.name.isNotBlank()
+                SpeakerEnrollGuard.draft.value = SpeakerEnrollGuard.Draft(
+                    emb = VoiceStore.encodeEmb(emb),
+                    gender = guess.profile?.gender ?: guess.gender,
+                    name = if (keepName) cur.name else guess.profile?.name.orEmpty(),
+                    edited = keepName
+                )
             } catch (e: CancellationException) {
                 throw e
             } finally {
@@ -376,7 +405,12 @@ fun SpeakerSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (SpeakerEnrollGuard.saving.value == null) {
+                SpeakerEnrollGuard.draft.value = SpeakerEnrollGuard.Draft()
+            }
+            onDismiss()
+        },
         sheetState = sheetState,
         containerColor = Surface1,
         contentColor = TextHigh
@@ -449,7 +483,7 @@ fun SpeakerSheet(
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-            } else if (pendingEmb == null) {
+            } else if (pendingEmb == null || recording || analyzing || starting) {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -511,7 +545,14 @@ fun SpeakerSheet(
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = pendingName,
-                        onValueChange = { pendingName = it.take(40) },
+                        onValueChange = {
+                            SpeakerEnrollGuard.draft.value =
+                                SpeakerEnrollGuard.draft.value.copy(
+                                    name = it.take(40), edited = true
+                                )
+                        },
+                        enabled = !recording && !analyzing && !starting && !busy &&
+                            !savingInFlight,
                         singleLine = true,
                         label = { Text(UiStrings.s204, fontSize = 12.sp) },
                         placeholder = { Text(UiStrings.s338, fontSize = 13.sp) },
@@ -530,7 +571,7 @@ fun SpeakerSheet(
                     }
                     Spacer(Modifier.height(9.dp))
                     val canSave = pendingName.isNotBlank() && !busy && !recording &&
-                        !starting && !analyzing && !busyAny
+                        !starting && !analyzing && !busyAny && !savingInFlight
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
                             Modifier
@@ -542,29 +583,42 @@ fun SpeakerSheet(
                                     val emb = pendingEmb ?: return@clickable
                                     val name = pendingName.trim()
                                     if (name.isBlank()) return@clickable
+                                    val embKey = pendingEmbB64.orEmpty()
+                                    val genderKey = pendingGender
+                                    val savedKey = SpeakerEnrollGuard.Saved(
+                                        embKey, genderKey, name
+                                    )
+                                    if (!SpeakerEnrollGuard.saving.compareAndSet(null, savedKey)) {
+                                        return@clickable
+                                    }
                                     busy = true
-                                    scope.launch {
-                                        val ok = try {
-                                            withContext(NonCancellable + Dispatchers.IO) {
-                                                History.voices.enroll(name, pendingGender ?: "?", emb) != null
+                                    NotulaApp.appScope.launch {
+                                        val ok = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                History.voices.enroll(name, genderKey ?: "?", emb) != null
+                                            }.getOrDefault(false)
+                                        }
+                                        withContext(Dispatchers.Main) {
+                                            if (SpeakerEnrollGuard.saving.value == savedKey) {
+                                                SpeakerEnrollGuard.saving.value = null
                                             }
-                                        } catch (e: CancellationException) {
                                             busy = false
-                                            throw e
-                                        } catch (t: Throwable) {
-                                            false
+                                            if (ok) {
+                                                val cur = SpeakerEnrollGuard.draft.value
+                                                if (cur.emb == savedKey.emb &&
+                                                    cur.gender == savedKey.gender &&
+                                                    cur.name.trim() == savedKey.name
+                                                ) {
+                                                    SpeakerEnrollGuard.draft.value =
+                                                        SpeakerEnrollGuard.Draft()
+                                                }
+                                            }
+                                            Toast.makeText(
+                                                appCtx,
+                                                if (ok) UiStrings.s238 else UiStrings.s088,
+                                                Toast.LENGTH_SHORT
+                                            ).show()
                                         }
-                                        busy = false
-                                        if (ok) {
-                                            pendingEmbB64 = null
-                                            pendingGender = null
-                                            pendingName = ""
-                                        }
-                                        Toast.makeText(
-                                            ctx,
-                                            if (ok) UiStrings.s238 else UiStrings.s088,
-                                            Toast.LENGTH_SHORT
-                                        ).show()
                                     }
                                 }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -584,7 +638,7 @@ fun SpeakerSheet(
                                 .background(Surface1)
                                 .clickable(
                                     enabled = installed == true && !busy && !recording &&
-                                        !starting && !analyzing && !busyAny,
+                                        !starting && !analyzing && !busyAny && !savingInFlight,
                                     role = Role.Button
                                 ) { startRecording() }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -593,7 +647,7 @@ fun SpeakerSheet(
                             Text(
                                 UiStrings.s320,
                                 color = if (busy || recording || starting ||
-                                    analyzing || busyAny
+                                    analyzing || busyAny || savingInFlight
                                 ) TextLow else TextMid,
                                 fontSize = 12.sp
                             )
@@ -637,18 +691,16 @@ fun SpeakerSheet(
             confirmButton = {
                 TextButton(onClick = {
                     deleteProfile = null
-                    scope.launch {
-                        val ok = try {
-                            withContext(NonCancellable + Dispatchers.IO) { History.voices.delete(p.id) }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (t: Throwable) {
-                            false
+                    NotulaApp.appScope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            runCatching { History.voices.delete(p.id) }.getOrDefault(false)
                         }
                         if (!ok) {
-                            Toast.makeText(
-                                ctx, UiText.deleteProfileFailed, Toast.LENGTH_SHORT
-                            ).show()
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(
+                                    appCtx, UiText.deleteProfileFailed, Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
                     }
                 }) { Text(UiStrings.s099, color = Coral) }

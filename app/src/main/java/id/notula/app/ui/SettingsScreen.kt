@@ -101,10 +101,14 @@ import id.notula.app.core.CaptureMode
 import id.notula.app.core.Changelog
 import android.widget.Toast
 import id.notula.app.BuildConfig
+import id.notula.app.NotulaApp
 import id.notula.app.update.UpdateChecker
 import id.notula.app.update.UpdateState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -151,7 +155,6 @@ fun SettingsScreen(
     onToggleOverlay: () -> Unit = {},
     onOpenOverlay: () -> Unit = {},
     overlayActive: Boolean = false,
-    overlayPermitted: Boolean = true,
     onRequestPermissions: () -> Unit = {},
     onRequestPermission: (String) -> Unit = { onRequestPermissions() },
     permTick: Int = 0
@@ -166,8 +169,13 @@ fun SettingsScreen(
     }
     var customUrlFocused by remember { mutableStateOf(false) }
     var suppressUrlCommit by remember { mutableStateOf(false) }
+    var urlCommitJob by remember { mutableStateOf<Job?>(null) }
+    var modelPickerBusy by remember { mutableStateOf(false) }
+    val appCtx = remember(ctx) { ctx.applicationContext }
     LaunchedEffect(prefs.engine, prefs.customBaseUrl) {
-        if (!customUrlFocused && prefs.customBaseUrl != customUrlDraft) {
+        if (!customUrlFocused && !modelPickerBusy &&
+            prefs.customBaseUrl != customUrlDraft
+        ) {
             customUrlDraft = prefs.customBaseUrl
         }
     }
@@ -199,6 +207,95 @@ fun SettingsScreen(
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
+    val overlayOk = remember(permRev, permTick) { AndroidSettings.canDrawOverlays(ctx) }
+
+    suspend fun joinJob(job: Job?) {
+        if (job == null) return
+        try {
+            job.join()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+        }
+    }
+    suspend fun applyCustomBaseUrlNow(
+        draftRaw: String,
+        editGen: Long = apiKeyEditGeneration(Engine.CUSTOM)
+    ): Triple<Boolean, Boolean, Boolean> {
+        val draft = draftRaw.trim { it == ' ' }
+        // Setelah URL mulai dipersist, jangan biarkan pembatalan komposisi
+        // melewati pembersihan/pengikatan ulang draf key.
+        return withContext(NonCancellable) {
+            val originWillChange = customUrlOrigin(History.prefs.prefs.customBaseUrl) !=
+                customUrlOrigin(draft)
+            if (originWillChange) markOriginChangeInFlight(Engine.CUSTOM)
+            val (ok, cleared) = commitCustomBaseUrl(Engine.CUSTOM, draft)
+            var keyOk = true
+            if (ok && cleared) {
+                val needFlush = withContext(Dispatchers.Main.immediate) {
+                    if (apiKeyEditGeneration(Engine.CUSTOM) == editGen) {
+                        clearApiKeyDraftSync(Engine.CUSTOM)
+                        false
+                    } else {
+                        // Pengguna mengetik key baru saat origin berubah: draf
+                        // itu untuk origin baru; ikat ulang lalu simpan.
+                        rebindApiKeyDraftEpoch(Engine.CUSTOM)
+                        true
+                    }
+                }
+                if (needFlush) {
+                    keyOk = withContext(Dispatchers.IO) {
+                        runCatching { flushApiKey(Engine.CUSTOM) }.getOrDefault(false)
+                    }
+                }
+            } else if (originWillChange) {
+                // URL gagal/tidak berubah: pulihkan epoch draf agar tidak basi.
+                withContext(Dispatchers.Main.immediate) {
+                    rebindApiKeyDraftEpoch(Engine.CUSTOM)
+                }
+            }
+            Triple(ok, ok && cleared, keyOk)
+        }
+    }
+    fun scheduleUrlCommit(useAppScope: Boolean = false, force: Boolean = false) {
+        if (prefs.engine != Engine.CUSTOM) return
+        if (!force && suppressUrlCommit) return
+        val draft = customUrlDraft.trim { it == ' ' }
+        if (customBaseUrlError(draft) != null) return
+        val launchScope = if (useAppScope) NotulaApp.appScope else scope
+        val prev = urlCommitJob
+        if (prev == null && draft == History.prefs.prefs.customBaseUrl) return
+        // Diambil saat dijadwalkan: ketikan key selama menunggu prev/IO
+        // terdeteksi sebagai draf baru yang harus diikat ke origin baru.
+        val editGenAtSchedule = apiKeyEditGeneration(Engine.CUSTOM)
+        urlCommitJob = launchScope.launch {
+            joinJob(prev)
+            // Draft bisa saja dikembalikan ke URL tersimpan selama prev antre.
+            if (draft == History.prefs.prefs.customBaseUrl) return@launch
+            val (ok, _, keyOk) = applyCustomBaseUrlNow(draft, editGenAtSchedule)
+            if (!ok || !keyOk) withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    appCtx,
+                    if (!ok) UiText.saveModelFailed else UiText.couldNotStoreApiKey,
+                    if (!ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+    DisposableEffect(prefs.engine, lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && prefs.engine == Engine.CUSTOM) {
+                scheduleUrlCommit(useAppScope = true, force = true)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(obs)
+            if (prefs.engine == Engine.CUSTOM) {
+                scheduleUrlCommit(useAppScope = true, force = true)
+            }
+        }
+    }
     val usageOk by produceState(
         initialValue = false, permRev, permTick
     ) {
@@ -209,16 +306,18 @@ fun SettingsScreen(
 
     // Cek terpasang = I/O disk/SAF: di IO, hanya ulang saat model/status
     // unduhan/lokasi penyimpanan berubah (bukan tiap recomposition/progres).
-    val denoiseInstalledState by produceState(
-        initialValue = false,
+    val denoiseInstalledState by produceState<Boolean?>(
+        initialValue = null,
         prefs.denoiseModel, denoiseProgress.done, prefs.storageChoice, prefs.storageTreeUri, permRev, permTick
     ) {
+        value = null
         value = withContext(Dispatchers.IO) { DenoiseModel.installed(ctx, prefs.denoiseModel) }
     }
-    val speakerInstalledState by produceState(
-        initialValue = false,
+    val speakerInstalledState by produceState<Boolean?>(
+        initialValue = null,
         speakerProgress.done, prefs.storageChoice, prefs.storageTreeUri, permRev, permTick
     ) {
+        value = null
         value = withContext(Dispatchers.IO) { SpeakerModel.installed(ctx) }
     }
 
@@ -318,7 +417,10 @@ fun SettingsScreen(
                                         }
                                         if (!id.notula.app.core.SessionGuard.isBusy()) {
                                             History.prefs.update {
-                                                if (it.engine != currentEngine) it
+                                                if (it.engine != currentEngine ||
+                                                    it.localModelId != current ||
+                                                    it.customModelPath != customPath
+                                                ) it
                                                 else it.copy(engine = Engine.LOCAL, localModelId = fallback)
                                             }
                                         } else {
@@ -360,21 +462,6 @@ fun SettingsScreen(
                 ) {
                     if (engine == Engine.CUSTOM) {
                         val urlError = customBaseUrlError(customUrlDraft)
-                        fun commitUrlDraft() {
-                            if (urlError != null || suppressUrlCommit) return
-                            val draft = customUrlDraft.trim { it == ' ' }
-                            val old = History.prefs.prefs.customBaseUrl
-                            if (draft == old) return
-                            scope.launch {
-                                val (ok, cleared) = commitCustomBaseUrl(
-                                    Engine.CUSTOM, draft, old
-                                )
-                                if (cleared && ok) clearApiKeyDraftSync(Engine.CUSTOM)
-                                if (!ok) Toast.makeText(
-                                    ctx, UiText.saveModelFailed, Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        }
                         OutlinedTextField(
                             value = customUrlDraft,
                             onValueChange = { customUrlDraft = it },
@@ -386,11 +473,12 @@ fun SettingsScreen(
                             keyboardActions = KeyboardActions(onDone = {
                                 focusManager.clearFocus()
                             }),
+                            enabled = !modelPickerBusy,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .onFocusChanged {
                                     customUrlFocused = it.isFocused
-                                    if (!it.isFocused && !suppressUrlCommit) commitUrlDraft()
+                                    if (!it.isFocused && !suppressUrlCommit) scheduleUrlCommit()
                                 }
                         )
                         if (urlError != null) {
@@ -411,9 +499,10 @@ fun SettingsScreen(
                                 .background(Surface2.copy(alpha = 0.55f))
                                 .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
                                 .heightIn(min = 48.dp)
-                                .clickable(role = Role.Button) {
+                                .clickable(enabled = !modelPickerBusy, role = Role.Button) {
                                     // Flush Base URL + API key sebelum request katalog
                                     // agar key lama tidak terkirim ke host baru.
+                                    if (modelPickerBusy) return@clickable
                                     if (engine == Engine.CUSTOM &&
                                         customBaseUrlError(customUrlDraft) != null
                                     ) {
@@ -422,28 +511,39 @@ fun SettingsScreen(
                                         ).show()
                                         return@clickable
                                     }
+                                    modelPickerBusy = true
+                                    // Snapshot SEBELUM clearFocus memicu sinkronisasi/
+                                    // commit Base URL yang bisa menimpa draf.
+                                    val draftAtTap = customUrlDraft
                                     // Cegah onFocusChanged memicu commit paralel yang
                                     // bisa membuat flush key membaca state lama.
                                     suppressUrlCommit = true
                                     focusManager.clearFocus()
-                                    scope.launch {
+                                    val pending = urlCommitJob
+                                    val pickerJob = scope.launch {
                                       try {
+                                        joinJob(pending)
+                                        if (!currentCoroutineContext().isActive) return@launch
                                         var clearedKey = false
                                         if (engine == Engine.CUSTOM) {
-                                            val old = History.prefs.prefs.customBaseUrl
-                                            val (ok, cleared) = commitCustomBaseUrl(
-                                                engine,
-                                                customUrlDraft.trim { it == ' ' }, old
-                                            )
+                                            val (ok, cleared, keyOk) =
+                                                applyCustomBaseUrlNow(draftAtTap)
                                             if (!ok) {
                                                 Toast.makeText(
-                                                    ctx, UiText.saveModelFailed,
+                                                    appCtx, UiText.saveModelFailed,
                                                     Toast.LENGTH_SHORT
                                                 ).show()
                                                 return@launch
                                             }
+                                            if (!keyOk) {
+                                                Toast.makeText(
+                                                    appCtx,
+                                                    UiText.couldNotStoreApiKey,
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                                return@launch
+                                            }
                                             clearedKey = cleared
-                                            if (cleared) clearApiKeyDraftSync(engine)
                                         }
                                         if (!clearedKey) {
                                             val ok = withContext(Dispatchers.IO) {
@@ -452,18 +552,22 @@ fun SettingsScreen(
                                             }
                                             if (!ok) {
                                                 Toast.makeText(
-                                                    ctx,
+                                                    appCtx,
                                                     UiText.couldNotStoreApiKey,
                                                     Toast.LENGTH_LONG
                                                 ).show()
                                                 return@launch
                                             }
                                         }
-                                        showModelPicker = true
+                                        if (History.prefs.prefs.engine == engine) {
+                                            showModelPicker = true
+                                        }
                                       } finally {
                                         suppressUrlCommit = false
+                                        modelPickerBusy = false
                                       }
                                     }
+                                    urlCommitJob = pickerJob
                                 }
                                 .padding(horizontal = 12.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -669,7 +773,11 @@ fun SettingsScreen(
                             .clip(RoundedCornerShape(9.dp))
                             .background(Mint.copy(alpha = 0.12f))
                             .clickable(role = Role.Button) {
-                                History.prefs.update { it.copy(language = prefs.outputLanguage) }
+                                History.prefs.update { cur ->
+                                    val target = cur.outputLanguage
+                                    if (target !in setOf("id", "en", "ms")) cur
+                                    else cur.copy(language = target)
+                                }
                             }
                             .padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center
@@ -912,7 +1020,6 @@ fun SettingsScreen(
                 val notifOk = Build.VERSION.SDK_INT < 33 ||
                     ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
                     PackageManager.PERMISSION_GRANTED
-                val overlayOk = remember(permRev, permTick) { AndroidSettings.canDrawOverlays(ctx) }
                 val storageOk by produceState(
                     initialValue = false, permRev, permTick
                 ) {
@@ -1174,7 +1281,7 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(Surface2.copy(alpha = 0.6f))
-                        .clickable(enabled = denoiseProgress.active || !denoiseInstalled) {
+                        .clickable(enabled = denoiseProgress.active || denoiseInstalled == false) {
                             // Batal selalu bisa diklik, walau model terpilih sudah
                             // terpasang dan yang diunduh model lain.
                             if (denoiseProgress.active) DenoiseModel.cancel()
@@ -1201,8 +1308,9 @@ fun SettingsScreen(
                                     UiText.downloadingModel((denoiseProgress.fraction.coerceIn(0f, 1f) * 100).roundToInt()) +
                                         " · " + DenoiseModel.spec(denoiseProgress.modelId).label
                                 denoiseError != null -> denoiseError
-                                denoiseInstalled -> UiText.denoiseModelReady(denoiseSpec.label)
-                                else -> UiText.denoiseDownloadLabel(denoiseSpec.label)
+                                denoiseInstalled == true -> UiText.denoiseModelReady(denoiseSpec.label)
+                                denoiseInstalled == false -> UiText.denoiseDownloadLabel(denoiseSpec.label)
+                                else -> ""
                             },
                             color = if (denoiseError != null && !denoiseProgress.active) Coral else TextHigh,
                             fontSize = 11.5.sp,
@@ -1226,7 +1334,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    if (denoiseProgress.active || !denoiseInstalled) {
+                    if (denoiseProgress.active || denoiseInstalled == false) {
                         Spacer(Modifier.width(8.dp))
                         Text(
                             if (denoiseProgress.active) UiText.cancel else UiText.downloadAction,
@@ -1342,10 +1450,11 @@ fun SettingsScreen(
                             when {
                                 speakerProgress.active ->
                                     UiText.downloadingModel((speakerProgress.fraction.coerceIn(0f, 1f) * 100).roundToInt())
-                                installed && voiceCount.isNotEmpty() ->
+                                installed == true && voiceCount.isNotEmpty() ->
                                     UiText.profilesReady(voiceCount.size)
-                                installed -> UiStrings.s200
-                                else -> UiStrings.s324
+                                installed == true -> UiStrings.s200
+                                installed == false -> UiStrings.s324
+                                else -> ""
                             },
                             color = TextLow, fontSize = 10.5.sp
                         )
@@ -1381,7 +1490,7 @@ fun SettingsScreen(
                         Text(
                             when {
                                 overlayActive -> UiStrings.s044
-                                !AndroidSettings.canDrawOverlays(ctx) ->
+                                !overlayOk ->
                                     UiText.overlayPermissionNote
                                 else -> UiStrings.s092
                             },
@@ -1980,24 +2089,29 @@ private fun customUrlOrigin(raw: String): String? = runCatching {
 
 private suspend fun commitCustomBaseUrl(
     engine: Engine,
-    draft: String,
-    old: String
+    draft: String
 ): Pair<Boolean, Boolean> {
-    if (draft == old) return true to false
-    val oldOrigin = customUrlOrigin(old)
-    val newOrigin = customUrlOrigin(draft)
-    // Setiap perubahan origin (termasuk ke URL kosong/malformed) mencabut key
-    // lama agar tidak terbawa saat host valid berikutnya diisi.
-    val clearKey = old.trim { it == ' ' }.isNotEmpty() && oldOrigin != newOrigin
+    var cleared = false
     val ok = withContext(Dispatchers.IO) {
         History.prefs.updateChecked { cur ->
-            if (clearKey) cur.copy(
-                customBaseUrl = draft,
-                keys = cur.keys - engine.name
-            ) else cur.copy(customBaseUrl = draft)
+            if (draft == cur.customBaseUrl) {
+                cleared = false
+                cur
+            } else {
+                val oldOrigin = customUrlOrigin(cur.customBaseUrl)
+                val newOrigin = customUrlOrigin(draft)
+                // Setiap perubahan origin (termasuk ke URL kosong/malformed)
+                // mencabut key lama agar tidak terbawa ke host baru.
+                cleared = cur.customBaseUrl.trim { it == ' ' }.isNotEmpty() &&
+                    oldOrigin != newOrigin
+                if (cleared) cur.copy(
+                    customBaseUrl = draft,
+                    keys = cur.keys - engine.name
+                ) else cur.copy(customBaseUrl = draft)
+            }
         }
     }
-    return ok to clearKey
+    return ok to (ok && cleared)
 }
 
 private fun isSafeGithubPage(url: String): Boolean = runCatching {

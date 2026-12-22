@@ -29,9 +29,9 @@ Jangan sertakan API key atau data pribadi dalam laporan.
   - Suara aplikasi lain lewat `AudioPlaybackCapture` (Android 10+).
   - Mikrofon + aplikasi sekaligus, setiap baris diberi label sumbernya.
 - **Wizard pertama kali jalan** — penyiapan 8 langkah (dimulai dari bahasa yang diucapkan) untuk mengatur bahasa output/terjemahan, mesin, penyimpanan model, sumber audio, izin, dan tampilan sebelum pertama kali dipakai.
-- **Penyaringan per aplikasi** — hanya transkrip audio dari aplikasi yang dipilih. Deteksi aplikasi terdepan memakai **Akses penggunaan** (Usage Access yang kamu berikan di Pengaturan sistem; tanpa Accessibility Service dan tanpa membaca konten layar). Pemilih menampilkan aplikasi yang bisa diluncurkan lewat `<queries>` terbatas (build non-Play juga menyertakan aplikasi terpasang) dan bisa dicari.
+- **Penyaringan per aplikasi** — hanya transkrip audio dari aplikasi yang dipilih. Deteksi aplikasi terdepan memakai **Akses penggunaan** (Usage Access yang kamu berikan di Pengaturan sistem; tanpa Accessibility Service dan tanpa membaca konten layar). Pemilih menampilkan aplikasi yang bisa diluncurkan lewat `<queries>` terbatas (build non-Play juga meminta aplikasi terpasang bila visibilitas paket Android mengizinkan) dan bisa dicari.
 - **Caption mengambang (overlay)** — gelembung + panel caption di atas film/video/aplikasi lain.
-  - Mengaktifkan overlay **langsung mulai merekam**.
+  - Mengaktifkan overlay dari layar Transkrip **langsung mulai merekam** (mengaktifkan dari Pengaturan hanya menampilkan overlay).
   - Tombol **REC/STOP di panel overlay** (dan tekan-lama gelembung) untuk mulai/berhenti tanpa membuka Notula.
   - Otomatis tampil saat pindah dari Notula ke aplikasi lain; otomatis sembunyi saat Notula dibuka.
   - **Ukuran panel bisa di-resize** dengan menarik sudut kanan-bawah (◢); ukuran disimpan.
@@ -61,7 +61,7 @@ Jangan sertakan API key atau data pribadi dalam laporan.
    - **API**: tempel API key, model bisa diubah.
 2. Pilih mode sumber di layar Transkrip: **Mikrofon / Suara aplikasi / Mic + aplikasi**.
 3. Untuk audio aplikasi, Android akan menampilkan dialog izin "rekam atau siarkan" — setujui.
-4. Untuk membatasi aplikasi tertentu: aktifkan **Filter aplikasi** dan pilih aplikasinya (butuh **Akses penggunaan**, diberikan lewat tombol di aplikasi yang membuka Pengaturan sistem).
+4. Untuk membatasi aplikasi tertentu: aktifkan **Batasi ke aplikasi tertentu** dan pilih aplikasinya (butuh **Akses penggunaan**, diberikan lewat tombol di aplikasi yang membuka Pengaturan sistem).
 5. Tekan tombol mic untuk mulai/berhenti. Transkrip tersimpan otomatis di **Riwayat**.
 
 ## Fallback otomatis
@@ -98,7 +98,7 @@ Bisa dimatikan di sakelar **Unduh otomatis model terbaik**.
 
 ## Lokasi penyimpanan model (tahan update)
 
-- Model disimpan di penyimpanan internal aplikasi secara default, di folder khusus aplikasi pada kartu SD (`Android/data/id.notula.app/files`), atau di folder yang kamu pilih sendiri lewat pemilih folder sistem (SAF). Build Google Play tidak meminta izin All files access; APK GitHub/non-Play mendeklarasikan `MANAGE_EXTERNAL_STORAGE` hanya untuk membaca folder publik opsional `/sdcard/Notula/models` (penyimpanan internal, khusus aplikasi, atau SAF tetap bisa dipakai).
+- Model disimpan di penyimpanan internal aplikasi secara default, di folder khusus aplikasi pada kartu SD (`Android/data/id.notula.app/files`), atau di folder yang kamu pilih sendiri lewat pemilih folder sistem (SAF). Build Google Play tidak meminta izin All files access; APK GitHub/non-Play mendeklarasikan `MANAGE_EXTERNAL_STORAGE` hanya untuk membaca/menulis folder publik opsional `/sdcard/Notula/models` (penyimpanan internal, khusus aplikasi, atau SAF tetap bisa dipakai).
 - Berkas internal/khusus aplikasi bertahan saat update tetapi terhapus saat uninstall; berkas di folder SAF pilihanmu tetap ada di folder itu sampai kamu hapus sendiri.
 - Unduhan di-staging internal dulu lalu disalin ke lokasi pilihan dengan verifikasi ukuran + SHA-256. Untuk penyimpanan SAF, salinan staging internal yang terverifikasi dipertahankan dan dipakai bila didukung (memakai ruang internal juga).
 
@@ -138,7 +138,7 @@ Prasyarat: JDK 17, Android SDK 36 (`compileSdk = 36`), NDK 27.3, CMake 3.22.
 Konfigurasi tanda tangan dibaca dari `keystore.properties` lokal opsional
 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`); build bundle Play memakai `keystore-play.properties` opsional — jangan pernah commit keystore (`*.jks` di-gitignore). CI untuk tag rilis membutuhkan kedua secret `CI_KEYSTORE_B64` dan `CI_KEYSTORE_PASSWORD`. Kebijakan privasi: https://kilvz.github.io/notula/privacy-policy.html
 
-APK hasil build: `app/build/outputs/apk/release/app-release.apk` bila ditandatangani `keystore.properties`, selain itu `app-release-unsigned.apk`; CI tag mengganti namanya menjadi `notula-<tag>-arm64-v8a.apk` setelah signing opsional.
+APK hasil build: `app/build/outputs/apk/release/app-release.apk` bila ditandatangani `keystore.properties`, selain itu `app-release-unsigned.apk`; CI tag mengganti namanya menjadi `notula-<tag>-arm64-v8a.apk` setelah signing (wajib pada tag rilis).
 
 ## Struktur
 
@@ -170,7 +170,7 @@ Jika Notula membantu Anda — mengikuti percakapan, panggilan, kelas, atau video
 - ONNX Runtime — MIT.
 - Google ML Kit — Google Terms of Service.
 - TensorFlow Lite / LiteRT (deteksi bunyi YAMNet) — Apache-2.0.
-- AndroidX / Jetpack Compose, Kotlin, OkHttp, Apache Commons Compress, Material Icons — Apache-2.0.
+- AndroidX / Jetpack Compose, Kotlin, OkHttp, Apache Commons Compress, Google Guava, Material Icons — Apache-2.0.
 - Label AudioSet — CC BY 4.0 (dataset) / CC BY-SA 4.0 (ontologi dan terjemahan Indonesia).
 - Model unduhan — Whisper (MIT), Qwen3-ASR, 3D-Speaker CAM++, VoxLock, DPDFNet (Apache-2.0), GTCRN (MIT).
 - Font Google Fonts — SIL Open Font License 1.1.

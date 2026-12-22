@@ -63,6 +63,7 @@ class SessionBusStatusTest {
         SessionBus.stop()
         val beforeLabel = SessionBus.engineLabel.value
         val beforeElapsed = SessionBus.elapsedMs.value
+        val beforeStatusText = SessionBus.statusText.value
         SessionBus.setEngineLabel("palsu", 0L)
         SessionBus.status("palsu", 0L)
         SessionBus.setElapsed(9_999L, 0L)
@@ -75,6 +76,7 @@ class SessionBusStatusTest {
         SessionBus.setAmplitude(1f, 0L)
         assertEquals(beforeLabel, SessionBus.engineLabel.value)
         assertEquals(beforeElapsed, SessionBus.elapsedMs.value)
+        assertEquals(beforeStatusText, SessionBus.statusText.value)
         assertEquals(0f, SessionBus.amplitude.value, 0f)
     }
 
@@ -97,11 +99,22 @@ class SessionBusStatusTest {
         SessionBus.stop()
         val token = SessionBus.tryStartToken("uji")
         assertTrue(token > 0L)
+        SessionBus.setInterim("draf", token)
+        assertFalse(SessionBus.addLine("   ", null, "uji", token = token))
+        assertEquals("draf", SessionBus.interim.value)
+        assertFalse(SessionBus.addLine("Halo", null, "uji", token = 0L))
         assertTrue(SessionBus.addLine("Halo dunia", null, "uji", token = token))
         assertFalse(SessionBus.addLine("system", null, "uji", token = token))
         assertFalse(SessionBus.addLine("Halo", null, "uji", token = token + 1))
-        assertEquals(1, SessionBus.lines.value.size)
-        assertEquals("Halo dunia", SessionBus.lines.value.first().text)
+        assertEquals("", SessionBus.interim.value)
+        assertTrue(SessionBus.addLine("Kedua", null, "uji", audioOffsetMs = 500, token = token))
+        assertTrue(SessionBus.addLine("Ketiga", null, "uji", audioOffsetMs = 100, token = token))
+        assertEquals(listOf("Halo dunia", "Ketiga", "Kedua"), SessionBus.lines.value.map { it.text })
+        SessionBus.stop()
+        val newToken = SessionBus.tryStartToken("baru")
+        assertTrue(newToken > token)
+        assertFalse(SessionBus.addLine("Sesi lama", null, "uji", token = token))
+        assertEquals(0, SessionBus.lines.value.size)
         SessionBus.stop()
     }
 }

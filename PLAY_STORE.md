@@ -2,7 +2,7 @@
 
 This document supports filling out Play Console (App access, Data Safety,
 foreground service declaration) and reviewer testing. This variant is built
-from the `playstore` branch with:
+with:
 
 ```
 ./gradlew :app:bundleRelease -Pplay=true
@@ -23,10 +23,10 @@ The app **has no login**. Core functionality can be tested without any API key:
 3. Back on the main screen → big microphone button → speak → tap STOP.
    The transcript appears on screen. Audio file import is also available via
    the **File** button in the chip row (both Play and direct APK).
-4. Floating captions: tap **Overlay**, grant "display over other apps" (and
-   screen-capture consent if prompted), then tap the small circle on screen.
-   The text panel follows the latest transcription; drag the circle to move
-   it, drag the grip at the panel's bottom-right corner to resize it.
+4. Floating captions: from the transcript screen tap **Overlay**, grant
+   "display over other apps" (and screen-capture consent if prompted).
+   Recording starts automatically and the overlay appears; drag the circle to
+   move it and drag the grip at the panel's bottom-right corner to resize it.
 5. Per-app restriction (optional): enable "Restrict to specific apps" in
    Settings → Audio source, pick apps from the list, then grant **Usage
    access** if prompted (system settings). Without that permission filtered
@@ -60,9 +60,9 @@ another free no-key option.
   caption bubble/panel displayed over other apps while the user records;
   declare `FOREGROUND_SERVICE_SPECIAL_USE` with subtype
   `Floating caption overlay shown over other apps while transcribing`.
-  Demo video: tap **Overlay**, grant "display over other apps", start a
-  caption session, and show captions floating above another app; stop from
-  the overlay STOP button.
+  Demo video: from the transcript screen tap **Overlay**, grant "display over
+  other apps" (recording starts automatically), switch to another app to show
+  captions floating above it, and stop from the overlay STOP button.
 
 ## Data Safety form summary
 
@@ -94,8 +94,10 @@ another free no-key option.
   copied to the chosen location; when used, models load from the staged
   internal copy (copied once, then reused).
 - No accessibility service and no `QUERY_ALL_PACKAGES` permission.
-  The app list for audio-source filtering contains only launchable apps,
-  via `<queries>` ACTION_MAIN/LAUNCHER declarations.
+  The app list for audio-source filtering uses `<queries>` for launchable apps
+  (ACTION_MAIN/LAUNCHER), speech-recognition services, and PROCESS_TEXT
+  handlers; the direct-APK build additionally queries installed apps where
+  Android package visibility permits.
   Foreground-app detection uses **Usage Access** granted by the user in
   system Settings (without reading screen content); without that permission
   filtered app-audio capture fails closed and does not record app audio

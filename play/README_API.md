@@ -40,8 +40,7 @@ developer agreement if prompted — the API cannot skip this step.
 1. Open https://play.google.com/console → **Settings → Users and
    permissions** → **Invite users**.
 2. Enter the service account email from step 1.5.
-3. Under **App permissions**, pick the Notula app (or all apps if the app
-   does not exist yet — re-invite/update later after the app is created).
+3. Under **App permissions**, pick the Notula app.
 4. Check the permissions:
    - **Manage store listing** (for listing text)
    - **Release to testing tracks** (internal/closed testing)

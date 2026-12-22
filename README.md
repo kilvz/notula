@@ -29,9 +29,9 @@ Please don't include API keys or personal data in reports.
   - Other apps' audio via `AudioPlaybackCapture` (Android 10+).
   - Microphone + app audio at the same time, each line labelled by source.
 - **First-run wizard** — an 8-step setup (starting with the spoken language) that walks through output language/translation, engine, model storage, audio source, permissions, and display options before first use.
-- **Per-app filtering** — only transcribe audio from apps you choose. Foreground-app detection uses **Usage Access** (granted by you in system Settings; no Accessibility Service and no screen-content access). The picker lists launchable apps via scoped `<queries>` (the non-Play build also includes installed apps) and is searchable.
+- **Per-app filtering** — only transcribe audio from apps you choose. Foreground-app detection uses **Usage Access** (granted by you in system Settings; no Accessibility Service and no screen-content access). The picker lists launchable apps via scoped `<queries>` (the non-Play build also queries installed apps where Android package visibility permits) and is searchable.
 - **Floating captions (overlay)** — a bubble + caption panel on top of films/videos/other apps.
-  - Turning on the overlay **starts recording immediately**.
+  - Turning on the overlay from the transcript screen **starts recording immediately** (enabling it from Settings only shows the overlay).
   - **REC/STOP buttons on the overlay panel** (and long-pressing the bubble) to start/stop without opening Notula.
   - Appears automatically when switching from Notula to another app; hides automatically when Notula is opened.
   - **Panel size is resizable** by dragging the bottom-right corner (◢); the size is saved.
@@ -61,7 +61,7 @@ Please don't include API keys or personal data in reports.
    - **API**: paste your API key; the model can be changed.
 2. Pick a source mode on the Transcript screen: **Microphone / App audio / Mic + app**.
 3. For app audio, Android shows a "record or cast" consent dialog — approve it.
-4. To restrict to specific apps: enable **Filter apps** and choose them (requires **Usage Access**, which you grant in system Settings via the button in the app).
+4. To restrict to specific apps: enable **Restrict to specific apps** and choose them (requires **Usage Access**, which you grant in system Settings via the button in the app).
 5. Press the mic button to start/stop. Transcripts are saved automatically in **History**.
 
 ## Automatic fallback
@@ -98,7 +98,7 @@ Can be turned off with the **Automatically download the best model** switch.
 
 ## Model storage location (survives updates)
 
-- Models are stored in the app's internal storage by default, in the app-specific folder on the SD card (`Android/data/id.notula.app/files`), or in a folder you pick yourself with the system folder picker (SAF). The Google Play build requests no All-files-access permission; the GitHub/non-Play APK declares `MANAGE_EXTERNAL_STORAGE` only to read the optional public `/sdcard/Notula/models` folder (you can still use internal, app-specific, or SAF storage).
+- Models are stored in the app's internal storage by default, in the app-specific folder on the SD card (`Android/data/id.notula.app/files`), or in a folder you pick yourself with the system folder picker (SAF). The Google Play build requests no All-files-access permission; the GitHub/non-Play APK declares `MANAGE_EXTERNAL_STORAGE` only to read/write the optional public `/sdcard/Notula/models` folder (you can still use internal, app-specific, or SAF storage).
 - Internal/app-specific files survive app updates but are removed on uninstall; files in a folder you picked via SAF remain in that folder until you delete them.
 - Downloads are staged internally first and copied to the chosen location with size + SHA-256 verification. For SAF storage, the verified internal staging copy is retained and used when supported (it also consumes internal space).
 
@@ -138,7 +138,7 @@ Prerequisites: JDK 17, Android SDK 36 (`compileSdk = 36`), NDK 27.3, CMake 3.22.
 Signing settings are read from an optional local `keystore.properties`
 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`); Play bundle builds use optional `keystore-play.properties` — never commit keystores (`*.jks` is git-ignored). CI release tag signing requires both repository secrets `CI_KEYSTORE_B64` and `CI_KEYSTORE_PASSWORD`. Privacy policy: https://kilvz.github.io/notula/privacy-policy.html
 
-Build output APK: `app/build/outputs/apk/release/app-release.apk` when signed by `keystore.properties`, otherwise `app-release-unsigned.apk`; CI tags rename it to `notula-<tag>-arm64-v8a.apk` after optional signing.
+Build output APK: `app/build/outputs/apk/release/app-release.apk` when signed by `keystore.properties`, otherwise `app-release-unsigned.apk`; CI tags rename it to `notula-<tag>-arm64-v8a.apk` after signing (required on release tags).
 
 ## Structure
 
@@ -170,7 +170,7 @@ If Notula helps you — following conversations, calls, classes, or videos throu
 - ONNX Runtime — MIT.
 - Google ML Kit — Google Terms of Service.
 - TensorFlow Lite / LiteRT (YAMNet sound detection) — Apache-2.0.
-- AndroidX / Jetpack Compose, Kotlin, OkHttp, Apache Commons Compress, Material Icons — Apache-2.0.
+- AndroidX / Jetpack Compose, Kotlin, OkHttp, Apache Commons Compress, Google Guava, Material Icons — Apache-2.0.
 - AudioSet labels — CC BY 4.0 (dataset) / CC BY-SA 4.0 (ontology and Indonesian translation).
 - Downloadable models — Whisper (MIT), Qwen3-ASR, 3D-Speaker CAM++, VoxLock, DPDFNet (Apache-2.0), GTCRN (MIT).
 - Google Fonts fonts — SIL Open Font License 1.1.
