@@ -291,7 +291,7 @@ Ombak, deburan
 Uap
 Berdeguk
 Api
-Kresek
+Gemeretak api
 Kendaraan
 Perahu, Kendaraan air
 Perahu layar, kapal layar
@@ -384,7 +384,7 @@ Alarm
 Telepon
 Bel telepon berbunyi
 Nada dering
-Panggilan telepon, DTMF
+Menekan nomor telepon, DTMF
 Nada panggil
 Sinyal sibuk
 Jam alarm
@@ -471,7 +471,7 @@ Mengikis
 Gosok
 Gulung
 Menghancurkan
-Remuk, berkerut
+Meremas, gemeresik
 Merobek
 Bunyi bip
 Ping

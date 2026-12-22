@@ -385,12 +385,15 @@ object Translator {
         // Cek ketersediaan model dulu: jangan menunggu 20 dtk per ucapan
         // pada jaringan seluler saat model belum terunduh.
         val remote = RemoteModelManager.getInstance()
-        val targetDownloaded = runCatching {
-            remote.isModelDownloaded(TranslateRemoteModel.Builder(target).build()).await()
-        }.getOrNull() == true
-        val sourceDownloaded = runCatching {
-            remote.isModelDownloaded(TranslateRemoteModel.Builder(source).build()).await()
-        }.getOrNull() == true
+        suspend fun isModelDownloaded(lang: String): Boolean = try {
+            remote.isModelDownloaded(TranslateRemoteModel.Builder(lang).build()).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        }
+        val targetDownloaded = isModelDownloaded(target)
+        val sourceDownloaded = isModelDownloaded(source)
         // Unduhan model sumber maupun tujuan tidak boleh terjadi di jaringan
         // berbayar (metered) walau model tujuan sudah ada.
         if ((!targetDownloaded || !sourceDownloaded) && !hasUnmeteredNetwork()) return null

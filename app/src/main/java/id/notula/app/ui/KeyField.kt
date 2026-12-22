@@ -114,14 +114,36 @@ fun rebindApiKeyDraftEpoch(engine: Engine) {
     }
 }
 
+/** Selesaikan draf yang baru tersimpan secara atomik terhadap onValueChange. */
+private fun clearPendingIfSaved(
+    engine: Engine,
+    raw: String,
+    epoch: Long,
+    editGen: Long,
+    expectedText: String? = null
+): Boolean = synchronized(stateLock(engine)) {
+    val pending = KEY_PENDING_DRAFTS[engine] ?: return false
+    if (pending.raw != raw || pending.editGen != editGen ||
+        pending.clearEpoch != epoch
+    ) return false
+    if (clearEpoch(engine).get() != epoch || userEdits(engine).get() != editGen) {
+        return false
+    }
+    if (expectedText != null && expectedText != raw) return false
+    KEY_PENDING_DRAFTS.remove(engine, pending)
+    dirtyFlag(engine).set(false)
+    true
+}
+
 /** Batalkan commit key yang sedang antre karena origin server akan berubah. */
 fun markOriginChangeInFlight(engine: Engine) {
-    clearEpoch(engine).incrementAndGet()
+    synchronized(stateLock(engine)) {
+        clearEpoch(engine).incrementAndGet()
+    }
 }
 
 /** Batalkan tulisan antre milik engine dan kosongkan field (dipanggil di Main). */
 fun clearApiKeyDraftSync(engine: Engine) {
-    clearEpoch(engine).incrementAndGet()
     val seq = KEY_COMMIT_SEQS.computeIfAbsent(engine) {
         java.util.concurrent.atomic.AtomicLong(0)
     }.incrementAndGet()
@@ -131,6 +153,7 @@ fun clearApiKeyDraftSync(engine: Engine) {
     // Programatik: bukan suntingan pengguna, jadi jangan pernah memicu
     // commit("") tertunda dari blur/lifecycle/debounce.
     synchronized(stateLock(engine)) {
+        clearEpoch(engine).incrementAndGet()
         dirtyFlag(engine).set(false)
         KEY_PENDING_DRAFTS.remove(engine)
         KEY_LIVE_STATES[engine]?.second?.value = ""
@@ -142,8 +165,12 @@ fun clearApiKeyDraftSync(engine: Engine) {
  * membuka request, agar key baru tidak tertinggal debounce 500 ms.
  */
 suspend fun flushApiKey(engine: Engine): Boolean {
-    val epochNow = clearEpoch(engine).get()
-    val pendingNow = KEY_PENDING_DRAFTS[engine]?.takeIf { it.clearEpoch == epochNow }
+    val (epochNow, pendingNow) = synchronized(stateLock(engine)) {
+        clearEpoch(engine).get() to KEY_PENDING_DRAFTS[engine]
+    }
+    // Draf sudah diinvalidasi (origin berubah) tapi belum dibersihkan: jangan
+    // fallback ke teks live lama dan jangan simpan ke origin baru.
+    if (pendingNow != null && pendingNow.clearEpoch != epochNow) return true
     val liveState = KEY_LIVE_STATES[engine]?.second
     val raw = pendingNow?.raw ?: liveState?.value ?: return true
     val editGen = pendingNow?.editGen ?: userEdits(engine).get()
@@ -161,7 +188,8 @@ suspend fun flushApiKey(engine: Engine): Boolean {
     try {
     return mutex.withLock {
         if (seq <= committed.get()) return@withLock true
-        if (!dirty.get() || clearEpoch(engine).get() != epoch) {
+        if (clearEpoch(engine).get() != epoch) return@withLock true
+        if (!dirty.get()) {
             committed.updateAndGet { maxOf(it, seq) }
             return@withLock true
         }
@@ -173,16 +201,7 @@ suspend fun flushApiKey(engine: Engine): Boolean {
             raw.trim() == History.prefs.prefs.keyOf(engine)
         ) {
             committed.updateAndGet { maxOf(it, seq) }
-            val pending = KEY_PENDING_DRAFTS[engine]?.takeIf {
-                it.raw == raw && it.editGen == editGen && it.clearEpoch == epoch
-            }
-            val removedPending = pending != null &&
-                KEY_PENDING_DRAFTS.remove(engine, pending)
-            if (clearEpoch(engine).get() == epoch &&
-                removedPending && userEdits(engine).get() == editGen
-            ) {
-                dirty.set(false)
-            }
+            clearPendingIfSaved(engine, raw, epoch, editGen)
             true
         } else {
             val result = History.prefs.setKey(engine, raw, keyEpoch)
@@ -192,16 +211,7 @@ suspend fun flushApiKey(engine: Engine): Boolean {
                     // Tulis kosong milik field ini menaikkan epoch; majukan
                     // editKeyEpoch agar ketikan baru selama IO tidak basi.
                     editKeyEpoch(engine).compareAndSet(keyEpoch, result.epoch)
-                    val pending = KEY_PENDING_DRAFTS[engine]?.takeIf {
-                it.raw == raw && it.editGen == editGen && it.clearEpoch == epoch
-            }
-                    val removedPending = pending != null &&
-                        KEY_PENDING_DRAFTS.remove(engine, pending)
-                    if (clearEpoch(engine).get() == epoch &&
-                        removedPending && userEdits(engine).get() == editGen
-                    ) {
-                        dirty.set(false)
-                    }
+                    clearPendingIfSaved(engine, raw, epoch, editGen)
                     true
                 }
                 PrefsStore.SetKeyStatus.STALE_EPOCH -> {
@@ -235,7 +245,11 @@ fun ApiKeyField(
     // untuk engine lama harus commit nilai milik engine lama — BUKAN nilai
     // engine baru (mencegah kunci API terhapus/tercampur antar-provider).
     val textState = remember(engine) {
-        mutableStateOf(KEY_PENDING_DRAFTS[engine]?.raw ?: prefs.keyOf(engine))
+        val initial = synchronized(stateLock(engine)) {
+            val epoch = clearEpoch(engine).get()
+            KEY_PENDING_DRAFTS[engine]?.takeIf { it.clearEpoch == epoch }?.raw
+        }
+        mutableStateOf(initial ?: prefs.keyOf(engine))
     }
     var visible by remember(engine) { mutableStateOf(false) }
     var focused by remember(engine) { mutableStateOf(false) }
@@ -262,11 +276,19 @@ fun ApiKeyField(
     fun commit(raw: String = textState.value) {
         val target = engine
         val dirty = dirtyFlag(target)
-        // Hanya suntingan pengguna yang boleh ditulis; state yang dibersihkan
-        // secara programatik tidak boleh menulis string kosong.
-        if (!dirty.get()) return
-        val epoch = clearEpoch(target).get()
-        val editGen = userEdits(target).get()
+        val snap = synchronized(stateLock(target)) {
+            val gen = userEdits(target).get()
+            val epoch = clearEpoch(target).get()
+            val pending = KEY_PENDING_DRAFTS[target]
+            if (!dirty.get() || pending == null || pending.raw != raw ||
+                pending.editGen != gen || pending.clearEpoch != epoch
+            ) null else Triple(epoch, gen, pending)
+        }
+        // Hanya suntingan pengguna yang valid untuk epoch saat ini yang boleh
+        // ditulis; draf yang sudah diinvalidasi tidak boleh dikirim.
+        if (snap == null) return
+        val epoch = snap.first
+        val editGen = snap.second
         // Jangan ada fast-path tanpa menaikkan seq: revert A → B → A harus
         // membatalkan penulisan B yang masih antre.
         val seq = commitSeq.incrementAndGet()
@@ -289,16 +311,7 @@ fun ApiKeyField(
                     raw.trim() == History.prefs.prefs.keyOf(target)
                 ) {
                     committedSeq.updateAndGet { maxOf(it, seq) }
-                    val pending = KEY_PENDING_DRAFTS[target]?.takeIf {
-                it.raw == raw && it.editGen == editGen && it.clearEpoch == epoch
-            }
-                    val removedPending = pending != null &&
-                        KEY_PENDING_DRAFTS.remove(target, pending)
-                    if (textState.value == raw && clearEpoch(target).get() == epoch &&
-                        removedPending && userEdits(target).get() == editGen
-                    ) {
-                        dirty.set(false)
-                    }
+                    clearPendingIfSaved(target, raw, epoch, editGen, textState.value)
                     return@withLock
                 }
                 var showError = false
@@ -307,16 +320,7 @@ fun ApiKeyField(
                     PrefsStore.SetKeyStatus.SAVED -> {
                         committedSeq.updateAndGet { maxOf(it, seq) }
                         editKeyEpoch(target).compareAndSet(keyEpoch, result.epoch)
-                        val pending = KEY_PENDING_DRAFTS[target]?.takeIf {
-                it.raw == raw && it.editGen == editGen && it.clearEpoch == epoch
-            }
-                        val removedPending = pending != null &&
-                            KEY_PENDING_DRAFTS.remove(target, pending)
-                        if (textState.value == raw && clearEpoch(target).get() == epoch &&
-                            removedPending && userEdits(target).get() == editGen
-                        ) {
-                            dirty.set(false)
-                        }
+                        clearPendingIfSaved(target, raw, epoch, editGen, textState.value)
                     }
                     PrefsStore.SetKeyStatus.STALE_EPOCH -> {
                         // Konteks berubah (origin/kunci dipulihkan): biarkan
@@ -369,22 +373,27 @@ fun ApiKeyField(
             synchronized(stateLock(engine)) {
                 val epochBefore = clearEpoch(engine).get()
                 val pendingDraft = KEY_PENDING_DRAFTS[engine]
-                if (pendingDraft != null && clearEpoch(engine).get() == epochBefore) {
+                if (pendingDraft != null && pendingDraft.clearEpoch == epochBefore) {
                     // Draf yang gagal/tertunda tetap dipertahankan saat field
                     // di-scroll keluar lalu masuk kembali.
                     dirtyFlag(engine).set(true)
                     textState.value = pendingDraft.raw
                     return@withLock
                 }
-            }
-            val stored = History.prefs.prefs.keyOf(engine)
-            val hadDirty = dirtyFlag(engine).get()
-            val behind = commitSeq.get() > committedSeq.get()
-            if (hadDirty || behind || textState.value.trim() != stored) {
-                dirtyFlag(engine).set(false)
-                committedSeq.updateAndGet { maxOf(it, commitSeq.get()) }
-                textState.value = stored
-                editKeyEpoch(engine).set(History.prefs.keyWriteEpoch(engine))
+                if (pendingDraft != null && pendingDraft.clearEpoch != epochBefore) {
+                    // Draf sudah diinvalidasi perubahan origin: buang agar tidak
+                    // hidup kembali saat rebind/remount berikutnya.
+                    KEY_PENDING_DRAFTS.remove(engine, pendingDraft)
+                }
+                val stored = History.prefs.prefs.keyOf(engine)
+                val hadDirty = dirtyFlag(engine).get()
+                val behind = commitSeq.get() > committedSeq.get()
+                if (hadDirty || behind || textState.value.trim() != stored) {
+                    dirtyFlag(engine).set(false)
+                    committedSeq.updateAndGet { maxOf(it, commitSeq.get()) }
+                    textState.value = stored
+                    editKeyEpoch(engine).set(History.prefs.keyWriteEpoch(engine))
+                }
             }
         }
     }

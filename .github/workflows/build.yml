@@ -58,6 +58,8 @@ jobs:
           keyPassword=ci-ephemeral-pass
           PROPS
           ./gradlew -Pplay=true :app:assembleRelease
+          # Jangan biarkan APK Play (ephemeral) tercampur dengan APK publik.
+          rm -rf app/build/outputs/apk/release
 
       - name: Build public APK
         run: ./gradlew :app:assembleRelease -Pabi=arm64-v8a

@@ -515,6 +515,7 @@ fun SettingsScreen(
                                     // Snapshot SEBELUM clearFocus memicu sinkronisasi/
                                     // commit Base URL yang bisa menimpa draf.
                                     val draftAtTap = customUrlDraft
+                                    val editGenAtTap = apiKeyEditGeneration(Engine.CUSTOM)
                                     // Cegah onFocusChanged memicu commit paralel yang
                                     // bisa membuat flush key membaca state lama.
                                     suppressUrlCommit = true
@@ -527,7 +528,7 @@ fun SettingsScreen(
                                         var clearedKey = false
                                         if (engine == Engine.CUSTOM) {
                                             val (ok, cleared, keyOk) =
-                                                applyCustomBaseUrlNow(draftAtTap)
+                                                applyCustomBaseUrlNow(draftAtTap, editGenAtTap)
                                             if (!ok) {
                                                 Toast.makeText(
                                                     appCtx, UiText.saveModelFailed,
