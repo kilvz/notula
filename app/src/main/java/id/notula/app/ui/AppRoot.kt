@@ -136,6 +136,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     var pendingStart by rememberSaveable { mutableStateOf(false) }
     var pendingOverlayAutoStart by rememberSaveable { mutableStateOf(false) }
     var starting by remember { mutableStateOf(false) }
+    var startNote by remember { mutableStateOf<String?>(null) }
     var lastStartAttempt by remember { mutableStateOf(0L) }
     // Setelah service meninggalkan IDLE, status STARTING/RUNNING sudah tampil.
     LaunchedEffect(status) {
@@ -614,6 +615,22 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                     toAsk += Manifest.permission.POST_NOTIFICATIONS
                 }
                 if (toAsk.isEmpty()) {
+                    // Sesi lama masih membersihkan model native (mis. setelah
+                    // panggilan telepon): tunggu di sini, jangan tampilkan error.
+                    var waited = 0L
+                    if (id.notula.app.service.CaptureService.isNativeCleanupActive()) {
+                        startNote = UiText.waitPreviousModel
+                    }
+                    while (id.notula.app.service.CaptureService.isNativeCleanupActive()) {
+                        if (waited >= 20_000L) {
+                            startNote = null
+                            toast(UiText.modelReleasing)
+                            return@launch
+                        }
+                        delay(50)
+                        waited += 50
+                    }
+                    startNote = null
                     FileJob.clear()
                     handedOff = launchCapture()
                 } else {
@@ -622,6 +639,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                         .onFailure { toast(it.message ?: UiText.permissionRequestFailed) }
                 }
             } finally {
+                startNote = null
                 if (handedOff) {
                     // Jangan hilangkan pesan "memulai…" sebelum status service
                     // tiba; timeout mencegah tombol terkunci bila service gagal.
@@ -905,6 +923,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                     TAB_LIVE -> LiveScreen(
                         prefs = prefs,
                         starting = starting,
+                        startingText = startNote ?: "",
                         onStart = { start() },
                         onStop = { CaptureService.stop(ctx) },
                         onOpenSettings = { tab = TAB_SETTINGS },

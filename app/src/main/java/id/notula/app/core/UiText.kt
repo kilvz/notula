@@ -670,6 +670,14 @@ object UiText {
         "Previous model is still being released — try again in a moment.",
         "Model sebelumnya masih dibersihkan — coba lagi sebentar."
     )
+    val waitPreviousModel: String get() = t(
+        "Finishing the previous session before starting…",
+        "Menyelesaikan sesi sebelumnya sebelum mulai…"
+    )
+    val micInterrupted: String get() = t(
+        "Microphone interrupted (for example by a phone call) — recording stopped.",
+        "Mikrofon terganggu (misalnya panggilan telepon) — rekaman dihentikan."
+    )
     val storageAccessNeeded: String get() = t(
         "Allow All files access so models in /sdcard/Notula/models can be read.",
         "Izinkan Akses semua file agar model di /sdcard/Notula/models bisa dibaca."

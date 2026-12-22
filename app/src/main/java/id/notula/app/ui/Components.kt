@@ -292,6 +292,7 @@ fun RecordButton(
     busy: Boolean = false,
     stopping: Boolean = false,
     starting: Boolean = false,
+    startingLabel: String = UiText.preparingSession,
     onClick: () -> Unit
 ) {
     val source = remember { MutableInteractionSource() }
@@ -327,7 +328,7 @@ fun RecordButton(
             .padding(5.dp)
             .semantics {
                 if (stopping) contentDescription = UiText.stopping
-                else if (starting) contentDescription = UiText.preparingSession
+                else if (starting) contentDescription = startingLabel
                 else if (busy) contentDescription = UiText.busy
             }
             .clickable(

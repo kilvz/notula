@@ -101,6 +101,7 @@ class CaptureService : Service() {
         private const val TAG = "CaptureService"
         /** Jumlah teardown native (join worker + close handle) yang masih berjalan. */
         private val nativeCleanupCount = AtomicInteger(0)
+        fun isNativeCleanupActive(): Boolean = nativeCleanupActive()
         private fun nativeCleanupActive(): Boolean = nativeCleanupCount.get() > 0
         private fun beginNativeCleanup() { nativeCleanupCount.incrementAndGet() }
         private fun endNativeCleanup() { nativeCleanupCount.decrementAndGet() }
@@ -945,8 +946,12 @@ class CaptureService : Service() {
                     }
                 } catch (t: Throwable) {
                     if (running && activeToken == token) {
-                        SessionBus.fail(t.message ?: UiText.micFailed, token = token)
-                        shutdown(t.message ?: UiText.micFailed, token)
+                        val msg = t.message ?: UiText.micFailed
+                        SessionBus.fail(msg, token = token)
+                        // Jangan panggil shutdown() dari job anak pipeline:
+                        // pipelineJob menunggu job ini selesai, sedangkan
+                        // shutdown() menunggu pipeline -> deadlock/timeout.
+                        scope.launch { shutdown(msg, token) }
                     }
                 }
             }
@@ -981,8 +986,9 @@ class CaptureService : Service() {
                     }
                 } catch (t: Throwable) {
                     if (running && activeToken == token) {
-                        SessionBus.fail(t.message ?: UiText.appAudioCaptureFailed, token = token)
-                        shutdown(t.message ?: UiText.appAudioCaptureFailed, token)
+                        val msg = t.message ?: UiText.appAudioCaptureFailed
+                        SessionBus.fail(msg, token = token)
+                        scope.launch { shutdown(msg, token) }
                     }
                 }
             }
@@ -1080,6 +1086,34 @@ class CaptureService : Service() {
         val channels = if (stereo) 2 else 1
         val frame = 20 // ms
         val buffer = ShortArray(inputRate / 1000 * frame * channels)
+        val micSilenced = java.util.concurrent.atomic.AtomicBoolean(false)
+        val audioManager = getSystemService(android.media.AudioManager::class.java)
+        val recordingCallback: android.media.AudioManager.AudioRecordingCallback? =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && audioManager != null) {
+                object : android.media.AudioManager.AudioRecordingCallback() {
+                    override fun onRecordingConfigChanged(
+                        configs: MutableList<android.media.AudioRecordingConfiguration>
+                    ) {
+                        if (!running || activeToken != token) return
+                        val silenced = configs.any {
+                            it.clientAudioSessionId == record.audioSessionId &&
+                                it.isClientSilenced
+                        }
+                        if (silenced) {
+                            micSilenced.set(true)
+                            // Bangunkan read() yang sedang menunggu.
+                            runCatching { record.stop() }
+                        }
+                    }
+                }
+            } else null
+        if (recordingCallback != null) {
+            runCatching {
+                audioManager?.registerAudioRecordingCallback(
+                    recordingCallback, Handler(Looper.getMainLooper())
+                )
+            }
+        }
         try {
             synchronized(stateLock) {
                 if (!running || activeToken != token) return@withContext
@@ -1091,8 +1125,17 @@ class CaptureService : Service() {
                 }
             }
             var consecutiveReadErrors = 0
+            var zeroReadSince = 0L
             while (isActive && running && activeToken == token) {
-                val n = record.read(buffer, 0, buffer.size)
+                if (micSilenced.get()) throw IllegalStateException(UiText.micInterrupted)
+                val n = try {
+                    record.read(buffer, 0, buffer.size)
+                } catch (t: Throwable) {
+                    if (t is kotlinx.coroutines.CancellationException) throw t
+                    if (micSilenced.get()) throw IllegalStateException(UiText.micInterrupted)
+                    throw t
+                }
+                if (micSilenced.get()) throw IllegalStateException(UiText.micInterrupted)
                 if (n <= 0) {
                     if (n < 0) {
                         consecutiveReadErrors++
@@ -1100,14 +1143,25 @@ class CaptureService : Service() {
                             n == AudioRecord.ERROR_INVALID_OPERATION ||
                             consecutiveReadErrors >= 8
                         ) {
-                            throw IllegalStateException(UiText.recordReadFailed(n))
+                            runCatching {
+                                android.util.Log.w(TAG, "AudioRecord.read error $n")
+                            }
+                            throw IllegalStateException(UiText.micInterrupted)
                         }
                         delay(30)
                     } else {
+                        // Panggilan telepon/otoritas lain dapat membuat read()
+                        // mengembalikan 0 terus-menerus tanpa error.
+                        val now = SystemClock.elapsedRealtime()
+                        if (zeroReadSince == 0L) zeroReadSince = now
+                        else if (now - zeroReadSince >= 1_200L) {
+                            throw IllegalStateException(UiText.micInterrupted)
+                        }
                         delay(5)
                     }
                     continue
                 }
+                zeroReadSince = 0L
                 consecutiveReadErrors = 0
                 val snap = buffer.copyOf(n)
                 val pcmRaw = when {
@@ -1147,6 +1201,9 @@ class CaptureService : Service() {
                 }
             }
         } finally {
+            if (recordingCallback != null) {
+                runCatching { audioManager?.unregisterAudioRecordingCallback(recordingCallback) }
+            }
             runCatching { record.stop() }
             runCatching { record.release() }
             synchronized(records) { records.remove(record) }

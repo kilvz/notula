@@ -103,6 +103,7 @@ import id.notula.app.core.UiStrings
 fun LiveScreen(
     prefs: Prefs,
     starting: Boolean = false,
+    startingText: String = "",
     onStart: () -> Unit,
     onStop: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -138,6 +139,7 @@ fun LiveScreen(
     val recording = running && !fileBusy
     // Umpan balik instan sejak tombol ditekan, sebelum service/status tiba.
     val preparing = starting && !running && !stopping && !fileBusy
+    val preparingLabel = startingText.ifBlank { UiText.preparingSession }
     // Pemeriksaan model menyentuh penyimpanan (di varian Play: query SAF +
     // listFiles): jalankan di IO dan segarkan saat unduhan selesai / impor /
     // pilihan penyimpanan berubah, bukan cache remember yang basi.
@@ -595,7 +597,8 @@ fun LiveScreen(
                             recording = running,
                             busy = stopping || localBusy,
                             stopping = stopping,
-                            starting = preparing
+                            starting = preparing,
+                            startingLabel = preparingLabel
                         ) {
                             // Saat berhenti/tugas model aktif, tombol menunggu.
                             if (running) onStop()
@@ -611,7 +614,7 @@ fun LiveScreen(
                     interim.isNotBlank() -> interim
                     fileBusy -> UiText.transcribingFile(fileJob.done, fileJob.total)
                     stopping -> statusText.ifBlank { UiStrings.s367 }
-                    preparing -> UiText.preparingSession
+                    preparing -> preparingLabel
                     running && statusText.isNotBlank() -> statusText
                     running -> UiStrings.s169
                     else -> prefs.mode.tagline
