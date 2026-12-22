@@ -102,6 +102,7 @@ import id.notula.app.core.UiStrings
 @Composable
 fun LiveScreen(
     prefs: Prefs,
+    starting: Boolean = false,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -135,6 +136,8 @@ fun LiveScreen(
     val stopping = status == CaptureStatus.STOPPING
     val fileBusy = fileJob.active
     val recording = running && !fileBusy
+    // Umpan balik instan sejak tombol ditekan, sebelum service/status tiba.
+    val preparing = starting && !running && !stopping && !fileBusy
     // Pemeriksaan model menyentuh penyimpanan (di varian Play: query SAF +
     // listFiles): jalankan di IO dan segarkan saat unduhan selesai / impor /
     // pilihan penyimpanan berubah, bukan cache remember yang basi.
@@ -240,6 +243,7 @@ fun LiveScreen(
             }
             StatusPill(
                 text = when {
+                    preparing -> UiStrings.s173
                     fileBusy -> UiStrings.s168
                     status == CaptureStatus.RUNNING -> UiStrings.s177
                     status == CaptureStatus.STARTING -> UiStrings.s173
@@ -247,11 +251,12 @@ fun LiveScreen(
                     status == CaptureStatus.ERROR -> UiStrings.s084
                     else -> UiStrings.s278
                 },
-                active = recording,
+                active = recording || preparing,
                 tone = when {
                     fileBusy -> VioletSoft
                     status == CaptureStatus.ERROR -> Coral
-                    status == CaptureStatus.RUNNING || status == CaptureStatus.STARTING -> Mint
+                    preparing || status == CaptureStatus.RUNNING ||
+                        status == CaptureStatus.STARTING -> Mint
                     else -> TextMid
                 }
             )
@@ -261,7 +266,7 @@ fun LiveScreen(
         }
 
         // ---------------------------------------------------------- controls
-        val modeLocked = running || stopping || fileBusy || localCount > 0 ||
+        val modeLocked = running || stopping || fileBusy || preparing || localCount > 0 ||
             id.notula.app.core.SessionGuard.isBusy()
         Column(Modifier.padding(horizontal = 16.dp)) {
             Box(Modifier.alpha(if (modeLocked) 0.55f else 1f)) {
@@ -589,13 +594,12 @@ fun LiveScreen(
                         RecordButton(
                             recording = running,
                             busy = stopping || localBusy,
-                            stopping = stopping
+                            stopping = stopping,
+                            starting = preparing
                         ) {
                             // Saat berhenti/tugas model aktif, tombol menunggu.
                             if (running) onStop()
-                            else if (!stopping && !localBusy &&
-                                !id.notula.app.core.SessionGuard.isBusy()
-                            ) onStart()
+                            else if (!stopping && !localBusy && !preparing) onStart()
                         }
                     }
                 }
@@ -607,6 +611,7 @@ fun LiveScreen(
                     interim.isNotBlank() -> interim
                     fileBusy -> UiText.transcribingFile(fileJob.done, fileJob.total)
                     stopping -> statusText.ifBlank { UiStrings.s367 }
+                    preparing -> UiText.preparingSession
                     running && statusText.isNotBlank() -> statusText
                     running -> UiStrings.s169
                     else -> prefs.mode.tagline

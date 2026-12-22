@@ -1041,6 +1041,10 @@ object UiText {
         "Could not open system settings", "Tidak bisa membuka pengaturan sistem"
     )
     val preparingEngine: String get() = t("Preparing transcription engine…", "Menyiapkan mesin transkripsi…")
+    val preparingSession: String get() = t(
+        "Starting transcription…",
+        "Memulai transkripsi…"
+    )
 
     // ------------------------------------------------------------ noise reduction (experimental)
     val denoiseTitle: String get() = t("Noise reduction", "Kurangi derau")

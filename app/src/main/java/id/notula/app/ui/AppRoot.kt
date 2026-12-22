@@ -90,6 +90,7 @@ import id.notula.app.ui.theme.TextLow
 import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -136,6 +137,10 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     var pendingOverlayAutoStart by rememberSaveable { mutableStateOf(false) }
     var starting by remember { mutableStateOf(false) }
     var lastStartAttempt by remember { mutableStateOf(0L) }
+    // Setelah service meninggalkan IDLE, status STARTING/RUNNING sudah tampil.
+    LaunchedEffect(status) {
+        if (starting && status != CaptureStatus.IDLE) starting = false
+    }
     val overlayActive by OverlayState.active.collectAsStateWithLifecycle()
     var overlayPermitted by remember { mutableStateOf(Settings.canDrawOverlays(ctx)) }
     var permTick by remember { mutableStateOf(0) }
@@ -420,24 +425,26 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         }
     }
 
-    fun launchCapture() {
+    fun launchCapture(): Boolean {
         val needsDevice = prefs.mode != CaptureMode.MIC
         if (needsDevice) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 toast(UiStrings.s016)
-                return
+                return false
             }
             val mgr = ctx.getSystemService(MediaProjectionManager::class.java)
             if (mgr == null) {
                 toast(UiStrings.s222)
-                return
+                return false
             }
             runCatching { projectionLauncher.launch(mgr.createScreenCaptureIntent()) }
                 .onFailure { toast(UiText.cannotOpenCapturePermission(it.message)) }
+            return false
         } else {
-            CaptureService.start(ctx)
+            val result = CaptureService.start(ctx)
                 .onSuccess { startOverlayIfEnabled() }
                 .onFailure { toast(it.message ?: UiText.startFailed) }
+            return result.isSuccess
         }
     }
 
@@ -540,6 +547,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         }
         starting = true
         scope.launch {
+            var handedOff = false
             try {
                 // retryKeysIfNeeded menyentuh Keystore (IPC): lakukan di IO dan
                 // ambil snapshot SETELAH pemulihan agar kunci tidak terbaca basi.
@@ -607,14 +615,23 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 }
                 if (toAsk.isEmpty()) {
                     FileJob.clear()
-                    launchCapture()
+                    handedOff = launchCapture()
                 } else {
                     runCatching { permissionLauncher.launch(toAsk.toTypedArray()) }
                         .onSuccess { markPermRequested(toAsk) }
                         .onFailure { toast(it.message ?: UiText.permissionRequestFailed) }
                 }
             } finally {
-                starting = false
+                if (handedOff) {
+                    // Jangan hilangkan pesan "memulai…" sebelum status service
+                    // tiba; timeout mencegah tombol terkunci bila service gagal.
+                    scope.launch {
+                        delay(3500)
+                        if (starting) starting = false
+                    }
+                } else {
+                    starting = false
+                }
             }
         }
     }
@@ -887,6 +904,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 when (tab) {
                     TAB_LIVE -> LiveScreen(
                         prefs = prefs,
+                        starting = starting,
                         onStart = { start() },
                         onStop = { CaptureService.stop(ctx) },
                         onOpenSettings = { tab = TAB_SETTINGS },

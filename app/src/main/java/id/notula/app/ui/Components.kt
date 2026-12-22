@@ -291,6 +291,7 @@ fun RecordButton(
     recording: Boolean,
     busy: Boolean = false,
     stopping: Boolean = false,
+    starting: Boolean = false,
     onClick: () -> Unit
 ) {
     val source = remember { MutableInteractionSource() }
@@ -300,7 +301,7 @@ fun RecordButton(
         label = "press"
     )
     // Denyut hanya saat merekam/berhenti; saat idle tidak perlu 60 fps terus.
-    val glow = if (recording || busy || stopping) {
+    val glow = if (recording || busy || stopping || starting) {
         val transition = rememberInfiniteTransition(label = "glow")
         transition.animateFloat(
             initialValue = 0.35f,
@@ -309,7 +310,7 @@ fun RecordButton(
             label = "glow"
         ).value
     } else 0.35f
-    val ring = if (recording || stopping) Coral else Violet
+    val ring = if (recording || stopping) Coral else if (starting) Mint else Violet
     Box(
         Modifier
             .scale(scale)
@@ -318,7 +319,7 @@ fun RecordButton(
             .background(
                 Brush.linearGradient(
                     listOf(
-                        ring.copy(alpha = if (recording || busy || stopping) glow else 0.55f),
+                        ring.copy(alpha = if (recording || busy || stopping || starting) glow else 0.55f),
                         Mint.copy(alpha = 0.35f)
                     )
                 )
@@ -326,9 +327,13 @@ fun RecordButton(
             .padding(5.dp)
             .semantics {
                 if (stopping) contentDescription = UiText.stopping
+                else if (starting) contentDescription = UiText.preparingSession
                 else if (busy) contentDescription = UiText.busy
             }
-            .clickable(interactionSource = source, indication = null, enabled = !busy, role = Role.Button, onClick = onClick),
+            .clickable(
+                interactionSource = source, indication = null,
+                enabled = !busy && !starting, role = Role.Button, onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Box(
@@ -339,7 +344,7 @@ fun RecordButton(
                 .border(1.dp, ring.copy(alpha = 0.5f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            if (busy) {
+            if (busy || starting) {
                 androidx.compose.material3.CircularProgressIndicator(
                     modifier = Modifier.size(28.dp),
                     color = Coral,
@@ -348,7 +353,7 @@ fun RecordButton(
             } else {
                 Icon(
                     imageVector = if (recording || stopping) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                    contentDescription = if (stopping || busy) null
+                    contentDescription = if (stopping || busy || starting) null
                     else if (recording) UiStrings.s038 else UiStrings.s203,
                     tint = if (recording || stopping) Coral else TextHigh,
                     modifier = Modifier.size(36.dp)
