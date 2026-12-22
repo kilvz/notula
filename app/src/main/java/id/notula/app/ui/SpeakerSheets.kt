@@ -175,13 +175,9 @@ fun SpeakerRenameDialog(
                     val text = if (speakerModelInstalled == false) {
                         UiStrings.s259 + UiStrings.s340
                     } else if (hasLinkedProfile) {
-                        if (UiStrings.isEnglish)
-                            "No new voice sample is learned; lines linked to this speaker profile are renamed too."
-                        else "Tidak ada sampel suara baru yang dipelajari; baris yang tertaut ke profil pembicara ini ikut diganti namanya."
-                    } else if (UiStrings.isEnglish) {
-                        "This line's voice sample is too short to identify; only its text name changes."
+                        UiText.renameLinkedNote
                     } else {
-                        "Sampel suara baris ini terlalu pendek untuk dikenali; hanya nama teksnya yang berubah."
+                        UiText.renameShortSampleNote
                     }
                     Text(
                         text,
@@ -630,8 +626,7 @@ fun SpeakerSheet(
             title = { Text(UiStrings.s099) },
             text = {
                 Text(
-                    if (UiStrings.isEnglish) "Delete saved voice profile \"${p.name}\"?"
-                    else "Hapus profil suara \"${p.name}\"?"
+                    UiText.deleteVoiceProfileConfirm(p.name)
                 )
             },
             confirmButton = {

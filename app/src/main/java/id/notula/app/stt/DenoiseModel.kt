@@ -7,16 +7,21 @@ import id.notula.app.core.SessionGuard
 import id.notula.app.core.UiStrings
 import id.notula.app.core.UiText
 import id.notula.app.core.downloadModelPart
+import id.notula.app.service.DownloadService
 import id.notula.app.core.replaceModelFile
 import id.notula.app.util.Hash
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
@@ -148,7 +153,6 @@ object DenoiseModel {
         }
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _progress = MutableStateFlow(Progress())
     val progress: StateFlow<Progress> = _progress.asStateFlow()
     @Volatile private var job: Job? = null
@@ -214,36 +218,91 @@ object DenoiseModel {
     }
 
 
+    /** Event sesaat saat permintaan ditolak karena unduhan lain aktif. */
+    val busyEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    fun notifyBusy() {
+        busyEvents.tryEmit(UiText.downloadBusy)
+    }
+
+    fun reportStartFailure(modelId: String? = null) {
+        val sp = runCatching { spec(modelId) }.getOrNull()
+        if (_progress.value.active) return
+        _progress.value = Progress(
+            active = false,
+            modelId = sp?.id.orEmpty(),
+            total = sp?.totalBytes ?: 0L,
+            error = UiText.downloadStartFailed
+        )
+    }
+
     fun download(ctx: Context, modelId: String? = null) {
         val sp = spec(modelId)
-        val appCtx = ctx.applicationContext
-        synchronized(lock) {
-            val prev = job
-            if (prev?.isActive == true && _progress.value.active) return
-            if (SessionGuard.isBusy() && (prev == null || prev.isCompleted)) {
-                _progress.value = Progress(active = false, error = UiStrings.s366)
-                return
-            }
-            val gen = generation.incrementAndGet()
-            _progress.value = Progress(active = true, modelId = sp.id, total = sp.totalBytes)
-            job = scope.launch {
-                // Unduhan lama yang sedang dibatalkan harus benar-benar berhenti
-                // dulu (blocking I/O: hash/ekstrak) sebelum run baru menyentuh
-                // .part yang sama.
-                runCatching { prev?.join() }
-                if (gen != generation.get()) return@launch
-                if (!SessionGuard.tryEnterLocal()) {
-                    emit(gen, Progress(active = false, error = UiStrings.s366))
-                    return@launch
-                }
-                try {
-                    run(appCtx, sp, gen)
-                } finally {
-                    SessionGuard.exitLocal()
-                }
-            }
+        if (!DownloadService.startDenoise(ctx, sp.id)) {
+            reportStartFailure(sp.id)
         }
     }
+
+    /** Dijalankan DownloadService (foreground dataSync) agar tahan latar. */
+    suspend fun downloadNow(ctx: Context, modelId: String? = null): Boolean =
+        withContext(Dispatchers.IO) {
+            val sp = spec(modelId)
+            val appCtx = ctx.applicationContext
+            val prev: Job?
+            val gen: Int
+            synchronized(lock) {
+                prev = job
+                if (prev?.isActive == true && _progress.value.active) return@withContext false
+                if (SessionGuard.isBusy() && (prev == null || prev.isCompleted)) {
+                    _progress.value = Progress(
+                        active = false, modelId = sp.id,
+                        total = sp.totalBytes, error = UiStrings.s366
+                    )
+                    return@withContext false
+                }
+                gen = generation.incrementAndGet()
+                _progress.value = Progress(
+                    active = true, modelId = sp.id, total = sp.totalBytes
+                )
+            }
+            val done = java.util.concurrent.atomic.AtomicBoolean(false)
+            var childRef: Job? = null
+            try {
+                coroutineScope {
+                    val child = launch {
+                        try {
+                            if (prev != null && prev.isActive && prev !==
+                                currentCoroutineContext()[Job]
+                            ) {
+                                runCatching { prev.join() }
+                            }
+                            if (gen != generation.get()) return@launch
+                            if (!SessionGuard.tryEnterLocal()) {
+                                emit(gen, Progress(active = false, error = UiStrings.s366))
+                                return@launch
+                            }
+                            try {
+                                run(appCtx, sp, gen)
+                                done.set(_progress.value.done)
+                            } finally {
+                                SessionGuard.exitLocal()
+                            }
+                        } finally {
+                            synchronized(lock) {
+                                if (job === childRef) job = null
+                            }
+                        }
+                    }
+                    childRef = child
+                    synchronized(lock) { job = child }
+                    child.join()
+                }
+            } finally {
+                synchronized(lock) {
+                    if (job === childRef) job = null
+                }
+            }
+            done.get()
+        }
 
     fun cancel() {
         synchronized(lock) {

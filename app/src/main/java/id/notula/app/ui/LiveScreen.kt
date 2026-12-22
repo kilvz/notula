@@ -95,9 +95,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import id.notula.app.core.UiStrings
 
-/** Cache ikon aplikasi bersama antarbaris transkrip. */
-private val appIconCache = android.util.LruCache<String, ImageBitmap>(64)
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LiveScreen(
@@ -298,7 +295,7 @@ fun LiveScreen(
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 9.dp)
                 )
                 IconChip(
-                    text = if (prefs.language == "auto") (if (UiStrings.isEnglish) "Auto" else "Otomatis") else prefs.language.uppercase(),
+                    text = if (prefs.language == "auto") UiText.autoLanguage else prefs.language.uppercase(),
                     icon = Icons.Rounded.GraphicEq,
                     tone = Mint,
                     onClick = onOpenLanguage,
@@ -492,7 +489,7 @@ fun LiveScreen(
                             value = pkg?.let { p ->
                                 appIconCache.get(p) ?: withContext(Dispatchers.IO) {
                                     runCatching {
-                                        ctx.packageManager.getApplicationIcon(p).toImageBitmap()
+                                        ctx.packageManager.getApplicationIcon(p).toImageBitmap(96)
                                     }.getOrNull()?.also { appIconCache.put(p, it) }
                                 }
                             }
@@ -544,7 +541,7 @@ fun LiveScreen(
                 QuickAction("Aa", Icons.Rounded.TextFields, UiStrings.s082, onOpenFont)
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     if (fileBusy) {
-                        val cancelLabel = if (UiStrings.isEnglish) "Cancel transcription" else "Batalkan transkripsi"
+                        val cancelLabel = UiText.cancelTranscription
                         Box(
                             Modifier
                                 .size(96.dp)
@@ -771,9 +768,9 @@ private fun EmptyTranscript(
 
 fun languageLabel(code: String): String = when (code) {
     "auto" -> UiStrings.s212
-    "id" -> if (UiStrings.isEnglish) "Indonesian" else "Indonesia"
+    "id" -> UiText.languageIndonesian
     "en" -> UiStrings.s115
-    "ms" -> if (UiStrings.isEnglish) "Malay" else "Melayu"
+    "ms" -> UiText.languageMalay
     "ar" -> UiStrings.s012
     "zh" -> UiStrings.s163
     "ja" -> UiStrings.s131

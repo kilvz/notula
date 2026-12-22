@@ -260,16 +260,12 @@ private fun SessionDetail(
                         runCatching { clipboard.setText(AnnotatedString(text)) }
                             .onSuccess {
                                 if (Build.VERSION.SDK_INT < 33 || clipped) {
-                                    val msg = if (clipped) {
-                                        if (UiStrings.isEnglish) "Copied (truncated)" else "Disalin (dipotong)"
-                                    } else {
-                                        if (UiStrings.isEnglish) "Copied" else "Disalin"
-                                    }
+                                    val msg = if (clipped) UiText.copiedTruncated else UiText.copied
                                     Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
                                 }
                             }
                             .onFailure {
-                                Toast.makeText(ctx, if (UiStrings.isEnglish) "Copy failed" else "Gagal menyalin", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, UiText.copyFailed, Toast.LENGTH_SHORT).show()
                             }
                     }
                 }
@@ -292,7 +288,7 @@ private fun SessionDetail(
                                 if (truncated) {
                                     Toast.makeText(
                                         ctx,
-                                        if (UiStrings.isEnglish) "Shared (truncated)" else "Dibagikan (dipotong)",
+                                        UiText.sharedTruncated,
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
@@ -300,7 +296,7 @@ private fun SessionDetail(
                             .onFailure {
                                 Toast.makeText(
                                     ctx,
-                                    if (UiStrings.isEnglish) "Share failed" else "Gagal membagikan",
+                                    UiText.shareFailed,
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
@@ -314,6 +310,7 @@ private fun SessionDetail(
             LazyColumn(
                 Modifier
                     .fillMaxWidth()
+                    .weight(1f, fill = false)
                     .heightIn(max = 460.dp)
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -431,8 +428,7 @@ private fun SessionDetail(
             onDismissRequest = { confirmDelete = false },
             title = { Text(UiStrings.s099) },
             text = {
-                Text(if (UiStrings.isEnglish) "This saved session will be permanently deleted."
-                else "Sesi tersimpan ini akan dihapus permanen.")
+                Text(UiText.deleteSessionConfirm)
             },
             confirmButton = {
                 TextButton(onClick = {

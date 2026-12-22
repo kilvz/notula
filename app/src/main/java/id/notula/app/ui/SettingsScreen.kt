@@ -19,6 +19,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
@@ -259,20 +261,26 @@ fun SettingsScreen(
                         if (enginesExpanded) UiStrings.s272 else UiStrings.s180,
                         color = TextLow, fontSize = 11.sp
                     )
-                    Text(
-                        if (enginesExpanded) UiStrings.s316 else UiStrings.s091,
-                        color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
+                    Box(
+                        Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(9.dp))
-                            .clickable { enginesExpanded = !enginesExpanded }
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                    )
+                            .clickable(role = Role.Button) { enginesExpanded = !enginesExpanded }
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            if (enginesExpanded) UiStrings.s316 else UiStrings.s091,
+                            color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
                 Spacer(Modifier.height(6.dp))
                 val allEngines = Engine.entries.filter { it != Engine.QWEN }
                 val visibleEngines = if (enginesExpanded) allEngines else allEngines.filter { engine ->
                     engine == prefs.engine || (engine == Engine.LOCAL && prefs.engine == Engine.QWEN)
                 }
+                Column(Modifier.selectableGroup()) {
                 visibleEngines.forEach { engine ->
                     EngineRow(
                         engine = engine,
@@ -324,6 +332,7 @@ fun SettingsScreen(
                             }
                         }
                     )
+                }
                 }
             }
         }
@@ -437,9 +446,7 @@ fun SettingsScreen(
                                             if (!ok) {
                                                 Toast.makeText(
                                                     ctx,
-                                                    if (UiStrings.isEnglish)
-                                                        "Could not store API key securely — try again"
-                                                    else "Gagal menyimpan API key dengan aman — coba lagi",
+                                                    UiText.couldNotStoreApiKey,
                                                     Toast.LENGTH_LONG
                                                 ).show()
                                                 return@launch
@@ -581,7 +588,10 @@ fun SettingsScreen(
                 accent = Mint
             ) {
                 val langs = listOf("same" to UiStrings.s258, "id" to "Indonesia", "en" to "English", "ms" to "Melayu")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                FlowRow(
+                    modifier = Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
                     langs.forEach { (code, label) ->
                         val active = prefs.outputLanguage == code
                         Row(
@@ -629,21 +639,26 @@ fun SettingsScreen(
                         color = Amber, fontSize = 10.5.sp, lineHeight = 15.sp
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text(
-                        UiStrings.s216 + when (prefs.outputLanguage) {
-                            "en" -> "English"
-                            "ms" -> "Melayu"
-                            else -> "Indonesia"
-                        },
-                        color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
+                    Box(
+                        Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(9.dp))
                             .background(Mint.copy(alpha = 0.12f))
-                            .clickable {
+                            .clickable(role = Role.Button) {
                                 History.prefs.update { it.copy(language = prefs.outputLanguage) }
                             }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            UiStrings.s216 + when (prefs.outputLanguage) {
+                                "en" -> "English"
+                                "ms" -> "Melayu"
+                                else -> "Indonesia"
+                            },
+                            color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
                 if (prefs.outputLanguage != "same") {
                     Spacer(Modifier.height(8.dp))
@@ -737,9 +752,7 @@ fun SettingsScreen(
                 if (prefs.engine == Engine.ANDROID && prefs.mode != CaptureMode.MIC) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        if (UiStrings.isEnglish)
-                            "Android STT only supports Microphone mode; choose another engine for app audio."
-                        else "Android STT hanya mendukung mode Mikrofon; pilih mesin lain untuk audio aplikasi.",
+                        UiText.androidSttMicOnly,
                         color = Amber, fontSize = 10.5.sp
                     )
                 }
@@ -1428,10 +1441,9 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        UiStrings.s257,
-                        color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                        modifier = Modifier
+                    Box(
+                        Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(11.dp))
                             .background(Violet.copy(alpha = 0.14f))
                             .border(1.dp, Violet.copy(alpha = 0.4f), RoundedCornerShape(11.dp))
@@ -1455,29 +1467,37 @@ fun SettingsScreen(
                                     .onSuccess {
                                         Toast.makeText(
                                             ctx,
-                                            if (UiStrings.isEnglish) "Report copied" else "Laporan disalin",
+                                            UiText.reportCopied,
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     }
                                     .onFailure {
                                         Toast.makeText(
                                             ctx,
-                                            if (UiStrings.isEnglish) "Copy failed" else "Gagal menyalin",
+                                            UiText.copyFailed,
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     }
                             }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
-                    Text(
-                        UiStrings.s202,
-                        color = TextMid, fontSize = 12.sp,
-                        modifier = Modifier
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            UiStrings.s257,
+                            color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(11.dp))
                             .background(Surface2)
-                            .clickable { diagRev++ }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
+                            .clickable(role = Role.Button) { diagRev++ }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(UiStrings.s202, color = TextMid, fontSize = 12.sp)
+                    }
                 }
             }
         }
@@ -1545,31 +1565,41 @@ fun SettingsScreen(
                 )
                 }
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    UiStrings.s156,
-                    color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier
+                Box(
+                    Modifier
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(Violet.copy(alpha = 0.12f))
-                        .clickable { showLicenses = true }
-                        .padding(horizontal = 11.dp, vertical = 7.dp)
-                )
+                        .clickable(role = Role.Button) { showLicenses = true }
+                        .padding(horizontal = 11.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        UiStrings.s156,
+                        color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    UiStrings.s125,
-                    color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier
+                Box(
+                    Modifier
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(Violet.copy(alpha = 0.12f))
-                        .clickable {
+                        .clickable(role = Role.Button) {
                             if (id.notula.app.core.SessionGuard.isBusy()) {
                                 Toast.makeText(ctx, UiStrings.s106, Toast.LENGTH_SHORT).show()
                             } else {
                                 History.prefs.update { it.copy(onboardingDone = false) }
                             }
                         }
-                        .padding(horizontal = 11.dp, vertical = 7.dp)
-                )
+                        .padding(horizontal = 11.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        UiStrings.s125,
+                        color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium
+                    )
+                }
 
                 Spacer(Modifier.height(12.dp))
                 DividerLine()
@@ -1615,10 +1645,9 @@ fun SettingsScreen(
                             color = TextLow, fontSize = 10.5.sp
                         )
                     }
-                    Text(
-                        if (checking) UiStrings.s167 else UiStrings.s224,
-                        color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
+                    Box(
+                        Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(9.dp))
                             .background(Mint.copy(alpha = 0.10f))
                             .clickable(enabled = !checking, role = Role.Button) {
@@ -1629,9 +1658,7 @@ fun SettingsScreen(
                                     if (ver.isBlank() || ver == "—") {
                                         Toast.makeText(
                                             ctx,
-                                            if (UiStrings.isEnglish)
-                                                "Could not read app version"
-                                            else "Tidak bisa membaca versi aplikasi",
+                                            UiText.appVersionReadFailed,
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     } else {
@@ -1640,8 +1667,14 @@ fun SettingsScreen(
                                     }
                                 }
                             }
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
-                    )
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            if (checking) UiStrings.s167 else UiStrings.s224,
+                            color = Mint, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
                 update?.let { info ->
                     Spacer(Modifier.height(8.dp))
@@ -1785,11 +1818,7 @@ private fun customBaseUrlError(raw: String): String? {
     if (url.isEmpty()) return null
     val ok = id.notula.app.stt.Http.isAllowedBaseUrl(url)
     if (ok) return null
-    return if (UiStrings.isEnglish) {
-        "Use an https:// URL (http:// only for localhost / 127.0.0.1 / ::1)."
-    } else {
-        "Gunakan URL https:// (http:// hanya untuk localhost / 127.0.0.1 / ::1)."
-    }
+    return UiText.customUrlHttpsNote
 }
 
 /** Origin (scheme://host:port) atau null bila URL belum lengkap. */
@@ -1882,7 +1911,7 @@ private fun EngineRow(engine: Engine, prefs: Prefs, selected: Boolean, onSelect:
                 if (selected) Violet.copy(alpha = 0.45f) else Line.copy(alpha = 0.5f),
                 RoundedCornerShape(14.dp)
             )
-            .clickable { onSelect() }
+            .selectable(selected = selected, role = Role.RadioButton) { onSelect() }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1941,14 +1970,21 @@ private fun EngineRow(engine: Engine, prefs: Prefs, selected: Boolean, onSelect:
 
 @Composable
 private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Switch) { onChange(it) }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Column(Modifier.weight(1f)) {
             Text(title, color = TextHigh, fontSize = 12.5.sp)
             Text(subtitle, color = TextLow, fontSize = 10.5.sp)
         }
         Switch(
             checked = checked,
-            onCheckedChange = onChange,
+            onCheckedChange = null,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color(0xFF0B0B12),
                 checkedTrackColor = Violet,
@@ -1976,16 +2012,20 @@ private fun PermissionRow(title: String, granted: Boolean, onAction: () -> Unit)
         )
         Spacer(Modifier.width(8.dp))
         if (!granted) {
-            Text(
-                UiStrings.s188,
-                color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
+            Box(
+                Modifier
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Violet.copy(alpha = 0.14f))
                     .clickable(role = Role.Button) { onAction() }
-                    .padding(horizontal = 9.dp, vertical = 5.dp)
-            )
+                    .padding(horizontal = 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    UiStrings.s188,
+                    color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 }

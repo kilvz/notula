@@ -342,7 +342,5 @@ object LocalAutoTuner {
             }
         }
 
-    private fun seconds(ms: Long): String =
-        if (UiStrings.isEnglish) String.format(Locale.US, "%.1f s", ms / 1000f)
-        else String.format(Locale.US, "%.1f dtk", ms / 1000f)
+    private fun seconds(ms: Long): String = UiText.elapsedSeconds(ms)
 }

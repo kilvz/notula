@@ -5,7 +5,7 @@ import id.notula.app.core.History
 import id.notula.app.core.LocalModels
 import id.notula.app.core.MemoryGuard
 import id.notula.app.core.SessionGuard
-import id.notula.app.core.UiStrings
+import id.notula.app.core.UiText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -97,7 +97,7 @@ object LocalBench {
         // Benchmark memakai ModelPaths.openNativeModel() yang mendukung SAF.
         _state.value = BenchState(
             running = true,
-            current = if (UiStrings.isEnglish) "Preparing…" else "Menyiapkan…"
+            current = UiText.benchPreparing
         )
         job = scope.launch {
             try {
@@ -108,15 +108,13 @@ object LocalBench {
                 }
                 if (installed.isEmpty()) {
                     _state.value = BenchState(
-                        error = if (UiStrings.isEnglish)
-                            "No local model is downloaded yet."
-                        else "Belum ada model lokal yang terunduh."
+                        error = UiText.benchNoModel
                     )
                     return@launch
                 }
                 _state.value = BenchState(
                     running = true, total = installed.size,
-                    current = if (UiStrings.isEnglish) "Preparing…" else "Menyiapkan…"
+                    current = UiText.benchPreparing
                 )
                 val pcm = withContext(Dispatchers.IO) { sample(appCtx) }
                 val sampleSeconds = pcm.size / 16000f
@@ -221,9 +219,7 @@ object LocalBench {
 
                 if (results.isEmpty()) {
                     _state.value = BenchState(
-                        error = if (UiStrings.isEnglish)
-                            "No results. Try downloading the model again."
-                        else "Tidak ada hasil. Coba unduh ulang modelnya."
+                        error = UiText.benchNoResults
                     )
                     return@launch
                 }
@@ -252,7 +248,7 @@ object LocalBench {
                 _state.value = BenchState(
                     error = t.message ?: if (t is OutOfMemoryError) {
                         id.notula.app.core.UiText.modelTooBig
-                    } else if (UiStrings.isEnglish) "Detection failed" else "Deteksi gagal"
+                    } else UiText.benchDetectionFailed
                 )
             } finally {
                 // Lepas token dulu sebelum active=false (hindari false-busy).

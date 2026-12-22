@@ -106,9 +106,7 @@ object ModelManager {
         if (_progress.value.active) return
         _progress.value = Progress(
             active = false, modelId = id.orEmpty(),
-            error = if (UiStrings.isEnglish)
-                "Could not start background download — try again from the app"
-            else "Tidak bisa memulai unduhan latar — coba lagi dari aplikasi"
+            error = UiText.downloadStartFailed
         )
     }
 
@@ -117,9 +115,7 @@ object ModelManager {
         if (!DownloadService.startWhisper(ctx, id, manual)) {
             _progress.value = Progress(
                 active = false, modelId = id, manual = manual,
-                error = if (UiStrings.isEnglish)
-                    "Could not start background download — try again from the app"
-                else "Tidak bisa memulai unduhan latar — coba lagi dari aplikasi"
+                error = UiText.downloadStartFailed
             )
         }
     }

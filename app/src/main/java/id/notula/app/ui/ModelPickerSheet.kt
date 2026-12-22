@@ -106,9 +106,7 @@ fun ModelPickerSheet(
         val result = ModelCatalog.fetch(engine, apiKey, baseUrl)
         result.onSuccess { list ->
             if (list.isEmpty()) {
-                notice = if (UiStrings.isEnglish)
-                    "Provider returned no models — showing suggested names"
-                else "Penyedia tidak mengembalikan model — menampilkan nama saran"
+                notice = UiText.providerNoModels
                 models = ModelCatalog.fallback(engine).distinctBy { it.id }
             } else {
                 models = list.distinctBy { it.id }
@@ -259,20 +257,24 @@ fun ModelPickerSheet(
                 ),
                 trailingIcon = {
                     if (manual.isNotBlank()) {
-                        Text(
-                            UiStrings.s214,
-                            color = Mint,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
+                        Box(
+                            Modifier
                                 .heightIn(min = 48.dp)
                                 .widthIn(min = 48.dp)
                                 .clickable(role = Role.Button) {
                                     onSelect(manual.trim())
                                     onDismiss()
-                                }
-                                .padding(horizontal = 10.dp, vertical = 14.dp)
-                        )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                UiStrings.s214,
+                                color = Mint,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            )
+                        }
                     }
                 }
             )

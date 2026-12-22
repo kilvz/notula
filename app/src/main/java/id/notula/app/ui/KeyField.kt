@@ -2,6 +2,7 @@ package id.notula.app.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
@@ -19,6 +20,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -154,9 +156,7 @@ fun ApiKeyField(
                 if (!ok) withContext(Dispatchers.Main) {
                     Toast.makeText(
                         appCtx,
-                        if (UiStrings.isEnglish)
-                            "Could not store API key securely — try again"
-                        else "Gagal menyimpan API key dengan aman — coba lagi",
+                        UiText.couldNotStoreApiKey,
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -215,19 +215,23 @@ fun ApiKeyField(
             focusManager.clearFocus()
         }),
         trailingIcon = {
-            Text(
-                if (visible) UiText.apiKeyHide else UiText.apiKeyShow,
-                color = VioletSoft,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
+            Box(
+                Modifier
                     .heightIn(min = 48.dp)
                     .widthIn(min = 48.dp)
                     .clickable(role = androidx.compose.ui.semantics.Role.Button) {
                         visible = !visible
-                    }
-                    .padding(horizontal = 8.dp, vertical = 12.dp)
-            )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    if (visible) UiText.apiKeyHide else UiText.apiKeyShow,
+                    color = VioletSoft,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+            }
         },
         modifier = modifier.onFocusChanged {
             focused = it.isFocused

@@ -22,6 +22,13 @@ class VadSegmenter(
     private var len = 0
     private val ready = ArrayDeque<ShortArray>()
 
+    // Pre-roll ±160 ms: konsonan lemah sebelum energi melewati ambang ikut
+    // disertakan saat onset ucapan terdeteksi.
+    private val preRollCapacity = (rate * 160 / 1000).coerceAtLeast(1)
+    private val preRoll = ShortArray(preRollCapacity)
+    private var preRollPos = 0
+    private var preRollCount = 0
+
     private var noiseFloor = 0.006f
     // Rolling minimum RMS (~2.5 dtk) untuk menaikkan noiseFloor saat derau
     // latar berkelanjutan tetap voiced.
@@ -44,12 +51,41 @@ class VadSegmenter(
     /** Reset penuh (sesi baru): buffer, meter, dan noiseFloor. */
     fun reset() {
         resetSegment()
+        preRollPos = 0
+        preRollCount = 0
         noiseFloor = 0.006f
         ready.clear()
     }
 
+    private fun rememberPreRoll(chunk: ShortArray) {
+        for (v in chunk) {
+            preRoll[preRollPos] = v
+            preRollPos = (preRollPos + 1) % preRollCapacity
+            if (preRollCount < preRollCapacity) preRollCount++
+        }
+    }
+
+    private fun appendPreRoll() {
+        if (preRollCount <= 0) return
+        val start = (preRollPos - preRollCount + preRollCapacity) % preRollCapacity
+        val first = minOf(preRollCount, preRollCapacity - start)
+        val take = minOf(first + (preRollCount - first), capacity - len)
+        var n = minOf(first, take)
+        if (n > 0) {
+            System.arraycopy(preRoll, start, buf, len, n)
+            len += n
+        }
+        val remain = take - n
+        if (remain > 0) {
+            System.arraycopy(preRoll, 0, buf, len, remain)
+            len += remain
+        }
+    }
+
     private fun resetSegment() {
         len = 0
+        preRollPos = 0
+        preRollCount = 0
         silenceRunSamples = 0
         speechSamples = 0
         level = 0f
@@ -68,7 +104,7 @@ class VadSegmenter(
             val piece = if (i == 0 && take == chunk.size) chunk else chunk.copyOfRange(i, i + take)
             pushPiece(piece)?.let { ready.addLast(it) }
             i += take
-            if (len >= capacity) finish()?.let { ready.addLast(it) }
+            if (len >= capacity) finish(keepMeter = true)?.let { ready.addLast(it) }
         }
         return if (ready.isEmpty()) null else ready.removeFirst()
     }
@@ -100,7 +136,10 @@ class VadSegmenter(
                 noiseWindowMin = Float.MAX_VALUE
                 noiseWindowSamples = 0L
             }
-            if (speechSamples == 0L) len = 0
+            if (speechSamples == 0L) {
+                len = 0
+                appendPreRoll()
+            }
             append(chunk)
             silenceRunSamples = 0
             speechSamples += chunk.size
@@ -118,7 +157,8 @@ class VadSegmenter(
             }.coerceIn(0.0015f, 0.05f)
         }
 
-        if (len >= capacity) return finish()
+        if (speechSamples == 0L && !voiced) rememberPreRoll(chunk)
+        if (len >= capacity) return finish(keepMeter = true)
         return null
     }
 
@@ -156,10 +196,18 @@ class VadSegmenter(
         len += take
     }
 
-    private fun finish(): ShortArray? {
+    private fun finish(keepMeter: Boolean = false): ShortArray? {
         val hadSpeech = speechSamples >= minSpeechSamples
         val out = if (hadSpeech && len > 0) buf.copyOf(len) else null
+        val savedLevel = level
+        val savedInstant = instantLevel
         resetSegment()
+        if (keepMeter) {
+            // Pemotongan segmentasi paksa (batas panjang) bukan akhir ucapan:
+            // indikator level tidak boleh jatuh ke nol sesaat.
+            level = savedLevel
+            instantLevel = savedInstant
+        }
         return out
     }
 }

@@ -283,6 +283,8 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     LaunchedEffect(Unit) {
         launch { ModelManager.busyEvents.collect { toast(it) } }
         launch { QwenManager.busyEvents.collect { toast(it) } }
+        launch { id.notula.app.stt.DenoiseModel.busyEvents.collect { toast(it) } }
+        launch { id.notula.app.stt.SpeakerModel.busyEvents.collect { toast(it) } }
     }
 
     LaunchedEffect(prefs.onboardingDone) {
@@ -649,10 +651,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         }
         runCatching { importLauncher.launch(arrayOf("audio/*")) }
             .onFailure {
-                toast(
-                    if (UiStrings.isEnglish) "Can't open file picker: ${it.message}"
-                    else "Tidak bisa membuka pemilih berkas: ${it.message}"
-                )
+                toast(UiText.filePickerOpenFailed(it.message))
             }
     }
 
@@ -708,8 +707,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                             val free = runCatching { StatFs(dir.absolutePath).availableBytes }
                                 .getOrElse {
                                     error(
-                                        if (UiStrings.isEnglish) "Cannot check free storage"
-                                        else "Tidak bisa memeriksa ruang penyimpanan"
+                                        UiText.cannotCheckFreeStorage
                                     )
                                 }
                             val reserve = 64L * 1024L * 1024L
@@ -718,8 +716,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                                 (sourceSize > 0 && sourceSize > maxBytes)
                             ) {
                                 error(
-                                    if (UiStrings.isEnglish) "Not enough free storage for this model"
-                                    else "Ruang penyimpanan tidak cukup untuk model ini"
+                                    UiText.notEnoughStorageForModel
                                 )
                             }
                             val input = appCtx.contentResolver.openInputStream(uri)
@@ -744,8 +741,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                                 if (magic !in setOf("GGUF", "ggml", "lmgg", "ggjt", "tjgg",
                                         "ggmf", "fmgg")) {
                                     error(
-                                        if (UiStrings.isEnglish) "Not a GGML/GGUF model file"
-                                        else "Bukan berkas model GGML/GGUF"
+                                        UiText.notGgmlModel
                                     )
                                 }
                                 tmp.outputStream().use { out ->
@@ -764,10 +760,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                                         total += n
                                         if (total > maxBytes) {
                                             error(
-                                                if (UiStrings.isEnglish)
-                                                    "Model file is too large to import"
-                                                else
-                                                    "Berkas model terlalu besar untuk diimpor"
+                                                UiText.modelTooLargeImport
                                             )
                                         }
                                         out.write(buf, 0, n)
@@ -838,10 +831,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         }
         runCatching { modelImportLauncher.launch(arrayOf("*/*")) }
             .onFailure {
-                toast(
-                    if (UiStrings.isEnglish) "Can't open file picker: ${it.message}"
-                    else "Tidak bisa membuka pemilih berkas: ${it.message}"
-                )
+                toast(UiText.filePickerOpenFailed(it.message))
             }
     }
 

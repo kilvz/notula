@@ -16,8 +16,10 @@ import androidx.core.app.ServiceCompat
 import id.notula.app.MainActivity
 import id.notula.app.R
 import id.notula.app.core.AppCtx
+import id.notula.app.stt.DenoiseModel
 import id.notula.app.stt.ModelManager
 import id.notula.app.stt.QwenManager
+import id.notula.app.stt.SpeakerModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -49,6 +51,8 @@ class DownloadService : Service() {
         private const val EXTRA_MANUAL = "manual"
         private const val KIND_WHISPER = "whisper"
         private const val KIND_QWEN = "qwen"
+        private const val KIND_DENOISE = "denoise"
+        private const val KIND_SPEAKER = "speaker"
         private const val TAG = "DownloadService"
         /** Job unduhan terakhir (termasuk yang baru dibatalkan) untuk di-join
          *  sebelum unduhan baru masuk SessionGuard; mencegah busy palsu. */
@@ -79,6 +83,33 @@ class DownloadService : Service() {
                 else context.startService(i)
             }.isSuccess
         }
+
+        fun startDenoise(context: Context, modelId: String): Boolean {
+            val i = Intent(context, DownloadService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_KIND, KIND_DENOISE)
+                putExtra(EXTRA_ID, modelId)
+            }
+            return runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i)
+                else context.startService(i)
+            }.isSuccess
+        }
+
+        fun startSpeaker(context: Context): Boolean {
+            val i = Intent(context, DownloadService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_KIND, KIND_SPEAKER)
+            }
+            return runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i)
+                else context.startService(i)
+            }.isSuccess
+        }
+
+        private fun isKnownKind(kind: String?): Boolean =
+            kind == KIND_WHISPER || kind == KIND_QWEN ||
+                kind == KIND_DENOISE || kind == KIND_SPEAKER
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -116,6 +147,8 @@ class DownloadService : Service() {
             when (cancelKind) {
                 KIND_QWEN -> QwenManager.cancel()
                 KIND_WHISPER -> ModelManager.cancel()
+                KIND_DENOISE -> DenoiseModel.cancel()
+                KIND_SPEAKER -> SpeakerModel.cancel()
             }
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             getSystemService(NotificationManager::class.java)?.cancel(NOTIF_DONE_ID)
@@ -124,7 +157,7 @@ class DownloadService : Service() {
         }
         val reqKind = intent?.getStringExtra(EXTRA_KIND)
         val reqAction = intent?.action
-        if (reqAction != ACTION_START || (reqKind != KIND_WHISPER && reqKind != KIND_QWEN)) {
+        if (reqAction != ACTION_START || !isKnownKind(reqKind)) {
             // Intent tak dikenal tidak boleh mematikan unduhan yang sedang aktif.
             val wasActive = synchronized(stateLock) { latestStartId = startId; active }
             if (wasActive) {
@@ -183,8 +216,12 @@ class DownloadService : Service() {
         }
         if (rejected) {
             // Tolak unduhan kedua dan beri tahu UI manajer yang diminta.
-            if (reqKind == KIND_QWEN) QwenManager.notifyBusy()
-            else ModelManager.notifyBusy()
+            when (reqKind) {
+                KIND_QWEN -> QwenManager.notifyBusy()
+                KIND_WHISPER -> ModelManager.notifyBusy()
+                KIND_DENOISE -> DenoiseModel.notifyBusy()
+                KIND_SPEAKER -> SpeakerModel.notifyBusy()
+            }
             startForegroundCompat(busyNotif ?: initial)
             return START_NOT_STICKY
         }
@@ -197,8 +234,12 @@ class DownloadService : Service() {
                     activeKind = null
                 }
             }
-            if (kind == KIND_QWEN) QwenManager.reportStartFailure()
-            else ModelManager.reportStartFailure(activeModelId)
+            when (kind) {
+                KIND_QWEN -> QwenManager.reportStartFailure()
+                KIND_WHISPER -> ModelManager.reportStartFailure(activeModelId)
+                KIND_DENOISE -> DenoiseModel.reportStartFailure(activeModelId)
+                KIND_SPEAKER -> SpeakerModel.reportStartFailure()
+            }
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -222,28 +263,54 @@ class DownloadService : Service() {
                             active && generation == gen
                         }
                         if (!still) break
-                        val q = QwenManager.progress.value
-                        val m = ModelManager.progress.value
                         val running: Boolean
                         val fraction: Float
                         val downloaded: Long
                         val total: Long
-                        val current: String
-                        if (kind == KIND_QWEN) {
-                            running = q.active
-                            fraction = if (running) q.fraction else 0f
-                            downloaded = if (running) q.downloaded else 0L
-                            total = if (running) q.total else 0L
-                            current = if (running) q.currentFile else ""
-                        } else {
-                            running = m.active
-                            fraction = if (running) m.fraction else 0f
-                            downloaded = if (running) m.downloaded else 0L
-                            total = if (running) m.total else 0L
-                            current = ""
+                        var current: String
+                        when (kind) {
+                            KIND_QWEN -> {
+                                val q = QwenManager.progress.value
+                                running = q.active
+                                fraction = if (running) q.fraction else 0f
+                                downloaded = if (running) q.downloaded else 0L
+                                total = if (running) q.total else 0L
+                                current = if (running) q.currentFile else ""
+                            }
+                            KIND_DENOISE -> {
+                                val d = DenoiseModel.progress.value
+                                running = d.active
+                                fraction = if (running) d.fraction else 0f
+                                downloaded = if (running) d.downloaded else 0L
+                                total = if (running) d.total else 0L
+                                current = ""
+                            }
+                            KIND_SPEAKER -> {
+                                val sp = SpeakerModel.progress.value
+                                running = sp.active
+                                fraction = if (running) sp.fraction else 0f
+                                downloaded = if (running) sp.downloaded else 0L
+                                total = if (running) sp.total else 0L
+                                current = ""
+                            }
+                            else -> {
+                                val m = ModelManager.progress.value
+                                running = m.active
+                                fraction = if (running) m.fraction else 0f
+                                downloaded = if (running) m.downloaded else 0L
+                                total = if (running) m.total else 0L
+                                current = ""
+                            }
                         }
                         val label = if (current.isNotBlank()) current
-                        else if (kind == KIND_QWEN) "Qwen3-ASR" else activeModelId
+                        else when (kind) {
+                            KIND_QWEN -> "Qwen3-ASR"
+                            KIND_DENOISE -> runCatching {
+                                DenoiseModel.spec(activeModelId).label
+                            }.getOrDefault(activeModelId)
+                            KIND_SPEAKER -> UiText.speakerEmbedding
+                            else -> activeModelId
+                        }
                         val text = if (total > 0)
                             "${downloaded / 1024 / 1024} / ${total / 1024 / 1024} MB · $label"
                         else label
@@ -253,8 +320,16 @@ class DownloadService : Service() {
                 }
 
                 val ok = try {
-                    if (kind == KIND_QWEN) QwenManager.downloadNow(this@DownloadService)
-                    else ModelManager.downloadNow(this@DownloadService, activeModelId, manual = manual)
+                    when (kind) {
+                        KIND_QWEN -> QwenManager.downloadNow(this@DownloadService)
+                        KIND_DENOISE -> DenoiseModel.downloadNow(
+                            this@DownloadService, activeModelId
+                        )
+                        KIND_SPEAKER -> SpeakerModel.downloadNow(this@DownloadService)
+                        else -> ModelManager.downloadNow(
+                            this@DownloadService, activeModelId, manual = manual
+                        )
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
@@ -277,8 +352,12 @@ class DownloadService : Service() {
                         doneFraction = 1f
                         doneText = UiText.downloadDone
                     } else {
-                        val err = if (kind == KIND_QWEN) QwenManager.progress.value.error
-                        else ModelManager.progress.value.error
+                        val err = when (kind) {
+                            KIND_QWEN -> QwenManager.progress.value.error
+                            KIND_DENOISE -> DenoiseModel.progress.value.error
+                            KIND_SPEAKER -> SpeakerModel.progress.value.error
+                            else -> ModelManager.progress.value.error
+                        }
                         doneText = err ?: UiText.downloadFailedTap
                     }
                 }
@@ -329,6 +408,8 @@ class DownloadService : Service() {
         when (cancelKind) {
             KIND_QWEN -> QwenManager.cancel()
             KIND_WHISPER -> ModelManager.cancel()
+            KIND_DENOISE -> DenoiseModel.cancel()
+            KIND_SPEAKER -> SpeakerModel.cancel()
         }
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
@@ -432,6 +513,8 @@ class DownloadService : Service() {
             when (cancelKind) {
                 KIND_QWEN -> QwenManager.cancel()
                 KIND_WHISPER -> ModelManager.cancel()
+                KIND_DENOISE -> DenoiseModel.cancel()
+                KIND_SPEAKER -> SpeakerModel.cancel()
             }
         }
         oldJob?.cancel()

@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -208,30 +210,20 @@ fun OnboardingWizard(
             Text(UiStrings.s266, color = VioletSoft, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
             if (step < total - 1) {
-                Text(
-                    UiStrings.s155,
-                    color = TextLow,
-                    fontSize = 12.sp,
-                    modifier = Modifier
+                Box(
+                    Modifier
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(9.dp))
-                        .clickable(role = Role.Button) {
-                            if (!finishing) {
-                                finishing = true
-                                try {
-                                    History.prefs.update {
-                                        it.copy(
-                                            onboardingDone = true,
-                                            translateTo = translateToFor(it.outputLanguage)
-                                        )
-                                    }
-                                } finally {
-                                    finishing = false
-                                }
-                            }
-                        }
-                        .padding(horizontal = 10.dp, vertical = 12.dp)
-                )
+                        .clickable(enabled = !finishing, role = Role.Button) { finish() }
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        UiStrings.s155,
+                        color = TextLow,
+                        fontSize = 12.sp
+                    )
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -292,26 +284,35 @@ fun OnboardingWizard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (step > 0) {
-                Text(
-                    UiStrings.s137,
-                    color = TextMid,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
+                Box(
+                    Modifier
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Surface2)
                         .border(1.dp, Line.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
-                        .clickable { step-- }
-                        .padding(horizontal = 18.dp, vertical = 13.dp)
-                )
+                        .clickable(role = Role.Button) { step-- }
+                        .padding(horizontal = 18.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        UiStrings.s137,
+                        color = TextMid,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
                 Spacer(Modifier.width(10.dp))
             }
             Box(
                 Modifier
                     .weight(1f)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Mint)
-                    .clickable(enabled = !(step == total - 1 && finishing)) {
+                    .clickable(
+                        enabled = !(step == total - 1 && finishing),
+                        role = Role.Button
+                    ) {
                         if (step == total - 1) finish() else step++
                     }
                     .padding(vertical = 15.dp),
@@ -426,19 +427,26 @@ private fun OutputLanguageStep(prefs: Prefs) {
                 color = Amber, fontSize = 11.sp, lineHeight = 16.sp
             )
             Spacer(Modifier.height(6.dp))
-            Text(
-                UiStrings.s216 + when (prefs.outputLanguage) {
-                    "en" -> "English"
-                    "ms" -> "Melayu"
-                    else -> "Indonesia"
-                },
-                color = Mint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
+            Box(
+                Modifier
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(9.dp))
                     .background(Mint.copy(alpha = 0.12f))
-                    .clickable { History.prefs.update { it.copy(language = prefs.outputLanguage) } }
-                    .padding(horizontal = 10.dp, vertical = 7.dp)
-            )
+                    .clickable(role = Role.Button) {
+                        History.prefs.update { it.copy(language = prefs.outputLanguage) }
+                    }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    UiStrings.s216 + when (prefs.outputLanguage) {
+                        "en" -> "English"
+                        "ms" -> "Melayu"
+                        else -> "Indonesia"
+                    },
+                    color = Mint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 }
@@ -447,31 +455,38 @@ private fun OutputLanguageStep(prefs: Prefs) {
 private fun EngineStep(prefs: Prefs) {
     SectionCard(title = UiStrings.s230, accent = Mint) {
         val engines = Engine.entries.filter { it != Engine.QWEN }
-        engines.forEach { engine ->
-            val active = prefs.engine == engine || (engine == Engine.LOCAL && prefs.engine == Engine.QWEN)
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (active) Mint.copy(alpha = 0.12f) else Surface2.copy(alpha = 0.55f))
-                    .border(
-                        1.dp,
-                        if (active) Mint.copy(alpha = 0.5f) else Line.copy(alpha = 0.6f),
-                        RoundedCornerShape(14.dp)
-                    )
-                    .clickable(enabled = !active) {
-                        History.prefs.update { it.copy(engine = engine) }
+        Column(Modifier.selectableGroup()) {
+            engines.forEach { engine ->
+                val active = prefs.engine == engine || (engine == Engine.LOCAL && prefs.engine == Engine.QWEN)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (active) Mint.copy(alpha = 0.12f) else Surface2.copy(alpha = 0.55f))
+                        .border(
+                            1.dp,
+                            if (active) Mint.copy(alpha = 0.5f) else Line.copy(alpha = 0.6f),
+                            RoundedCornerShape(14.dp)
+                        )
+                        .selectable(
+                            selected = active,
+                            enabled = !active,
+                            role = Role.RadioButton
+                        ) {
+                            History.prefs.update { it.copy(engine = engine) }
+                        }
+                        .padding(horizontal = 13.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(UiText.engineTitle(engine), color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(UiText.engineBlurb(engine), color = TextLow, fontSize = 11.sp)
                     }
-                    .padding(horizontal = 13.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(UiText.engineTitle(engine), color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text(UiText.engineBlurb(engine), color = TextLow, fontSize = 11.sp)
-                }
-                if (active) {
-                    Text(UiStrings.s074, color = Mint, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    if (active) {
+                        Text(UiStrings.s074, color = Mint, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -580,15 +595,20 @@ private fun SourceStep(prefs: Prefs, permTick: Int, onOpenApps: () -> Unit) {
                 color = TextLow, fontSize = 11.sp
             )
             Spacer(Modifier.height(6.dp))
-            Text(
-                UiStrings.s227,
-                color = Mint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
+            Box(
+                Modifier
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(9.dp))
                     .background(Mint.copy(alpha = 0.12f))
-                    .clickable { onOpenApps() }
-                    .padding(horizontal = 10.dp, vertical = 7.dp)
-            )
+                    .clickable(role = Role.Button) { onOpenApps() }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    UiStrings.s227,
+                    color = Mint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                )
+            }
         }
         Spacer(Modifier.height(12.dp))
         val detectGranted = tick >= 0 && UsageTracker.hasAccess(ctx, allowNudge = false)
@@ -599,10 +619,8 @@ private fun SourceStep(prefs: Prefs, permTick: Int, onOpenApps: () -> Unit) {
             fontSize = 11.sp, lineHeight = 16.sp
         )
         Spacer(Modifier.height(6.dp))
-        Text(
-            UiStrings.s052,
-            color = VioletSoft, fontSize = 12.sp,
-            modifier = Modifier
+        Box(
+            Modifier
                 .heightIn(min = 48.dp)
                 .clickable(role = Role.Button) {
                     runCatching {
@@ -612,8 +630,11 @@ private fun SourceStep(prefs: Prefs, permTick: Int, onOpenApps: () -> Unit) {
                     }.onFailure {
                         Toast.makeText(ctx, UiStrings.s122, Toast.LENGTH_SHORT).show()
                     }
-                }
-        )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(UiStrings.s052, color = VioletSoft, fontSize = 12.sp)
+        }
     }
 }
 
@@ -851,32 +872,21 @@ private fun SummaryStep(prefs: Prefs, permTick: Int) {
             }
         }
         Spacer(Modifier.height(8.dp))
-        val en = UiStrings.isEnglish
         val customUrlError = if (prefs.engine == Engine.CUSTOM) {
             wizardCustomBaseUrlError(prefs.customBaseUrl)
         } else null
         Text(
             when {
                 prefs.engine == Engine.LOCAL && localReady == false &&
-                    prefs.localModelId == "custom" ->
-                    if (en) "The custom model file was not found — pick it again in the model step."
-                    else "Berkas model kustom tidak ditemukan — pilih lagi di langkah model."
+                    prefs.localModelId == "custom" -> UiText.wizardCustomModelMissing
                 prefs.engine == Engine.LOCAL && localReady == false && prefs.autoDownloadLocal ->
                     UiStrings.s197
                 prefs.engine == Engine.LOCAL && localReady == false ->
-                    if (en) {
-                        "Local model not downloaded yet, and auto-download is off — " +
-                            "download it from Settings when ready."
-                    } else {
-                        "Model lokal belum terunduh dan unduh otomatis mati — " +
-                            "unduh dari Pengaturan bila sudah siap."
-                    }
+                    UiText.wizardLocalModelNotDownloaded
                 prefs.engine == Engine.QWEN && qwenInstalled == false ->
-                    if (en) "Qwen3-ASR is not downloaded yet — download it in the model step."
-                    else "Qwen3-ASR belum terunduh — unduh di langkah model."
+                    UiText.wizardQwenNotDownloaded
                 prefs.engine == Engine.CUSTOM && prefs.customBaseUrl.isBlank() ->
-                    if (en) "The custom server Base URL is still empty."
-                    else "Base URL server kustom masih kosong."
+                    UiText.wizardCustomUrlEmpty
                 customUrlError != null -> customUrlError
                 prefs.engine.needsKey && prefs.keyOf(prefs.engine).isBlank() ->
                     UiText.apiKeyMissing(UiText.engineTitle(prefs.engine))
@@ -921,14 +931,20 @@ private fun WizardSwitchRow(
     accent: Color = Mint,
     onChange: (Boolean) -> Unit
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Switch) { onChange(it) },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Column(Modifier.weight(1f)) {
             Text(title, color = TextHigh, fontSize = 13.sp)
             Text(subtitle, color = TextLow, fontSize = 10.5.sp, lineHeight = 15.sp)
         }
         Switch(
             checked = checked,
-            onCheckedChange = onChange,
+            onCheckedChange = null,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color(0xFF0B0B12),
                 checkedTrackColor = accent,
@@ -964,17 +980,22 @@ private fun WizardPermRow(title: String, granted: Boolean, actionLabel: String, 
             )
         }
         if (!granted) {
-            Text(
-                actionLabel,
-                color = VioletSoft,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
+            Box(
+                Modifier
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(9.dp))
                     .background(VioletSoft.copy(alpha = 0.14f))
-                    .clickable { onAction() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            )
+                    .clickable(role = Role.Button) { onAction() }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    actionLabel,
+                    color = VioletSoft,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 }
@@ -985,9 +1006,5 @@ private fun wizardCustomBaseUrlError(raw: String): String? {
     if (url.isEmpty()) return null
     val ok = id.notula.app.stt.Http.isAllowedBaseUrl(url)
     if (ok) return null
-    return if (UiStrings.isEnglish) {
-        "Use an https:// URL (http:// only for localhost / 127.0.0.1 / ::1)."
-    } else {
-        "Gunakan URL https:// (http:// hanya untuk localhost / 127.0.0.1 / ::1)."
-    }
+    return UiText.customUrlHttpsNote
 }

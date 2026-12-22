@@ -6,8 +6,12 @@ Notula release history (synced with the in-app Changelog).
 - Output language translation now offers Local model (ML Kit, on-device) and Google (online); non-Latin transcript text is converted to the Latin-script output language, and Gemini cloud translation is handled inside the Gemini request without double translation
 - Android on-device speech recognition honors the selected language/locale and offline language-pack handling
 - Voice profiles are encrypted at rest with Android Keystore; session history and API keys remain encrypted with atomic local backups excluded from cloud backup
-- Play build uses SAF/internal storage without all-files access; direct-APK build keeps optional `/sdcard/Notula/models` access; model verification, download cancellation/abort, overlays, diagnostics, updates, and foreground-service types hardened
+- Play build uses SAF/internal storage without all-files access; direct-APK build keeps optional /sdcard/Notula/models access; model verification, download cancellation/abort, overlays, diagnostics, updates, and foreground-service types hardened
+- Noise-reduction and speaker-model downloads run through the foreground download service; voice segmenting keeps a short pre-roll and smooth level meter
 - Bug fixes and stability improvements
+
+## 1.59
+- Internal hardening, test coverage and documentation alignment leading up to 1.60; no separate public build was published for this version
 
 ## 1.58
 - API keys are only stored encrypted; session history is encrypted, written atomically with a backup, and protected by a lock
@@ -38,13 +42,18 @@ Notula release history (synced with the in-app Changelog).
 - Sound detection labels now follow the Output language setting instead of the app language
 
 ## 1.50
-- Much lighter live screen: waveform and timer no longer recompose the whole transcript, amplitude updates are throttled, and animations stop while idle
-- Model/storage checks are cached instead of being re-queried on every redraw
-- Interface text no longer re-reads the device locale hundreds of times per frame
+- New: separate App language setting (System / English / Indonesia) in Settings and the first-run wizard
+
+## 1.49
 - Speaker separation is faster to compare and no longer creates endless new speaker labels in long sessions
 - Fixed: stopping a session no longer gets stuck — the speech engine is closed on the right thread, a model in use is released only after the running transcription finishes, and the Stop button shows progress immediately
 - Fixed: recording no longer stops by itself a few seconds after it starts
-- New: separate App language setting (System / English / Indonesia) in Settings and the first-run wizard; the remaining untranslated texts are localized
+- The app language now follows the spoken (audio) language setting, and the remaining untranslated texts are localized
+
+## 1.48
+- Much lighter live screen: waveform and timer no longer recompose the whole transcript, amplitude updates are throttled, and animations stop while idle
+- Model/storage checks are cached instead of being re-queried on every redraw
+- Interface text no longer re-reads the device locale hundreds of times per frame
 
 ## 1.47
 - Android on-device engine now uses the offline recognizer when available, with the right language format
@@ -56,10 +65,10 @@ Notula release history (synced with the in-app Changelog).
 - Remaining English translations completed (progress and dialog texts)
 
 ## 1.45
-- Interface fully available in English and Indonesian (automatic by device language)
+- English/Indonesian localization extended to wizard subtitles and step counter, mode labels and the live banner
 
 ## 1.44
-- The whole interface is now available in English as well as Indonesian (automatic by device language)
+- Main interface available in English and Indonesian (automatic by device language)
 - Unit tests and stricter CI: releases can no longer ship unsigned by accident
 - Bug-report and feature-request links in Settings > About
 
@@ -137,7 +146,7 @@ Notula release history (synced with the in-app Changelog).
 - Fixed sound-label terms (child speech = child's voice, etc.)
 
 ## 1.30
-- Translation uses on-device ML Kit (offline)
+- On-device ML Kit translation is the default, with Google Translate still selectable
 - Automatic sound labels in Indonesian (521 labels)
 - Incompatible-Kotlin build warning removed
 

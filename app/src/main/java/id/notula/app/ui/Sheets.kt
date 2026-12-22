@@ -86,9 +86,6 @@ import kotlin.math.roundToInt
 
 data class InstalledApp(val pkg: String, val label: String)
 
-/** Cache ikon aplikasi agar decode tidak berulang saat daftar digulir/dibuka lagi. */
-private val appIconCache = android.util.LruCache<String, ImageBitmap>(128)
-
 suspend fun loadInstalledApps(context: android.content.Context): List<InstalledApp> =
     withContext(Dispatchers.IO) {
         val pm = context.packageManager
@@ -127,7 +124,7 @@ suspend fun loadInstalledApps(context: android.content.Context): List<InstalledA
                 }
             }
         }
-        if (!anySuccess && firstError != null) throw firstError!!
+        if (!anySuccess && firstError != null) throw firstError
         appInfos.remove(context.packageName)
 
         val apps = appInfos.values.mapNotNull { info ->
@@ -156,8 +153,7 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
             .onSuccess { apps = it }
             .onFailure {
                 loadError = it.message?.takeIf { m -> m.isNotBlank() }
-                    ?: if (UiStrings.isEnglish) "Could not load installed apps"
-                    else "Gagal memuat daftar aplikasi"
+                    ?: UiText.loadAppsFailed
                 apps = emptyList()
             }
     }

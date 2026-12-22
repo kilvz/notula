@@ -237,7 +237,6 @@ object QwenManager {
                         )
                     }
                     // Model dinyatakan korup: verify HARUS false, bukan hasil hapus marker.
-                    markerRemoved
                     false
                 }
                 Check.MISSING -> {
@@ -451,9 +450,7 @@ object QwenManager {
         if (_progress.value.active) return
         _progress.value = Progress(
             active = false,
-            error = if (UiStrings.isEnglish)
-                "Could not start background download — try again from the app"
-            else "Tidak bisa memulai unduhan latar — coba lagi dari aplikasi"
+            error = UiText.downloadStartFailed
         )
     }
 
@@ -461,9 +458,7 @@ object QwenManager {
         if (!DownloadService.startQwen(context)) {
             _progress.value = Progress(
                 active = false,
-                error = if (UiStrings.isEnglish)
-                    "Could not start background download — try again from the app"
-                else "Tidak bisa memulai unduhan latar — coba lagi dari aplikasi"
+                error = UiText.downloadStartFailed
             )
         }
     }

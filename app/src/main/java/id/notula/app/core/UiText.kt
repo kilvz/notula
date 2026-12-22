@@ -5,7 +5,7 @@ import id.notula.app.BuildConfig
 /**
  * Teks UI berparameter / dinamis yang belum tercakup di UiStrings (sNNN).
  * Mengikuti bahasa tampilan yang sama: Inggris default, Indonesia bila
- * bahasa audio yang dipilih (atau bahasa perangkat saat "auto") Indonesia.
+ * bahasa tampilan yang dipilih (atau bahasa perangkat saat "auto") Indonesia.
  */
 object UiText {
     private fun t(en: String, id: String): String = if (UiStrings.isEnglish) en else id
@@ -296,8 +296,8 @@ object UiText {
     )
 
     val appDetectNeedsA11y: String get() = t(
-        "App detection needs Notula's accessibility service — optional, you can grant it later.",
-        "Deteksi aplikasi butuh layanan aksesibilitas Notula — opsional, bisa diberikan nanti."
+        "App detection needs Usage Access — optional, you can grant it later.",
+        "Deteksi aplikasi butuh Akses Penggunaan (Usage Access) — opsional, bisa diberikan nanti."
     )
 
     val microphone: String get() = t("Microphone", "Mikrofon")
@@ -1078,5 +1078,137 @@ object UiText {
     fun cloudEngineNotConfigured(engineTitle: String): String = t(
         "$engineTitle isn't ready — check its API key / server URL in Settings.",
         "$engineTitle belum siap — periksa API key / URL server di Pengaturan."
+    )
+
+    // ------------------------------------------------------------ shared UI messages
+    val downloadStartFailed: String get() = t(
+        "Could not start background download — try again from the app",
+        "Tidak bisa memulai unduhan latar — coba lagi dari aplikasi"
+    )
+    val speakerEmbedding: String get() = t("Speaker embedding", "Embedding pembicara")
+    val waitActiveDownload: String get() = t(
+        "Wait for the active download to finish or cancel it first",
+        "Tunggu unduhan selesai atau batalkan dulu"
+    )
+    val deleteCustomModelConfirm: String get() = t(
+        "Delete the imported custom model file?",
+        "Hapus berkas model kustom yang diimpor?"
+    )
+    val deleteModelFileFailed: String get() = t(
+        "Could not delete the model file",
+        "Gagal menghapus berkas model"
+    )
+    val deleteModelFilesFailed: String get() = t(
+        "Could not delete the model files",
+        "Gagal menghapus berkas model"
+    )
+    val lowContrastWarning: String get() = t(
+        "Low text/background contrast — choose a darker background or brighter text.",
+        "Kontras teks/latar rendah — pilih latar lebih gelap atau teks lebih terang."
+    )
+    val couldNotStoreApiKey: String get() = t(
+        "Could not store API key securely — try again",
+        "Gagal menyimpan API key dengan aman — coba lagi"
+    )
+    val androidSttMicOnly: String get() = t(
+        "Android STT only supports Microphone mode; choose another engine for app audio.",
+        "Android STT hanya mendukung mode Mikrofon; pilih mesin lain untuk audio aplikasi."
+    )
+    val reportCopied: String get() = t("Report copied", "Laporan disalin")
+    val copyFailed: String get() = t("Copy failed", "Gagal menyalin")
+    val appVersionReadFailed: String get() = t(
+        "Could not read app version",
+        "Tidak bisa membaca versi aplikasi"
+    )
+    val customUrlHttpsNote: String get() = t(
+        "Use an https:// URL (http:// only for localhost / 127.0.0.1 / ::1).",
+        "Gunakan URL https:// (http:// hanya untuk localhost / 127.0.0.1 / ::1)."
+    )
+    val loadAppsFailed: String get() = t(
+        "Could not load installed apps",
+        "Gagal memuat daftar aplikasi"
+    )
+    fun filePickerOpenFailed(detail: String?): String = t(
+        "Can't open file picker: ${detail ?: "unknown error"}",
+        "Tidak bisa membuka pemilih berkas: ${detail ?: "kesalahan tidak diketahui"}"
+    )
+    val cannotCheckFreeStorage: String get() = t(
+        "Cannot check free storage",
+        "Tidak bisa memeriksa ruang penyimpanan"
+    )
+    val notEnoughStorageForModel: String get() = t(
+        "Not enough free storage for this model",
+        "Ruang penyimpanan tidak cukup untuk model ini"
+    )
+    val notGgmlModel: String get() = t(
+        "Not a GGML/GGUF model file",
+        "Bukan berkas model GGML/GGUF"
+    )
+    val modelTooLargeImport: String get() = t(
+        "Model file is too large to import",
+        "Berkas model terlalu besar untuk diimpor"
+    )
+    val stopping: String get() = t("Stopping…", "Menghentikan…")
+    val busy: String get() = t("Busy", "Sibuk")
+    val copiedTruncated: String get() = t("Copied (truncated)", "Disalin (dipotong)")
+    val copied: String get() = t("Copied", "Disalin")
+    val sharedTruncated: String get() = t("Shared (truncated)", "Dibagikan (dipotong)")
+    val shareFailed: String get() = t("Share failed", "Gagal membagikan")
+    val deleteSessionConfirm: String get() = t(
+        "This saved session will be permanently deleted.",
+        "Sesi tersimpan ini akan dihapus permanen."
+    )
+    val autoLanguage: String get() = t("Auto", "Otomatis")
+    val cancelTranscription: String get() = t(
+        "Cancel transcription",
+        "Batalkan transkripsi"
+    )
+    val languageIndonesian: String get() = t("Indonesian", "Indonesia")
+    val languageMalay: String get() = t("Malay", "Melayu")
+    val providerNoModels: String get() = t(
+        "Provider returned no models — showing suggested names",
+        "Penyedia tidak mengembalikan model — menampilkan nama saran"
+    )
+    val benchPreparing: String get() = t("Preparing…", "Menyiapkan…")
+    val benchNoModel: String get() = t(
+        "No local model is downloaded yet.",
+        "Belum ada model lokal yang terunduh."
+    )
+    val benchNoResults: String get() = t(
+        "No results. Try downloading the model again.",
+        "Tidak ada hasil. Coba unduh ulang modelnya."
+    )
+    val benchDetectionFailed: String get() = t("Detection failed", "Deteksi gagal")
+    val wizardCustomModelMissing: String get() = t(
+        "The custom model file was not found — pick it again in the model step.",
+        "Berkas model kustom tidak ditemukan — pilih lagi di langkah model."
+    )
+    val wizardLocalModelNotDownloaded: String get() = t(
+        "Local model not downloaded yet, and auto-download is off — download it from Settings when ready.",
+        "Model lokal belum terunduh dan unduh otomatis mati — unduh dari Pengaturan bila sudah siap."
+    )
+    val wizardQwenNotDownloaded: String get() = t(
+        "Qwen3-ASR is not downloaded yet — download it in the model step.",
+        "Qwen3-ASR belum terunduh — unduh di langkah model."
+    )
+    val wizardCustomUrlEmpty: String get() = t(
+        "The custom server Base URL is still empty.",
+        "Base URL server kustom masih kosong."
+    )
+    val renameLinkedNote: String get() = t(
+        "No new voice sample is learned; lines linked to this speaker profile are renamed too.",
+        "Tidak ada sampel suara baru yang dipelajari; baris yang tertaut ke profil pembicara ini ikut diganti namanya."
+    )
+    val renameShortSampleNote: String get() = t(
+        "This line's voice sample is too short to identify; only its text name changes.",
+        "Sampel suara baris ini terlalu pendek untuk dikenali; hanya nama teksnya yang berubah."
+    )
+    fun deleteVoiceProfileConfirm(name: String): String = t(
+        "Delete saved voice profile \"$name\"?",
+        "Hapus profil suara \"$name\"?"
+    )
+    fun elapsedSeconds(ms: Long): String = t(
+        String.format(java.util.Locale.US, "%.1f s", ms / 1000f),
+        String.format(java.util.Locale.US, "%.1f dtk", ms / 1000f)
     )
 }

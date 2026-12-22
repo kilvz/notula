@@ -318,11 +318,7 @@ fun RecordButton(recording: Boolean, busy: Boolean = false, onClick: () -> Unit)
             .padding(5.dp)
             .semantics {
                 if (busy) {
-                    contentDescription = if (recording) {
-                        if (UiStrings.isEnglish) "Stopping…" else "Menghentikan…"
-                    } else {
-                        if (UiStrings.isEnglish) "Busy" else "Sibuk"
-                    }
+                    contentDescription = if (recording) UiText.stopping else UiText.busy
                 }
             }
             .clickable(interactionSource = source, indication = null, enabled = !busy, role = Role.Button, onClick = onClick),

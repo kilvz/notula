@@ -11,12 +11,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -142,9 +145,7 @@ fun LocalModelsCard(
         } else if (downloadsActive()) {
             Toast.makeText(
                 ctx,
-                if (UiStrings.isEnglish)
-                    "Wait for the active download to finish or cancel it first"
-                else "Tunggu unduhan selesai atau batalkan dulu",
+                UiText.waitActiveDownload,
                 Toast.LENGTH_LONG
             ).show()
         } else action()
@@ -183,9 +184,7 @@ fun LocalModelsCard(
             } else if (downloadsActive()) {
                 Toast.makeText(
                     ctx,
-                    if (UiStrings.isEnglish)
-                        "Wait for the active download to finish or cancel it first"
-                    else "Tunggu unduhan selesai atau batalkan dulu",
+                    UiText.waitActiveDownload,
                     Toast.LENGTH_LONG
                 ).show()
             } else {
@@ -399,6 +398,7 @@ fun LocalModelsCard(
             Spacer(Modifier.height(10.dp))
             Text(UiStrings.s161, color = TextHigh, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
+            Column(Modifier.selectableGroup()) {
             StorageChoiceRow(
                 title = UiStrings.s117,
                 subtitle = UiStrings.s070,
@@ -424,6 +424,7 @@ fun LocalModelsCard(
                         Toast.makeText(ctx, it.message ?: UiText.safAccessLost, Toast.LENGTH_SHORT).show()
                     }
                 }
+            }
             }
             if (prefs.storageChoice == "saf") {
                 val accessOk = uiState.safAccessOk
@@ -475,7 +476,15 @@ fun LocalModelsCard(
         Spacer(Modifier.height(10.dp))
 
         // ---------------- unduh otomatis (tanpa uji kecepatan) ----------------
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .toggleable(value = prefs.autoDownloadLocal, role = Role.Switch) { v ->
+                    History.prefs.update { it.copy(autoDownloadLocal = v) }
+                },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Column(Modifier.weight(1f)) {
                 Text(UiText.autoDownloadTitle, color = TextHigh, fontSize = 13.sp)
                 Text(
@@ -485,7 +494,7 @@ fun LocalModelsCard(
             }
             Switch(
                 checked = prefs.autoDownloadLocal,
-                onCheckedChange = { v -> History.prefs.update { it.copy(autoDownloadLocal = v) } },
+                onCheckedChange = null,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color(0xFF0B0B12),
                     checkedTrackColor = Mint,
@@ -504,9 +513,7 @@ fun LocalModelsCard(
                         if (downloadsActive()) {
                             Toast.makeText(
                                 ctx,
-                                if (UiStrings.isEnglish)
-                                    "Wait for the active download to finish or cancel it first"
-                                else "Tunggu unduhan selesai atau batalkan dulu",
+                                UiText.waitActiveDownload,
                                 Toast.LENGTH_LONG
                             ).show()
                         } else {
@@ -519,9 +526,7 @@ fun LocalModelsCard(
                                 ) {
                                     Toast.makeText(
                                         ctx,
-                                        if (UiStrings.isEnglish)
-                                            "Wait for the active download to finish or cancel it first"
-                                        else "Tunggu unduhan selesai atau batalkan dulu",
+                                        UiText.waitActiveDownload,
                                         Toast.LENGTH_LONG
                                     ).show()
                                     return@launch
@@ -590,19 +595,29 @@ fun LocalModelsCard(
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .combinedClickable(
+                        enabled = (installed || corrupt) && !downloading,
+                        role = Role.RadioButton,
+                        onClick = {
+                            if (installed && !corrupt) guarded {
+                                History.prefs.update {
+                                    it.copy(engine = Engine.LOCAL, localModelId = m.id, autoModel = false)
+                                }
+                            }
+                        },
+                        onLongClick = {
+                            if ((installed || corrupt) && !downloading) {
+                                guarded { deleteRequest = m }
+                            }
+                        }
+                    )
                     .padding(vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (installed || downloading) {
                     RadioButton(
                         selected = selected,
-                        onClick = {
-                            if (!corrupt) guarded {
-                                History.prefs.update {
-                                    it.copy(engine = Engine.LOCAL, localModelId = m.id, autoModel = false)
-                                }
-                            }
-                        },
+                        onClick = null,
                         enabled = installed && !downloading && !corrupt,
                         colors = RadioButtonDefaults.colors(
                             selectedColor = Violet,
@@ -618,21 +633,6 @@ fun LocalModelsCard(
                 Column(
                     Modifier
                         .weight(1f)
-                        .combinedClickable(
-                            enabled = (installed || corrupt) && !downloading,
-                            onClick = {
-                                if (installed && !corrupt) guarded {
-                                    History.prefs.update {
-                                        it.copy(engine = Engine.LOCAL, localModelId = m.id, autoModel = false)
-                                    }
-                                }
-                            },
-                            onLongClick = {
-                                if ((installed || corrupt) && !downloading) {
-                                    guarded { deleteRequest = m }
-                                }
-                            }
-                        )
                         .padding(vertical = 3.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -688,74 +688,39 @@ fun LocalModelsCard(
 
                 Spacer(Modifier.width(12.dp))
                 when {
-                    downloading -> Text(
-                        UiStrings.s029,
+                    downloading -> PillButton(
+                        text = UiStrings.s029,
                         color = Coral,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
-                            .clickable { ModelManager.cancel() }
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                    )
+                        background = Color.Transparent
+                    ) { ModelManager.cancel() }
                     corrupt -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            UiStrings.s327,
+                        PillButton(
+                            text = UiStrings.s327,
                             color = Amber,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(Amber.copy(alpha = 0.12f))
-                                .clickable { guarded { onDownloadModel(m.id) } }
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                        )
+                            background = Amber.copy(alpha = 0.12f)
+                        ) { guarded { onDownloadModel(m.id) } }
                         Spacer(Modifier.width(5.dp))
-                        Text(
-                            UiStrings.s099,
+                        PillButton(
+                            text = UiStrings.s099,
                             color = Coral,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(Coral.copy(alpha = 0.10f))
-                                .clickable { guarded { deleteRequest = m } }
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                        )
+                            background = Coral.copy(alpha = 0.10f)
+                        ) { guarded { deleteRequest = m } }
                     }
-                    partial -> Text(
-                        UiStrings.s150,
+                    partial -> PillButton(
+                        text = UiStrings.s150,
                         color = Amber,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Amber.copy(alpha = 0.12f))
-                            .clickable { guarded { onDownloadModel(m.id) } }
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                    )
-                    installed -> Text(
-                        UiStrings.s099,
+                        background = Amber.copy(alpha = 0.12f)
+                    ) { guarded { onDownloadModel(m.id) } }
+                    installed -> PillButton(
+                        text = UiStrings.s099,
                         color = Coral,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Coral.copy(alpha = 0.10f))
-                            .clickable { guarded { deleteRequest = m } }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
-                    else -> Text(
-                        UiStrings.s321,
+                        background = Coral.copy(alpha = 0.10f)
+                    ) { guarded { deleteRequest = m } }
+                    else -> PillButton(
+                        text = UiStrings.s321,
                         color = VioletSoft,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Violet.copy(alpha = 0.12f))
-                            .clickable { guarded { onDownloadModel(m.id) } }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
+                        background = Violet.copy(alpha = 0.12f)
+                    ) { guarded { onDownloadModel(m.id) } }
                 }
                 Spacer(Modifier.width(8.dp))
             }
@@ -770,17 +735,27 @@ fun LocalModelsCard(
         Row(
             Modifier
                 .fillMaxWidth()
+                .combinedClickable(
+                    enabled = qwenInstalled && !qwen.active,
+                    role = Role.RadioButton,
+                    onClick = {
+                        if (!qwenCorrupt) guarded {
+                            History.prefs.update { it.copy(engine = Engine.QWEN) }
+                        }
+                    },
+                    onLongClick = {
+                        if (qwenInstalled && !qwen.active) {
+                            guarded { confirmQwenDelete = true }
+                        }
+                    }
+                )
                 .padding(vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val qwenSelectable = qwenInstalled && !qwen.active && !qwenCorrupt
             RadioButton(
                 selected = qwenSelected,
-                onClick = {
-                    if (!qwenCorrupt) guarded {
-                        History.prefs.update { it.copy(engine = Engine.QWEN) }
-                    }
-                },
+                onClick = null,
                 enabled = qwenSelectable,
                 colors = RadioButtonDefaults.colors(selectedColor = Amber, unselectedColor = TextLow),
                 modifier = Modifier.size(36.dp)
@@ -789,19 +764,6 @@ fun LocalModelsCard(
             Column(
                 Modifier
                     .weight(1f)
-                    .combinedClickable(
-                        enabled = qwenInstalled && !qwen.active,
-                        onClick = {
-                            if (!qwenCorrupt) guarded {
-                                History.prefs.update { it.copy(engine = Engine.QWEN) }
-                            }
-                        },
-                        onLongClick = {
-                            if (qwenInstalled && !qwen.active) {
-                                guarded { confirmQwenDelete = true }
-                            }
-                        }
-                    )
                     .padding(vertical = 3.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -852,44 +814,28 @@ fun LocalModelsCard(
                     color = Amber, fontSize = 11.5.sp
                 )
                 qwenCorrupt -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        UiStrings.s327,
-                        color = Amber, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Amber.copy(alpha = 0.10f))
-                            .clickable { guarded { QwenManager.download(ctx) } }
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                    )
+                    PillButton(
+                        text = UiStrings.s327,
+                        color = Amber,
+                        background = Amber.copy(alpha = 0.10f)
+                    ) { guarded { QwenManager.download(ctx) } }
                     Spacer(Modifier.width(5.dp))
-                    Text(
-                        UiStrings.s099,
-                        color = Coral, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Coral.copy(alpha = 0.10f))
-                            .clickable { guarded { confirmQwenDelete = true } }
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                    )
+                    PillButton(
+                        text = UiStrings.s099,
+                        color = Coral,
+                        background = Coral.copy(alpha = 0.10f)
+                    ) { guarded { confirmQwenDelete = true } }
                 }
-                qwenInstalled -> Text(
-                    UiStrings.s099,
-                    color = Coral, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(Coral.copy(alpha = 0.10f))
-                        .clickable { guarded { confirmQwenDelete = true } }
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                )
-                uiState.qwenSupported -> Text(
-                    if (qwenPartial) UiStrings.s150 else UiStrings.s321,
-                    color = Amber, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(Amber.copy(alpha = 0.10f))
-                        .clickable { guarded { QwenManager.download(ctx) } }
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                )
+                qwenInstalled -> PillButton(
+                    text = UiStrings.s099,
+                    color = Coral,
+                    background = Coral.copy(alpha = 0.10f)
+                ) { guarded { confirmQwenDelete = true } }
+                uiState.qwenSupported -> PillButton(
+                    text = if (qwenPartial) UiStrings.s150 else UiStrings.s321,
+                    color = Amber,
+                    background = Amber.copy(alpha = 0.10f)
+                ) { guarded { QwenManager.download(ctx) } }
                 else -> Text(
                     if (!uiState.qwenArm64) UiStrings.s054 else UiStrings.s244,
                     color = TextLow, fontSize = 10.5.sp
@@ -915,24 +861,24 @@ fun LocalModelsCard(
                         if (qwen.currentFile.isNotBlank()) " · ${qwen.currentFile}" else "",
                     color = TextLow, fontSize = 10.sp, modifier = Modifier.weight(1f)
                 )
-                Text(
-                    UiStrings.s029, color = Coral, fontSize = 11.sp,
-                    modifier = Modifier.clickable { QwenManager.cancel() }.padding(6.dp)
-                )
+                PillButton(
+                    text = UiStrings.s029,
+                    color = Coral,
+                    background = Color.Transparent,
+                    fontSize = 11.sp
+                ) { QwenManager.cancel() }
             }
         }
         if (qwen.error != null) {
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(qwen.error ?: "", color = Coral, fontSize = 10.5.sp, modifier = Modifier.weight(1f))
-                Text(
-                    UiStrings.s315, color = VioletSoft, fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { QwenManager.clearMessage() }
-                        .padding(horizontal = 8.dp, vertical = 5.dp)
-                )
+                PillButton(
+                    text = UiStrings.s315,
+                    color = VioletSoft,
+                    background = Color.Transparent,
+                    fontSize = 10.5.sp
+                ) { QwenManager.clearMessage() }
             }
         }
 
@@ -964,13 +910,7 @@ fun LocalModelsCard(
             ) {
                 RadioButton(
                     selected = customActive,
-                    onClick = {
-                        guarded {
-                            History.prefs.update {
-                                it.copy(engine = Engine.LOCAL, localModelId = "custom", autoModel = false)
-                            }
-                        }
-                    },
+                    onClick = null,
                     enabled = customReady,
                     colors = RadioButtonDefaults.colors(
                         selectedColor = Violet, unselectedColor = TextLow
@@ -1031,7 +971,7 @@ fun LocalModelsCard(
                 Text(
                     when {
                         importingCustom -> UiText.importingCustomModel
-                        prefs.customModelPath != null -> prefs.customModelPath!!.substringAfterLast('/')
+                        prefs.customModelPath != null -> prefs.customModelPath.substringAfterLast('/')
                         else -> UiStrings.s083
                     },
                     color = TextLow, fontSize = 10.5.sp
@@ -1044,8 +984,7 @@ fun LocalModelsCard(
                 title = { Text(UiStrings.s099) },
                 text = {
                     Text(
-                        if (UiStrings.isEnglish) "Delete the imported custom model file?"
-                        else "Hapus berkas model kustom yang diimpor?"
+                        UiText.deleteCustomModelConfirm
                     )
                 },
                 confirmButton = {
@@ -1094,8 +1033,7 @@ fun LocalModelsCard(
                                         withContext(Dispatchers.Main) {
                                             Toast.makeText(
                                                 ctx,
-                                                if (UiStrings.isEnglish) "Could not delete the model file"
-                                                else "Gagal menghapus berkas model",
+                                                UiText.deleteModelFileFailed,
                                                 Toast.LENGTH_LONG
                                             ).show()
                                         }
@@ -1116,14 +1054,12 @@ fun LocalModelsCard(
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(progress.error ?: "", color = Coral, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                Text(
-                    UiStrings.s315, color = VioletSoft, fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { ModelManager.clearMessage() }
-                        .padding(horizontal = 8.dp, vertical = 5.dp)
-                )
+                PillButton(
+                    text = UiStrings.s315,
+                    color = VioletSoft,
+                    background = Color.Transparent,
+                    fontSize = 11.sp
+                ) { ModelManager.clearMessage() }
             }
         }
 
@@ -1179,8 +1115,7 @@ fun LocalModelsCard(
                                     withContext(Dispatchers.Main) {
                                         Toast.makeText(
                                             ctx,
-                                            if (UiStrings.isEnglish) "Could not delete the model file"
-                                            else "Gagal menghapus berkas model",
+                                            UiText.deleteModelFileFailed,
                                             Toast.LENGTH_LONG
                                         ).show()
                                     }
@@ -1228,8 +1163,7 @@ fun LocalModelsCard(
                                     withContext(Dispatchers.Main) {
                                         Toast.makeText(
                                             ctx,
-                                            if (UiStrings.isEnglish) "Could not delete the model files"
-                                            else "Gagal menghapus berkas model",
+                                            UiText.deleteModelFilesFailed,
                                             Toast.LENGTH_LONG
                                         ).show()
                                     }
@@ -1248,6 +1182,32 @@ fun LocalModelsCard(
     }
 }
 
+
+@Composable
+private fun PillButton(
+    text: String,
+    color: Color,
+    background: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit = 11.5.sp,
+    onClick: () -> Unit
+) {
+    Box(
+        Modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(background)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text,
+            color = color,
+            fontSize = fontSize,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
 
 @Composable
 private fun StorageChoiceRow(

@@ -363,9 +363,7 @@ fun OverlaySheet(prefs: Prefs, onDismiss: () -> Unit) {
             if (lowContrast) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (UiStrings.isEnglish)
-                        "Low text/background contrast — choose a darker background or brighter text."
-                    else "Kontras teks/latar rendah — pilih latar lebih gelap atau teks lebih terang.",
+                    UiText.lowContrastWarning,
                     color = Color(0xFFFFD166),
                     fontSize = 10.5.sp
                 )
