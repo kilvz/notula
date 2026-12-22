@@ -407,6 +407,10 @@ object Translator {
         try {
             // Unduh model sekali saja (hanya bila jaringan unmetered atau
             // sudah terunduh); setelah itu berjalan offline.
+            // ML Kit DownloadConditions hanya menyediakan requireWifi() (tidak
+            // ada requireUnmetered): di Wi-Fi batasan tetap berlaku selama
+            // unduhan; di jaringan unmetered non-Wi-Fi (Ethernet/seluler
+            // unmetered), cek hasUnmeteredNetwork() di atas bersifat pre-flight.
             val conditionsBuilder = DownloadConditions.Builder()
             if (isWifiNetwork()) conditionsBuilder.requireWifi()
             val downloadTask = holder.client.downloadModelIfNeeded(conditionsBuilder.build())
