@@ -13,6 +13,8 @@ These IDs are Git content fingerprints of the repository's vendored artifacts, n
 | libsherpa-onnx-jni.so | `05dd2bb41d3ee2748d499403fba1ed8f771abb7f` | 5,386,920 |
 | YAMNet TFLite asset | `76e86277b1a1a08c64a89420fcdcf25efed02ead` | 4,126,810 |
 
+Repository history associates the native inputs with Notula 1.23 (commit `e65393956cfb16a2cd9698d7b1a09fd9f31e54af`) and the YAMNet asset with Notula 1.24 (commit `b1b9ae86f58fa332f1aa157a89d478ac50dad06a`). These are repository import commits, not upstream build tags.
+
 The four prebuilt libraries are located in `app/src/main/jniLibs/arm64-v8a/`; YAMNet is under `app/src/main/assets/`. The whisper.cpp source includes an MIT license file. The repository README identifies sherpa-onnx as Apache-2.0 and ONNX Runtime as MIT; exact upstream versions, corresponding licenses/notices, published digests, and the YAMNet model source/license still need corroboration. Do not infer upstream authenticity from Git identities or version strings.
 
 ## Reproducible release gate

@@ -30,7 +30,12 @@ jobs:
       - name: Test release validators
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Tests and lint (both distributions)
-        run: ./gradlew :app:testGithubDebugUnitTest :app:testPlayDebugUnitTest :app:lintGithubDebug :app:lintPlayDebug -Pabi=arm64-v8a
+        run: ./gradlew :app:testGithubDebugUnitTest :app:testPlayDebugUnitTest :app:lintGithubDebug :app:lintPlayDebug -Pabi=arm64-v8a --continue
+      - name: Show all lint errors
+        if: failure()
+        shell: bash
+        run: |
+          find app/build -name 'lint-results*.txt' -print -exec grep -B 1 -A 4 'Error:' {} \; || true
       - name: Build both distributions
         run: ./gradlew :app:assembleGithubRelease :app:bundlePlayRelease -Pabi=arm64-v8a
       - name: Record dependency graphs
@@ -59,7 +64,11 @@ jobs:
         if: always()
         with:
           name: release-validation
-          path: validation/
+          path: |
+            validation/
+            app/build/reports/lint-results*
+            app/build/intermediates/lint_intermediate_text_report/
+            app/build/test-results/
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
