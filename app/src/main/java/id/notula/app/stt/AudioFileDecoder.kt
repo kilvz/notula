@@ -8,6 +8,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import id.notula.app.util.AudioUtil
+import kotlinx.coroutines.ensureActive
 
 /**
  * Men-decode file audio apa pun yang didukung Android (wav, m4a, mp3, ogg/opus)
@@ -15,21 +16,12 @@ import id.notula.app.util.AudioUtil
  */
 object AudioFileDecoder {
 
-    private class PcmCollector(start: Int = 1 shl 20) {
-        var data = ShortArray(start)
-        var size = 0
-        fun add(src: ShortArray, count: Int) {
-            if (size + count > data.size) {
-                data = data.copyOf((data.size * 2).coerceAtLeast(size + count))
-            }
-            System.arraycopy(src, 0, data, size, count)
-            size += count
-        }
-        fun toArray(): ShortArray = data.copyOf(size)
-    }
-
-    fun decode(context: Context, uri: Uri): ShortArray {
+    /** Decode one buffer at a time; the consumer applies backpressure. */
+    suspend fun decode(
+        context: Context, uri: Uri, consume: suspend (ShortArray, Long) -> Unit
+    ) {
         val extractor = MediaExtractor()
+        var decoder: MediaCodec? = null
         try {
             extractor.setDataSource(context, uri, null)
             var trackIndex = -1
@@ -48,6 +40,7 @@ object AudioFileDecoder {
 
             val mime = format.getString(MediaFormat.KEY_MIME) ?: error(UiText.unknownAudioFormat)
             val codec = MediaCodec.createDecoderByType(mime)
+            decoder = codec
             codec.configure(format, null, null, 0)
             codec.start()
 
@@ -55,13 +48,13 @@ object AudioFileDecoder {
             var channels = format.intOr(MediaFormat.KEY_CHANNEL_COUNT, 1)
             var encoding = format.intOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
 
-            val collector = PcmCollector()
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
             var guard = 0
 
             while (!outputDone) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 guard++
                 if (guard > 2_000_000) error("Decode audio terlalu lama")
 
@@ -92,9 +85,10 @@ object AudioFileDecoder {
                     else -> if (outIdx >= 0) {
                         val buf = codec.getOutputBuffer(outIdx)
                         if (buf != null && info.size > 0) {
+                            buf.order(java.nio.ByteOrder.nativeOrder())
                             buf.position(info.offset)
                             buf.limit(info.offset + info.size)
-                            when (encoding) {
+                            val pcm = when (encoding) {
                                 AudioFormat.ENCODING_PCM_FLOAT -> {
                                     val fb = buf.asFloatBuffer()
                                     val n = fb.remaining()
@@ -102,46 +96,43 @@ object AudioFileDecoder {
                                     for (i in 0 until n) {
                                         tmp[i] = (fb.get(i).coerceIn(-1f, 1f) * 32767f).toInt().toShort()
                                     }
-                                    collector.add(tmp, n)
+                                    tmp
                                 }
                                 else -> {
                                     val sb = buf.asShortBuffer()
                                     val n = sb.remaining()
                                     val tmp = ShortArray(n)
                                     sb.get(tmp, 0, n)
-                                    collector.add(tmp, n)
+                                    tmp
                                 }
                             }
-                        }
-                        codec.releaseOutputBuffer(outIdx, false)
+                            val normalized = normalize(pcm, channels, sampleRate)
+                            val offset = (info.presentationTimeUs / 1000).coerceAtLeast(0L)
+                            codec.releaseOutputBuffer(outIdx, false)
+                            if (normalized.isNotEmpty()) consume(normalized, offset)
+                        } else codec.releaseOutputBuffer(outIdx, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
                     }
                 }
             }
 
-            codec.stop()
-            codec.release()
-
-            var pcm = collector.toArray()
-            if (channels > 1) {
-                val mono = ShortArray(pcm.size / channels)
-                var i = 0
-                var o = 0
-                while (i + channels - 1 < pcm.size) {
-                    var sum = 0
-                    for (c in 0 until channels) sum += pcm[i + c].toInt()
-                    mono[o] = (sum / channels).toShort()
-                    i += channels
-                    o++
-                }
-                pcm = mono
-            }
-            if (sampleRate != 16000) pcm = AudioUtil.resample(pcm, sampleRate, 16000)
-            if (pcm.size < 1600) error("Audio terlalu pendek")
-            return pcm
         } finally {
+            decoder?.let { codec ->
+                runCatching { codec.stop() }
+                runCatching { codec.release() }
+            }
             runCatching { extractor.release() }
         }
+    }
+
+    internal fun normalize(pcm: ShortArray, channels: Int, sampleRate: Int): ShortArray {
+        require(channels > 0 && sampleRate > 0)
+        val mono = if (channels == 1) pcm else ShortArray(pcm.size / channels) { frame ->
+            var sum = 0L
+            for (c in 0 until channels) sum += pcm[frame * channels + c]
+            (sum / channels).toShort()
+        }
+        return if (sampleRate == 16000 || mono.isEmpty()) mono else AudioUtil.resample(mono, sampleRate, 16000)
     }
 
     private fun MediaFormat.intOr(key: String, def: Int): Int =

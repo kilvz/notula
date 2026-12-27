@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.58 (unreleased)
+- Private translation defaults and HTTPS-only cloud endpoints; no network Android speech fallback.
+- UID filtering, bounded audio queue, final VAD flush, cancellation and capture-time offsets.
+- Incremental SQLite history, streaming imports and encrypted voice embeddings.
+- Catalog model checksum validation and separate GitHub/Play builds.
+- Pull request tests, lint and verified signing.
+
 ## 1.23
 - Public build without an embedded API key.
 - Update checker from GitHub Releases.

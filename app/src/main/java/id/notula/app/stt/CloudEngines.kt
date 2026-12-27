@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -19,20 +20,28 @@ import android.util.Base64
 internal object Http {
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .callTimeout(45, TimeUnit.SECONDS)
+            .followSslRedirects(false)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
             .writeTimeout(90, TimeUnit.SECONDS)
             .build()
     }
 
+    fun secureUrl(url: String): okhttp3.HttpUrl = url.toHttpUrl().also {
+        require(it.isHttps && it.username.isEmpty() && it.password.isEmpty()) {
+            "HTTPS endpoint required"
+        }
+    }
+
     fun errorBody(code: Int, body: String): String {
-        val snippet = body.take(220).replace("\n", " ")
+        // Do not surface provider responses containing transcript text or credentials.
         return when (code) {
             401, 403 -> UiText.apiKeyRejected(code)
             402 -> UiText.quotaExhausted(code)
             429 -> UiText.tooManyRequests(code)
             in 500..599 -> UiText.serverProblem(code)
-            else -> "HTTP $code · $snippet"
+            else -> "HTTP $code"
         }
     }
 }
@@ -64,12 +73,12 @@ class OpenAiCompatibleEngine(
                 .build()
 
             val req = Request.Builder()
-                .url("${baseUrl.trimEnd('/')}/audio/transcriptions")
+                .url(Http.secureUrl("${baseUrl.trimEnd('/')}/audio/transcriptions"))
                 .header("Authorization", "Bearer $apiKey")
                 .post(body)
                 .build()
 
-            Http.client.newCall(req).execute().use { res ->
+            Http.client.newCall(req).awaitResponse().use { res ->
                 val text = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 JSONObject(text).optString("text").trim()
@@ -121,11 +130,12 @@ class GeminiEngine(
             }
 
             val req = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+                .header("x-goog-api-key", apiKey)
                 .post(payload.toString().toRequestBody("application/json".toMediaType()))
                 .build()
 
-            Http.client.newCall(req).execute().use { res ->
+            Http.client.newCall(req).awaitResponse().use { res ->
                 val text = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 val root = JSONObject(text)
@@ -171,7 +181,7 @@ class ElevenLabsEngine(
                 .post(body)
                 .build()
 
-            Http.client.newCall(req).execute().use { res ->
+            Http.client.newCall(req).awaitResponse().use { res ->
                 val text = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 JSONObject(text).optString("text").trim()
@@ -201,7 +211,7 @@ class DeepgramEngine(
                 .post(wav.toRequestBody("audio/wav".toMediaType()))
                 .build()
 
-            Http.client.newCall(req).execute().use { res ->
+            Http.client.newCall(req).awaitResponse().use { res ->
                 val text = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 val root = JSONObject(text)

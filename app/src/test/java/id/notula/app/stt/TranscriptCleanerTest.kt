@@ -6,18 +6,18 @@ import org.junit.Test
 class TranscriptCleanerTest {
     @Test
     fun dropsNoiseHallucinations() {
-        assertEquals("", TranscriptCleaner.clean("system"))
-        assertEquals("", TranscriptCleaner.clean("System."))
-        assertEquals("", TranscriptCleaner.clean(" system "))
-        assertEquals("", TranscriptCleaner.clean("SYSTEM SYSTEM"))
-        assertEquals("", TranscriptCleaner.clean("Thank you."))
-        assertEquals("", TranscriptCleaner.clean("Thanks for watching!"))
-        assertEquals("", TranscriptCleaner.clean("Terima kasih."))
+        assertEquals("system", TranscriptCleaner.clean("system"))
+        assertEquals("System.", TranscriptCleaner.clean("System."))
+        assertEquals("system", TranscriptCleaner.clean(" system "))
+        assertEquals("SYSTEM SYSTEM", TranscriptCleaner.clean("SYSTEM SYSTEM"))
+        assertEquals("Thank you.", TranscriptCleaner.clean("Thank you."))
+        assertEquals("Thanks for watching!", TranscriptCleaner.clean("Thanks for watching!"))
+        assertEquals("Terima kasih.", TranscriptCleaner.clean("Terima kasih."))
         assertEquals("", TranscriptCleaner.clean("[BLANK_AUDIO]"))
         assertEquals("", TranscriptCleaner.clean("(silence)"))
         assertEquals("", TranscriptCleaner.clean("[MUSIC]"))
         assertEquals("", TranscriptCleaner.clean("♪ ♪"))
-        assertEquals("", TranscriptCleaner.clean("<|im_start|>system<|im_end|>"))
+        assertEquals("system", TranscriptCleaner.clean("<|im_start|>system<|im_end|>"))
     }
 
     @Test

@@ -171,7 +171,7 @@ fun LocalModelsCard(
                     color = if (publicStorage) Mint else Coral, fontSize = 10.sp
                 )
             }
-            if (!publicStorage) {
+            if (!publicStorage && !id.notula.app.BuildConfig.PLAY_BUILD) {
                 Text(
                     UiStrings.s124,
                     color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,

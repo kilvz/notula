@@ -146,7 +146,7 @@ object QwenManager {
         val root = dir(context)
         return FILES.all { f ->
             val file = File(root, f.path)
-            file.exists() && file.length() >= (f.bytes * 0.95).toLong()
+            file.isFile && file.length() == f.bytes
         }
     }
 
@@ -193,7 +193,7 @@ object QwenManager {
                 }
                 val target = File(root, f.path)
                 target.parentFile?.mkdirs()
-                if (target.exists() && target.length() >= (f.bytes * 0.98).toLong()) {
+                if (target.isFile && target.length() == f.bytes && Hash.sha256(target).equals(f.sha256, ignoreCase = true)) {
                     already += target.length()
                     _progress.value = _progress.value.copy(downloaded = already)
                     continue
@@ -223,14 +223,14 @@ object QwenManager {
                         }
                     }
                 }
-                if (part.length() < (f.bytes * 0.98).toLong()) error(UiText.fileIncompleteFor(f.path))
+                if (part.length() != f.bytes) error(UiText.fileIncompleteFor(f.path))
                 val hash = Hash.sha256(part)
                 if (hash?.equals(f.sha256, ignoreCase = true) != true) {
                     part.delete()
                     error(UiText.checksumMismatchFor(f.path))
                 }
                 if (target.exists()) target.delete()
-                part.renameTo(target)
+                check(part.renameTo(target)) { UiText.saveModelFailed }
                 already += target.length()
             }
             File(root, ".verified").writeText("ok")

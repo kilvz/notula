@@ -4,6 +4,7 @@ import id.notula.app.stt.TranscriptCleaner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -193,14 +194,14 @@ object SessionBus {
             text = clean,
             timeMs = System.currentTimeMillis(),
             offsetMs = audioOffsetMs ?: (System.currentTimeMillis() - start).coerceAtLeast(0),
-            source = source ?: _sourceApp.value,
+            source = source,
             engine = engine,
             speaker = speaker,
             speakerGender = speakerGender,
             speakerEmb = speakerEmb,
             speakerProfileId = speakerProfileId
         )
-        _lines.value = _lines.value + line
+        _lines.update { old -> (old + line).sortedBy { it.offsetMs } }
         _interim.value = ""
     }
 
@@ -214,7 +215,11 @@ object SessionBus {
             engine = "bunyi",
             isSound = true
         )
-        _lines.value = _lines.value + line
+        _lines.update { old -> (old + line).sortedBy { it.offsetMs } }
+    }
+
+    fun updateLines(transform: (List<TranscriptLine>) -> List<TranscriptLine>) {
+        _lines.update(transform)
     }
 
     fun setLines(lines: List<TranscriptLine>) {
@@ -227,6 +232,6 @@ object SessionBus {
     }
 
     fun replaceLast(id: Long, text: String) {
-        _lines.value = _lines.value.map { if (it.id == id) it.copy(text = text) else it }
+        _lines.update { lines -> lines.map { if (it.id == id) it.copy(text = text) else it } }
     }
 }

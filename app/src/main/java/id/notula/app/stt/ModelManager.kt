@@ -69,7 +69,7 @@ object ModelManager {
     suspend fun downloadNow(ctx: Context, id: String, manual: Boolean = false): Boolean = lock.withLock {
         cancelled = false
         val model = LocalModels.byId(id) ?: return false
-        if (isInstalled(ctx, id)) return true
+        if (isInstalled(ctx, id) && verify(ctx, id)) return true
         if (SessionGuard.isBusy()) {
             _progress.value = Progress(active = false, modelId = id, error = UiStrings.s366)
             return false
@@ -128,7 +128,7 @@ object ModelManager {
                 error(UiText.checksumMismatch)
             }
             if (target.exists()) target.delete()
-            part.renameTo(target)
+            check(part.renameTo(target)) { UiText.saveModelFailed }
             History.prefs.update {
                 it.copy(verifiedModels = it.verifiedModels + id, corruptModels = it.corruptModels - id)
             }

@@ -29,7 +29,7 @@ Please don't include API keys or personal data in reports.
   - Other apps' audio via `AudioPlaybackCapture` (Android 10+).
   - Microphone + app audio at the same time, each line labelled by source.
 - **First-run wizard** — an 8-step setup (starting with the spoken language) that walks through output language/translation, engine, model storage, audio source, permissions, and display options before first use.
-- **Per-app filtering** — only transcribe audio from apps you choose (uses an Accessibility Service to know the foreground app). The list contains **all installed apps** and is searchable.
+- **Per-app filtering** — restrict playback capture to selected application UIDs. No Accessibility service is required. If no apps are selected, filtered capture is blocked. When several UIDs play together, captions are labelled mixed app audio; Android may assign a shared UID to multiple packages.
 - **Floating captions (overlay)** — a bubble + caption panel on top of films/videos/other apps.
   - Turning on the overlay **starts recording immediately**.
   - **REC/STOP buttons on the overlay panel** (and long-pressing the bubble) to start/stop without opening Notula.
@@ -41,12 +41,12 @@ Please don't include API keys or personal data in reports.
   - Local/offline: Whisper via whisper.cpp (99 languages). Choices: Tiny, Base Q5, Base, Small Q5, Small, Medium Q5, **Turbo Q5 (large-v3-turbo, best)**, Turbo FP16; you can also import your own `.bin`.
   - **Qwen3-ASR 0.6B (experimental)** via sherpa-onnx: 30+ languages including Indonesian, 0.6B int8 decoder (±940 MB, arm64, RAM ≥6 GB). 2026 benchmarks show Indonesian WER ±5.0% vs Whisper large-v3-turbo ±8.8%, but it is slower and heavier. Marked **Experimental** in the UI; manual download, not part of auto-tuning.
   - **Device recommendation**: picks a model from RAM/SoC/performance without a long speed test.
-  - Android on-device (`SpeechRecognizer`) — instant, free, microphone only.
+  - Android on-device (`SpeechRecognizer`) — microphone only, Android 12+ and an installed on-device recognition service; never falls back to a network recognizer.
   - Cloud APIs with **your own key**: Groq, **Gemini 3 Flash** (limited free tier), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, and any OpenAI-compatible endpoint.
   - **Automatic model picker**: after you paste an API key, the model list is fetched directly from the provider (labelled Free/Recommended) — no manual typing needed.
 - **Sound detection (on-device)** — YAMNet sound events (rain, doorbell, applause, dog barking, …) appear in the transcript as small sound markers with timing instead of confusing words. Toggleable, with a sensitivity slider.
-- **Speaker recognition** — Notula labels voices as Male/Female from pitch, groups unknown speakers (Man 1, Woman 2, …), and lets you name recurring voices; named profiles are recognized in later sessions. Embeddings stay on-device.
-- **App language (output)** — transcripts can be translated into your display language (Indonesian/English/Malay). Translation defaults to Google Translate online with on-device ML Kit as the offline fallback; pick ML Kit-only for fully offline translation. Non-Latin text (Chinese, Russian, Arabic, Thai) is automatically converted to Latin script.
+- **Speaker recognition (opt-in)** — Notula labels voices as Male/Female from pitch, groups unknown speakers (Man 1, Woman 2, …), and lets you name recurring voices; named profiles are recognized in later sessions. Embeddings stay on-device.
+- **App language (output)** — transcripts can be translated into your display language (Indonesian/English/Malay). Translation defaults to ML Kit on-device (language models require a one-time download). Choosing Google or Automatic explicitly enables transmission of text to Google Translate. Non-Latin text (Chinese, Russian, Arabic, Thai) is automatically converted to Latin script.
 - **Audio file import** (wav/mp3/m4a/ogg/opus) for voice notes that cannot be captured directly.
 - **Transcript typography**: 14 font choices (Inter, Poppins, Plus Jakarta, Space Grotesk, Lexend, Rubik, Nunito, Quicksand, JetBrains Mono, Lora, Merriweather, Playfair, Caveat + system) with size, weight, letter-spacing, and line-height controls.
 - Automatic session history, copy/share, edge-to-edge dark mode, waveform animation, and a foreground-service notification.
@@ -59,7 +59,7 @@ Please don't include API keys or personal data in reports.
    - **API**: paste your API key; the model can be changed.
 2. Pick a source mode on the Transcript screen: **Microphone / App audio / Mic + app**.
 3. For app audio, Android shows a "record or cast" consent dialog — approve it.
-4. To restrict to specific apps: enable **Filter apps** and choose them (requires Accessibility permission; opened via the button in settings).
+4. To restrict app audio: enable **Filter apps** and choose them. Accessibility permission is not required.
 5. Press the mic button to start/stop. Transcripts are saved automatically in **History**.
 
 ## Automatic fallback
@@ -68,7 +68,7 @@ While recording, Notula picks an engine that is actually available:
 
 1. **Chosen engine** (e.g. a cloud engine) if the internet is available.
 2. **Local Whisper** if the internet is down/unstable and a local model exists.
-3. **Built-in Android** (microphone mode only) if no local model exists yet.
+3. **Built-in Android on-device** (supported microphone-only devices) if no local model exists yet.
 
 The fallback is shown as a **“Fallback mode”** banner on the Transcript screen and stays visible for the whole session. The default source mode is **Microphone**; for app-audio mode, falling back to Android is not used because Android can only recognize the microphone.
 
@@ -96,7 +96,7 @@ Can be turned off with the **Automatically download the best model** switch.
 
 ## Model storage location (survives updates)
 
-- If the user grants **All files access**, models are stored in **`/sdcard/Notula/models`** (public).
+- In the GitHub build, if the user grants **All files access**, models are stored in **`/sdcard/Notula/models`** (public).
   This folder is **not deleted** when the app is updated **or uninstalled**, so you never need to re-download.
 - Without that permission, models are stored in the app's internal storage (lost if app data is cleared).
 - Previously used locations are still detected; there is an **Allow** button on the Local card and automatic migration to the public folder after permission is granted.
@@ -105,14 +105,14 @@ Can be turned off with the **Automatically download the best model** switch.
 
 - Whisper/Qwen downloads run in a **`dataSync` foreground service** with a **progress notification** (percent, MB, file name, Cancel button). Switching apps or locking the screen does not stop the download.
 - Downloads use **HTTP Range** so they can be resumed (`Resume`) after a network drop; `.part` files are kept.
-- Every file is verified with **SHA-256** against the official checksum after completion. On mismatch the file is deleted and the status becomes “Checksum mismatch — download again”.
+- Catalog model files are verified with **SHA-256** after download and before native loading. On mismatch the file is deleted and the status becomes “Checksum mismatch — download again”.
 - The **Check model checksums** button re-verifies all installed models (Whisper + Qwen).
 - Storage space is checked before downloading.
 
 ## Local model protection (anti-hang)
 
 - Before using a local model, the app checks **available RAM** (model weight × 1.6 + 450 MB). Models that do not fit are skipped automatically and the best installed model that fits is chosen.
-- Model files are validated against their **official size** (±2%); truncated downloads are rejected before loading (prevents native aborts/app closures).
+- Model files are validated against their **official size and SHA-256**; truncated or changed downloads are rejected before loading (prevents native aborts/app closures).
 - Inference uses at most **2–3 threads** with background priority, and 1–2 second chunks are **merged** into 4–12 seconds so the CPU is not invoked repeatedly for 30-second windows.
 - If RAM gets low while recording, the session is stopped with a clear message instead of crashing.
 
@@ -122,21 +122,22 @@ Can be turned off with the **Automatically download the best model** switch.
 - Source apps **may refuse** to share their audio (`allowAudioPlaybackCapture=false`). WhatsApp and some DRM players do this. The workaround: export/save the voice note as a file, then use **File → import audio**.
 - **Voice calls** cannot be recorded directly by third-party apps. Use **Microphone** mode with the loudspeaker.
 - Local transcription runs on-device: speed ±1–3× realtime depending on the phone's CPU. API mode is faster and more accurate for mixed languages.
-- API mode sends audio chunks to the chosen provider. Local mode sends nothing.
+- API mode sends audio chunks to the chosen provider over HTTPS. Local speech recognition does not upload audio. Translation sends text only when Google or Automatic is explicitly selected. Model downloads and update checks use the network.
 
 ## Build
 
-Prerequisites: JDK 17, Android SDK 34, NDK 27.3, CMake 3.22.
+Prerequisites: JDK 17, Android SDK 36, Build Tools 35.0.0, NDK 27.3, CMake 3.22.1.
 
 ```bash
-gradle :app:assembleDebug          # debug APK
-gradle :app:assembleRelease        # signed release APK
+./gradlew :app:assembleGithubDebug -Pabi=arm64-v8a
+./gradlew :app:assembleGithubRelease -Pabi=arm64-v8a
+./gradlew :app:bundlePlayRelease -Pabi=arm64-v8a
 ```
 
 Signing settings are read from an optional local `keystore.properties`
-(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) — never commit keystores (`*.jks` is git-ignored). CI signs from the `CI_KEYSTORE_B64` repository secret when present.
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) — never commit keystores (`*.jks` is git-ignored). Tagged GitHub releases require `CI_KEYSTORE_B64`, `CI_KEYSTORE_PASSWORD`, `CI_KEY_PASSWORD`, and `CI_KEY_ALIAS` repository secrets. Use the existing signing identity to preserve upgrade compatibility. Play builds use the Play upload key and Play distribution.
 
-Build output APK: `app/build/outputs/apk/release/app-release.apk`.
+Build output: `app/build/outputs/apk/github/release/` and `app/build/outputs/bundle/playRelease/`. Play flavor uses private model storage and removes broad package/storage permissions and GitHub update checks. See [validation and release checklist](docs/hardening-validation.md).
 
 ## Structure
 
@@ -144,7 +145,7 @@ Build output APK: `app/build/outputs/apk/release/app-release.apk`.
 app/src/main/
   cpp/                     whisper.cpp + JNI (whisper_jni.cpp)
   java/id/notula/app/
-    capture/               App detection (Accessibility on GitHub build, Usage Access on Play build)
+    capture/               Legacy app-detection code; capture now uses UID filtering
     core/                  models, preferences, state bus, session storage
     service/               recording & transcription foreground service
     stt/                   STT engines (local Whisper, APIs, VAD, file decoder)

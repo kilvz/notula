@@ -30,7 +30,7 @@ object Translator {
             .build()
     )
 
-    private val cache = HashMap<String, com.google.mlkit.nl.translate.Translator>()
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, com.google.mlkit.nl.translate.Translator>()
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -61,7 +61,8 @@ object Translator {
         if (!needsTranslation(text, prefs)) return text
         val target = prefs.outputLanguage
 
-        if (prefs.translationEngine != "mlkit") {
+        if (id.notula.app.core.LangCodes.cloudCode(prefs.language) == target) return text
+        if (prefs.translationEngine == "google" || prefs.translationEngine == "auto") {
             googleTranslate(text, target)?.takeIf { it.isNotBlank() }?.let { return it }
         }
         if (prefs.translationEngine == "google") return text
@@ -69,7 +70,8 @@ object Translator {
         return withContext(Dispatchers.Default) {
             runCatching {
                 withTimeoutOrNull(20_000) { translateOnDevice(text, target) }
-            }.getOrNull()?.takeIf { it.isNotBlank() } ?: text
+            }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrNull()?.takeIf { it.isNotBlank() } ?: text
         }
     }
 
@@ -82,7 +84,7 @@ object Translator {
                 val req = Request.Builder().url(url)
                     .header("User-Agent", "Mozilla/5.0 (Android) Notula")
                     .build()
-                http.newCall(req).execute().use { res ->
+                http.newCall(req).awaitResponse().use { res ->
                     if (!res.isSuccessful) return@use null
                     val body = res.body?.string().orEmpty()
                     val root = JSONArray(body)
@@ -95,7 +97,7 @@ object Translator {
                     }
                     sb.toString().trim().takeIf { it.isNotBlank() }
                 }
-            }.getOrNull()
+            }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
         }
 
     private suspend fun translateOnDevice(text: String, targetCode: String): String? {

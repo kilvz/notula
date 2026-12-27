@@ -137,7 +137,7 @@ data class Prefs(
     /** Bahasa tampilan aplikasi: auto (ikut perangkat) | en | id. */
     val uiLanguage: String = "auto",
     val translateAlways: Boolean = true,
-    val translationEngine: String = "auto", // auto | google | mlkit
+    val translationEngine: String = "mlkit", // auto | google | mlkit
     val mode: CaptureMode = CaptureMode.MIC,
     val filterApps: Boolean = false,
     val selectedApps: Set<String> = emptySet(),
@@ -178,7 +178,7 @@ data class Prefs(
     val denoiseModel: String = "gtcrn",
     /** Sensitivitas mikrofon: pengali input 0.5x..3x (default 1x). */
     val micGain: Float = 1f,
-    val speakerId: Boolean = true,
+    val speakerId: Boolean = false,
     val diarize: Boolean = true,
     val diarizeThreshold: Float = 0.42f,
     val storageChoice: String = "internal", // internal | external | saf (Play saja)

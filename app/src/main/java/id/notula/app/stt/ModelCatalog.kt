@@ -24,6 +24,7 @@ data class ApiModel(
 object ModelCatalog {
 
     private val client = OkHttpClient.Builder()
+        .followSslRedirects(false)
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
@@ -45,13 +46,13 @@ object ModelCatalog {
 
     private fun fetchOpenAiCompatible(baseUrl: String, key: String): List<ApiModel> {
         val req = Request.Builder()
-            .url("$baseUrl/models")
+            .url(Http.secureUrl("$baseUrl/models"))
             .header("Authorization", "Bearer $key")
             .get()
             .build()
         client.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) error("HTTP ${res.code}: ${body.take(120)}")
+            if (!res.isSuccessful) error("HTTP ${res.code}")
             val data = JSONObject(body).optJSONArray("data") ?: return emptyList()
             val ids = ArrayList<String>()
             for (i in 0 until data.length()) {
@@ -67,12 +68,13 @@ object ModelCatalog {
 
     private fun fetchGemini(key: String): List<ApiModel> {
         val req = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models?key=$key&pageSize=100")
+            .url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100")
+            .header("x-goog-api-key", key)
             .get()
             .build()
         client.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) error("HTTP ${res.code}: ${body.take(120)}")
+            if (!res.isSuccessful) error("HTTP ${res.code}")
             val arr = JSONObject(body).optJSONArray("models") ?: return emptyList()
             val out = ArrayList<ApiModel>()
             for (i in 0 until arr.length()) {
@@ -105,7 +107,7 @@ object ModelCatalog {
             .build()
         client.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) error("HTTP ${res.code}: ${body.take(120)}")
+            if (!res.isSuccessful) error("HTTP ${res.code}")
             val root = JSONObject(body)
             val list = root.optJSONArray("stt") ?: root.optJSONArray("models") ?: return emptyList()
             val out = ArrayList<ApiModel>()

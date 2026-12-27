@@ -1,3 +1,4 @@
+<!-- v1.58 privacy and release changes are summarized below. -->
 # Notula — suara jadi teks, langsung
 
 [English](README.md) | **Bahasa Indonesia**
@@ -29,7 +30,7 @@ Jangan sertakan API key atau data pribadi dalam laporan.
   - Suara aplikasi lain lewat `AudioPlaybackCapture` (Android 10+).
   - Mikrofon + aplikasi sekaligus, setiap baris diberi label sumbernya.
 - **Wizard pertama kali jalan** — penyiapan 8 langkah (dimulai dari bahasa yang diucapkan) untuk mengatur bahasa output/terjemahan, mesin, penyimpanan model, sumber audio, izin, dan tampilan sebelum pertama kali dipakai.
-- **Penyaringan per aplikasi** — hanya transkrip audio dari aplikasi yang dipilih (memakai Accessibility Service untuk mengetahui aplikasi terdepan). Daftar berisi **semua aplikasi terpasang** dan bisa dicari.
+- **Penyaringan per aplikasi** — hanya transkrip audio dari aplikasi yang dipilih (menggunakan filter UID Android untuk mengetahui aplikasi terdepan). Daftar berisi **semua aplikasi terpasang** dan bisa dicari.
 - **Caption mengambang (overlay)** — gelembung + panel caption di atas film/video/aplikasi lain.
   - Mengaktifkan overlay **langsung mulai merekam**.
   - Tombol **REC/STOP di panel overlay** (dan tekan-lama gelembung) untuk mulai/berhenti tanpa membuka Notula.
@@ -41,12 +42,12 @@ Jangan sertakan API key atau data pribadi dalam laporan.
   - Lokal/offline: Whisper via whisper.cpp (99 bahasa). Pilihan: Tiny, Base Q5, Base, Small Q5, Small, Medium Q5, **Turbo Q5 (large-v3-turbo, terbaik)**, Turbo FP16; bisa impor `.bin` sendiri.
   - **Qwen3-ASR 0.6B (eksperimental)** lewat sherpa-onnx: 30+ bahasa termasuk Indonesia, decoder 0,6B int8 (±940 MB, arm64, RAM ≥6 GB). Benchmark 2026 menunjukkan WER Indonesia ±5,0% vs Whisper large-v3-turbo ±8,8%, tetapi lebih lambat dan berat. Ditandai **Eksperimental** di UI; unduhan manual, bukan bagian dari auto-tune.
   - **Rekomendasi perangkat**: memilih model dari RAM/SoC/performa tanpa uji kecepatan yang lama.
-  - Android on-device (`SpeechRecognizer`) — instan, gratis, khusus mic.
+  - Android on-device (`SpeechRecognizer`) — khusus mic, Android 12+ dengan layanan pengenalan offline yang tersedia.
   - API cloud dengan **kunci Anda sendiri**: Groq, **Gemini 3 Flash** (kuota gratis terbatas), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, dan endpoint OpenAI-compatible apa pun.
   - **Pemilih model otomatis**: setelah API key ditempel, daftar model diambil langsung dari penyedia (dengan label Gratis/Rekomendasi) — tidak perlu mengetik manual.
 - **Deteksi bunyi (on-device)** — peristiwa bunyi dari YAMNet (hujan, bel pintu, tepuk tangan, gonggongan anjing, …) tampil di transkrip sebagai penanda bunyi kecil dengan timing, bukan sebagai kata yang membingungkan. Bisa dimatikan, lengkap dengan slider sensitivitas.
-- **Pengenalan pembicara** — Notula memberi label suara Pria/Wanita dari pitch, mengelompokkan pembicara tak dikenal (Pria 1, Wanita 2, …), dan bisa memberi nama pada suara yang berulang; profil bernama dikenali pada sesi berikutnya. Embedding tersimpan di perangkat.
-- **Bahasa aplikasi (output)** — transkrip bisa diterjemahkan ke bahasa tampilan (Indonesia/English/Melayu). Terjemahan default memakai Google Translate online dengan ML Kit on-device sebagai fallback offline; pilih ML Kit saja untuk terjemahan yang sepenuhnya offline. Teks non-Latin (Cina, Rusia, Arab, Thailand) otomatis diubah ke huruf Latin.
+- **Pengenalan pembicara (opsional)** — Notula memberi label suara Pria/Wanita dari pitch, mengelompokkan pembicara tak dikenal (Pria 1, Wanita 2, …), dan bisa memberi nama pada suara yang berulang; profil bernama dikenali pada sesi berikutnya. Embedding disimpan terenkripsi di perangkat.
+- **Bahasa aplikasi (output)** — transkrip bisa diterjemahkan ke bahasa tampilan (Indonesia/English/Melayu). Terjemahan default memakai ML Kit on-device (model bahasa perlu diunduh sekali). Pilihan Google atau Otomatis mengirim teks ke Google Translate setelah dipilih pengguna. Teks non-Latin (Cina, Rusia, Arab, Thailand) otomatis diubah ke huruf Latin.
 - **Impor file audio** (wav/mp3/m4a/ogg/opus) untuk voice note yang tidak bisa ditangkap langsung.
 - **Tipografi transkrip**: 14 pilihan huruf (Inter, Poppins, Plus Jakarta, Space Grotesk, Lexend, Rubik, Nunito, Quicksand, JetBrains Mono, Lora, Merriweather, Playfair, Caveat + sistem) dengan pengatur ukuran, ketebalan, jarak huruf, dan tinggi baris.
 - Riwayat sesi otomatis, salin/bagikan, mode gelap edge-to-edge, animasi waveform, dan notifikasi foreground service.
@@ -59,7 +60,7 @@ Jangan sertakan API key atau data pribadi dalam laporan.
    - **API**: tempel API key, model bisa diubah.
 2. Pilih mode sumber di layar Transkrip: **Mikrofon / Suara aplikasi / Mic + aplikasi**.
 3. Untuk audio aplikasi, Android akan menampilkan dialog izin "rekam atau siarkan" — setujui.
-4. Untuk membatasi aplikasi tertentu: aktifkan **Filter aplikasi** dan pilih aplikasinya (butuh izin Accessibility; dibuka lewat tombol di pengaturan).
+4. Untuk membatasi aplikasi tertentu: aktifkan **Filter aplikasi** dan pilih aplikasinya (filter UID aplikasi; tidak membutuhkan izin Aksesibilitas).
 5. Tekan tombol mic untuk mulai/berhenti. Transkrip tersimpan otomatis di **Riwayat**.
 
 ## Fallback otomatis
@@ -68,7 +69,7 @@ Saat merekam, Notula memilih mesin yang benar-benar tersedia:
 
 1. **Mesin pilihan** (mis. mesin cloud) jika internet ada.
 2. **Whisper lokal** jika internet mati/tidak stabil dan model lokal sudah ada.
-3. **Android bawaan** (khusus mode mikrofon) jika model lokal belum ada.
+3. **Android on-device** (khusus mode mikrofon pada perangkat yang mendukung) jika model lokal belum ada.
 
 Fallback ditampilkan sebagai banner **“Mode fallback”** di layar Transkrip dan tetap terlihat selama sesi. Mode sumber default adalah **Mikrofon**; untuk mode audio aplikasi, fallback ke Android tidak dipakai karena Android hanya bisa mengenali mikrofon.
 
@@ -112,7 +113,7 @@ Bisa dimatikan di sakelar **Unduh otomatis model terbaik**.
 ## Perlindungan model lokal (anti-hang)
 
 - Sebelum memakai model lokal, aplikasi mengecek **RAM tersedia** (bobot model × 1,6 + 450 MB). Model yang tidak muat otomatis dilewati dan dipilih model terpasang terbaik yang muat.
-- Berkas model divalidasi terhadap **ukuran resmi** (±2%); unduhan terpotong ditolak sebelum dimuat (mencegah native abort/aplikasi tertutup).
+- Berkas model divalidasi terhadap **ukuran resmi dan SHA-256**; unduhan terpotong ditolak sebelum dimuat (mencegah native abort/aplikasi tertutup).
 - Inferensi memakai maksimal **2–3 thread** dengan prioritas latar, dan potongan 1–2 detik **digabung** menjadi 4–12 detik agar CPU tidak dipanggil berulang untuk jendela 30 detik.
 - Jika RAM menipis saat merekam, sesi dihentikan dengan pesan yang jelas, bukan crash.
 
@@ -122,21 +123,21 @@ Bisa dimatikan di sakelar **Unduh otomatis model terbaik**.
 - Aplikasi sumber **boleh menolak** dibagikan audionya (`allowAudioPlaybackCapture=false`). WhatsApp dan sebagian pemutar DRM melakukannya. Solusinya: ekspor/simpan voice note sebagai file, lalu pakai **File → impor audio**.
 - **Panggilan suara** tidak dapat direkam langsung oleh aplikasi pihak ketiga. Gunakan mode **Mikrofon** dengan pengeras suara.
 - Transkripsi lokal berjalan di perangkat: kecepatan ±1–3× realtime tergantung CPU HP. Mode API lebih cepat dan lebih akurat untuk bahasa campuran.
-- Mode API mengirim potongan audio ke penyedia yang dipilih. Mode lokal tidak mengirim apa pun.
+- Mode API mengirim potongan audio ke penyedia yang dipilih. Mode pengenalan lokal tidak mengirim audio. Terjemahan Google/Otomatis mengirim teks bila dipilih pengguna.
 
 ## Build
 
-Prasyarat: JDK 17, Android SDK 34, NDK 27.3, CMake 3.22.
+Prasyarat: JDK 17, Android SDK 36, NDK 27.3, CMake 3.22.
 
 ```bash
-gradle :app:assembleDebug          # APK debug
-gradle :app:assembleRelease        # APK release bertanda tangan
+./gradlew :app:assembleGithubDebug -Pabi=arm64-v8a          # APK debug
+./gradlew :app:assembleGithubRelease -Pabi=arm64-v8a        # APK release bertanda tangan
 ```
 
 Konfigurasi tanda tangan dibaca dari `keystore.properties` lokal opsional
-(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) — jangan pernah commit keystore (`*.jks` di-gitignore). CI menandatangani dari secret `CI_KEYSTORE_B64` bila ada.
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) — jangan pernah commit keystore (`*.jks` di-gitignore). Rilis bertag memerlukan secret `CI_KEYSTORE_B64`, `CI_KEYSTORE_PASSWORD`, `CI_KEY_PASSWORD`, dan `CI_KEY_ALIAS`; gunakan identitas penandatanganan lama.
 
-APK hasil build: `app/build/outputs/apk/release/app-release.apk`.
+APK hasil build: `app/build/outputs/apk/github/release/`.
 
 ## Struktur
 
@@ -144,7 +145,6 @@ APK hasil build: `app/build/outputs/apk/release/app-release.apk`.
 app/src/main/
   cpp/                     whisper.cpp + JNI (whisper_jni.cpp)
   java/id/notula/app/
-    capture/               Accessibility service + pelacak aplikasi
     core/                  model, preferensi, bus state, penyimpanan sesi
     service/               foreground service perekaman & transkripsi
     stt/                   mesin STT (Whisper lokal, API, VAD, decoder file)
@@ -166,3 +166,12 @@ Jika Notula membantu Anda — mengikuti percakapan, panggilan, kelas, atau video
 - Fonta Google Fonts — SIL Open Font License 1.1.
 - Kode aplikasi ini dibuat khusus untuk proyek Notula.
 - Library native: whisper.cpp disertakan dari sumber di `app/src/main/cpp/whisper.cpp`; sherpa-onnx dan ONNX Runtime disertakan sebagai binary siap pakai di `app/src/main/jniLibs/` (lihat rilis upstream masing-masing untuk asal-usulnya).
+
+## Perubahan keamanan v1.58
+
+- ML Kit offline adalah default; Google/Otomatis hanya setelah pilihan pengguna.
+- Filter audio berdasarkan UID, tanpa layanan Aksesibilitas. Daftar kosong menghentikan capture aplikasi.
+- Server kustom wajib HTTPS; API key tidak disimpan dalam teks biasa. Fitur pengenalan suara/pembicara bersifat opt-in.
+- Riwayat disimpan secara transaksional dengan checkpoint; data JSON lama diimpor sebelum dihapus.
+- Build Play menggunakan penyimpanan privat dan tidak meminta akses semua berkas/aplikasi. Build GitHub tetap menyediakan penyimpanan model publik opsional.
+- Checklist uji dan rilis: [hardening-validation.md](docs/hardening-validation.md).

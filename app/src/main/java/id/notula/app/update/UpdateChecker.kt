@@ -32,6 +32,7 @@ object UpdateChecker {
         .build()
 
     suspend fun check(currentVersion: String): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
+        if (BuildConfig.PLAY_BUILD) return@withContext Result.success(null)
         runCatching {
             UpdateState.checking.value = true
             UpdateState.message.value = null

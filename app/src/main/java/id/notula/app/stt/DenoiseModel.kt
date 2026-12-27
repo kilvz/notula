@@ -171,6 +171,9 @@ object DenoiseModel {
         for (rel in rels(sp)) {
             val size = expectedSize(sp, rel) ?: return null
             val f = file(ctx, rel, size) ?: return null
+            val hash = sp.files.firstOrNull { it.rel == rel }?.sha256
+                ?: sp.archive?.entries?.firstOrNull { it.rel == rel }?.sha256 ?: return null
+            if (!id.notula.app.util.Hash.sha256(f).equals(hash, ignoreCase = true)) return null
             paths += f.absolutePath
         }
         return Opened(paths, emptyList())

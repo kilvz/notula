@@ -134,7 +134,6 @@ fun SettingsScreen(
     val bench by LocalBench.state.collectAsStateWithLifecycle()
     val tuner by LocalAutoTuner.state.collectAsStateWithLifecycle()
     val qwen by QwenManager.progress.collectAsStateWithLifecycle()
-    val a11yEnabled by Tracker.enabled.collectAsStateWithLifecycle()
     var confirmReset by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
     var deleteRequest by remember { mutableStateOf<LocalModels.Model?>(null) }
@@ -150,7 +149,6 @@ fun SettingsScreen(
     val fileJobState by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
     val voiceCount by History.voices.profiles.collectAsStateWithLifecycle()
 
-    val a11yOn = a11yEnabled || remember { Tracker.isServiceEnabled(ctx) }
 
     val listState = rememberLazyListState()
     LaunchedEffect(scrollRequest) {
@@ -563,7 +561,7 @@ fun SettingsScreen(
                     Column(Modifier.weight(1f)) {
                         Text(UiStrings.s030, color = TextHigh, fontSize = 13.sp)
                         Text(
-                            UiStrings.s098,
+                            UiText.filterAppsSubtitle,
                             color = TextLow, fontSize = 11.sp
                         )
                     }
@@ -598,43 +596,7 @@ fun SettingsScreen(
                         )
                         Icon(Icons.Rounded.ArrowOutward, null, tint = TextLow, modifier = Modifier.size(15.dp))
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (a11yOn) Mint.copy(alpha = 0.08f) else Amber.copy(alpha = 0.08f))
-                            .border(
-                                1.dp,
-                                if (a11yOn) Mint.copy(alpha = 0.25f) else Amber.copy(alpha = 0.25f),
-                                RoundedCornerShape(12.dp)
-                            )
-                            .clickable {
-                                runCatching {
-                                    ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            Modifier
-                                .size(8.dp)
-                                .background(if (a11yOn) Mint else Amber, CircleShape)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                if (a11yOn) UiStrings.s067 else UiStrings.s008,
-                                color = if (a11yOn) Mint else Amber, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                if (a11yOn) UiStrings.s151
-                                else UiStrings.s209,
-                                color = TextLow, fontSize = 10.5.sp
-                            )
-                        }
-                    }
+
                 }
 
                 Spacer(Modifier.height(12.dp))
@@ -660,7 +622,6 @@ fun SettingsScreen(
                     PackageManager.PERMISSION_GRANTED
                 val overlayOk = AndroidSettings.canDrawOverlays(ctx)
                 val storageOk = remember { ModelPaths.isPublicActive() }
-                val a11yOk = Tracker.isServiceEnabled(ctx)
 
                 PermissionRow(
                     title = UiText.microphone,
@@ -686,6 +647,7 @@ fun SettingsScreen(
                         }
                     }
                 )
+                if (!id.notula.app.BuildConfig.PLAY_BUILD) {
                 PermissionRow(
                     title = UiStrings.s221,
                     granted = storageOk,
@@ -700,15 +662,8 @@ fun SettingsScreen(
                         }
                     }
                 )
-                PermissionRow(
-                    title = UiStrings.s066,
-                    granted = a11yOk,
-                    onAction = {
-                        runCatching {
-                            ctx.startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS))
-                        }
-                    }
-                )
+                }
+
             }
         }
 
@@ -1296,7 +1251,7 @@ fun SettingsScreen(
                     }
                 }
 
-                run {
+                if (!id.notula.app.BuildConfig.PLAY_BUILD) {
                 Spacer(Modifier.height(12.dp))
                 DividerLine()
                 Spacer(Modifier.height(10.dp))
@@ -1405,6 +1360,7 @@ fun SettingsScreen(
         SpeakerSheet(onDismiss = { showSpeakers = false })
     }
 
+    val clearScope = rememberCoroutineScope()
     if (confirmReset) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
@@ -1412,8 +1368,10 @@ fun SettingsScreen(
             text = { Text(UiStrings.s268) },
             confirmButton = {
                 TextButton(onClick = {
-                    History.store.clearAllSync()
-                    SessionBus.clearLines()
+                    if (!id.notula.app.core.SessionGuard.isBusy()) clearScope.launch {
+                        runCatching { History.store.clearAll() }.onSuccess { SessionBus.clearLines() }
+                            .onFailure { SessionBus.fail(it.message ?: "History deletion failed") }
+                    }
                     confirmReset = false
                 }) { Text(UiStrings.s099, color = Coral) }
             },

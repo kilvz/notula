@@ -22,6 +22,7 @@ object KeystoreCrypto {
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val GCM_TAG_BITS = 128
 
+    @Synchronized
     private fun secretKey(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
@@ -35,6 +36,23 @@ object KeystoreCrypto {
             .build()
         gen.init(spec)
         return gen.generateKey()
+    }
+
+    // Distinct purpose prefix avoids confusing encrypted text with legacy plaintext.
+    fun seal(text: String): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        return "enc:v1:" + Base64.encodeToString(
+            cipher.iv + cipher.doFinal(text.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+    }
+
+    fun unseal(value: String): String {
+        require(value.startsWith("enc:v1:"))
+        val payload = Base64.decode(value.removePrefix("enc:v1:"), Base64.NO_WRAP)
+        require(payload.size > 12)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(GCM_TAG_BITS, payload.copyOfRange(0, 12)))
+        return String(cipher.doFinal(payload.copyOfRange(12, payload.size)), Charsets.UTF_8)
     }
 
     fun encryptKeys(keys: Map<String, String>): String? = runCatching {
