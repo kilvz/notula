@@ -39,5 +39,7 @@ For each engine in the matrix use the same public-domain or user-supplied synthe
 
 ## Dependency and native provenance gate
 
+The CI release-validation artifact includes SHA-256 fingerprints, ELF machine and 16 KiB PT_LOAD alignment for shipped libraries, merged manifest permissions, and resolved Gradle dependency reports. `scripts/verify_artifacts.py` pins the vendored Git object IDs from the audited revision; deliberate dependency upgrades must update these pins after review. The vendored whisper.cpp CMake metadata declares version 1.7.6, but this does not establish the exact upstream commit. See `native-provenance.md`.
+
 Record exact upstream release/commit, license, published digest and locally computed SHA-256 for the vendored whisper.cpp tree, bundled ONNX Runtime and sherpa-onnx .so files, and YAMNet asset. Git blob identities alone do not establish upstream provenance. Inspect native binaries (ABI, target-page alignment, exported symbols), review Gradle dependency lock/verification metadata, and run dependency vulnerability scanning against the resolved graph. Do not claim these artifacts are vulnerability-free without this evidence.
 

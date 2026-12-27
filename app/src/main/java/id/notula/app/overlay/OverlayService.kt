@@ -1,6 +1,7 @@
 package id.notula.app.overlay
 
 import id.notula.app.core.UiText
+import id.notula.app.core.UiStrings
 import android.Manifest
 import android.app.Service
 import android.content.Context

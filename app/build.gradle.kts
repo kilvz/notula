@@ -45,6 +45,7 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += listOf(
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
                     "-DWHISPER_BUILD_EXAMPLES=OFF",
                     "-DWHISPER_BUILD_TESTS=OFF",
                     "-DWHISPER_BUILD_SERVER=OFF",

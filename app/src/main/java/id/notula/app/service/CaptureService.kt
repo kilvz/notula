@@ -323,11 +323,11 @@ class CaptureService : Service() {
             if (prefs.localModelId == "custom" && prefs.customModelPath != null) {
                 modelPath = prefs.customModelPath
             } else {
-                val choice = MemoryGuard.resolveLocalModel(this, prefs)
+                val choice = MemoryGuard.resolveLocalModel(this@CaptureService, prefs)
                     ?: throw IllegalStateException(
-                        UiText.noLocalModel(MemoryGuard.summary(this))
+                        UiText.noLocalModel(MemoryGuard.summary(this@CaptureService))
                     )
-                val file = LocalModels.fileFor(this, choice.id)
+                val file = LocalModels.fileFor(this@CaptureService, choice.id)
                 if (!LocalModels.isComplete(file, choice.id)) {
                     throw IllegalStateException(UiText.modelIncomplete)
                 }
@@ -335,19 +335,19 @@ class CaptureService : Service() {
                 memoryNote = choice.note
                 android.util.Log.d(
                     "MemoryGuard",
-                    "preferred=${prefs.localModelId} chosen=${choice.id} avail=${MemoryGuard.info(this).availMb}MB"
+                    "preferred=${prefs.localModelId} chosen=${choice.id} avail=${MemoryGuard.info(this@CaptureService).availMb}MB"
                 )
             }
         } else if (prefs.engine == Engine.QWEN) {
-            val mem = MemoryGuard.info(this)
+            val mem = MemoryGuard.info(this@CaptureService)
             if (mem.availMb < 2200 || mem.totalMb < 5500) {
                 val localPrefs = prefs.copy(engine = Engine.LOCAL)
-                val fallback = MemoryGuard.resolveLocalModel(this, localPrefs)
+                val fallback = MemoryGuard.resolveLocalModel(this@CaptureService, localPrefs)
                     ?: throw IllegalStateException(
                         UiText.qwenLowRam(mem.availMb)
                     )
                 prefs = localPrefs
-                modelPath = LocalModels.fileFor(this, fallback.id)?.absolutePath
+                modelPath = LocalModels.fileFor(this@CaptureService, fallback.id)?.absolutePath
                 memoryNote = UiText.qwenFallbackWhisper(
                     LocalModels.byId(fallback.id)?.title ?: fallback.id
                 )
@@ -363,7 +363,7 @@ class CaptureService : Service() {
         memoryNote?.let { SessionBus.setNote(it) }
         // Pengurang derau eksperimental (model GTCRN diunduh terpisah).
         if (prefs.denoise) {
-            val handle = DenoiseModel.open(this, prefs.denoiseModel)
+            val handle = DenoiseModel.open(this@CaptureService, prefs.denoiseModel)
             if (handle == null) {
                 SessionBus.setNote(UiText.denoiseModelMissing)
             } else {
