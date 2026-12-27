@@ -52,6 +52,7 @@ object SessionBus {
     private val _fallbackNote = MutableStateFlow<String?>(null)
     val fallbackNote: StateFlow<String?> = _fallbackNote.asStateFlow()
 
+    @Synchronized
     fun start(engineLabel: String, fallbackNote: String? = null) {
         _fallbackNote.value = fallbackNote
         _lines.value = emptyList()
@@ -63,21 +64,28 @@ object SessionBus {
         _engineLabel.value = engineLabel
     }
 
+    @Synchronized
     fun running(status: String = UiStrings.s169) {
+        // A late recognizer callback cannot reopen an errored or stopping session.
+        if (_status.value != CaptureStatus.STARTING && _status.value != CaptureStatus.RUNNING) return
         _status.value = CaptureStatus.RUNNING
         _statusText.value = status
     }
 
+    @Synchronized
     fun status(text: String) {
+        if (_status.value == CaptureStatus.ERROR || _status.value == CaptureStatus.STOPPING) return
         _statusText.value = text
     }
 
+    @Synchronized
     fun fail(message: String) {
         _status.value = CaptureStatus.ERROR
         _statusText.value = message
     }
 
     /** Sesi sedang dibongkar: UI langsung tahu dan tidak bisa memulai sesi baru. */
+    @Synchronized
     fun stopping(text: String = UiStrings.s367) {
         if (_status.value == CaptureStatus.ERROR) return
         _status.value = CaptureStatus.STOPPING
@@ -86,6 +94,7 @@ object SessionBus {
         _interim.value = ""
     }
 
+    @Synchronized
     fun stop(keepError: Boolean = false) {
         if (!keepError) {
             _status.value = CaptureStatus.IDLE

@@ -16,10 +16,13 @@ import org.json.JSONObject
 import java.io.File
 
 /** Transactions protect history; individual transcript lines are checkpointed incrementally. */
-class SessionStore(context: Context) {
-    private val legacy = File(context.filesDir, "sessions.json")
+class SessionStore(
+    context: Context,
+    databaseName: String = "sessions.db",
+    private val legacy: File = File(context.filesDir, "sessions.json")
+) : java.io.Closeable {
     private val mutex = Mutex()
-    private val db = object : SQLiteOpenHelper(context.applicationContext, "sessions.db", null, 1) {
+    private val db = object : SQLiteOpenHelper(context.applicationContext, databaseName, null, 1) {
         override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE sessions (id TEXT PRIMARY KEY NOT NULL, started INTEGER NOT NULL, ended INTEGER NOT NULL)")
@@ -63,6 +66,8 @@ class SessionStore(context: Context) {
             _sessions.value = emptyList()
         }
     }
+
+    override fun close() { db.close() }
 
     private fun ensureLoaded() {
         if (loaded) return

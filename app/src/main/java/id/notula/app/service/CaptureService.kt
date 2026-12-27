@@ -86,6 +86,7 @@ class CaptureService : Service() {
         private const val NOTIF_ID = 41
 
         fun start(context: Context, projectionCode: Int = 0, projectionData: Intent? = null) {
+            if (id.notula.app.core.SessionGuard.isBusy()) return
             val i = Intent(context, CaptureService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_CODE, projectionCode)
@@ -258,18 +259,29 @@ class CaptureService : Service() {
                 @Suppress("DEPRECATION") intent?.getParcelableExtra(EXTRA_DATA)
             }
             if (data == null) {
-                scope.launch { shutdown(UiText.appAudioPermissionMissing) }
+                scope.launch {
+                    SessionBus.fail(UiText.appAudioPermissionMissing)
+                    shutdown(UiText.appAudioPermissionMissing)
+                }
                 return
             }
             val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = runCatching { mgr.getMediaProjection(code, data) }.getOrNull()
             if (projection == null) {
-                scope.launch { shutdown(UiText.appAudioStartFailed) }
+                scope.launch {
+                    SessionBus.fail(UiText.appAudioStartFailed)
+                    shutdown(UiText.appAudioStartFailed)
+                }
                 return
             }
             projection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() {
-                    scope.launch { shutdown(UiText.appAudioStoppedBySystem) }
+                    if (!running) return
+                    scope.launch {
+                        if (!running) return@launch
+                        SessionBus.fail(UiText.appAudioStoppedBySystem)
+                        shutdown(UiText.appAudioStoppedBySystem)
+                    }
                 }
             }, Handler(Looper.getMainLooper()))
         }
@@ -923,12 +935,17 @@ class CaptureService : Service() {
         open.forEach { r -> runCatching { r.stop() } }
         runCatching { projection?.stop() }
         wakeLock?.let { runCatching { if (it.isHeld) it.release() } }
-        scope.cancel()
         if (id.notula.app.core.SessionGuard.owns(ownerToken)) {
-            id.notula.app.core.SessionGuard.release(ownerToken)
-            if (SessionBus.status.value == CaptureStatus.RUNNING || SessionBus.status.value == CaptureStatus.STARTING)
+            if (SessionBus.status.value in setOf(CaptureStatus.RUNNING, CaptureStatus.STARTING, CaptureStatus.STOPPING))
                 SessionBus.fail(if (UiStrings.isEnglish) "Recording ended unexpectedly; saved checkpoints remain in History" else "Perekaman berhenti; riwayat terakhir tersimpan")
+            // Cancellation cannot interrupt an in-flight native inference call. Retain
+            // ownership until all children have actually exited, preventing old audio
+            // or a checkpoint from leaking into the next recording.
+            scope.coroutineContext[Job]?.invokeOnCompletion {
+                id.notula.app.core.SessionGuard.release(ownerToken)
+            }
         }
+        scope.cancel()
         super.onDestroy()
     }
 

@@ -6,7 +6,7 @@ This checklist describes tests to run, not test results. Do not tag or publish u
 
 - Run `./gradlew :app:testGithubDebugUnitTest :app:testPlayDebugUnitTest :app:lintGithubDebug :app:lintPlayDebug -Pabi=arm64-v8a`.
 - Build `assembleGithubRelease` and `bundlePlayRelease` with the same ABI flag.
-- Run `./gradlew :app:connectedGithubDebugAndroidTest -Pabi=arm64-v8a` on an ARM64 test phone with synthetic/non-sensitive data.
+- CI runs isolated database and Keystore instrumentation tests on an Android 35 x86_64 emulator. The app’s ARM64-specific native engines are not exercised by that job. Run `./gradlew :app:connectedGithubDebugAndroidTest -Pabi=arm64-v8a` on an ARM64 test phone with synthetic/non-sensitive data.
 - Inspect merged manifests: Play must not declare MANAGE_EXTERNAL_STORAGE, QUERY_ALL_PACKAGES, or the legacy Accessibility service. Both must reject cleartext.
 - Configure the four CI signing secrets using the **existing** GitHub signing identity: CI_KEYSTORE_B64, CI_KEYSTORE_PASSWORD, CI_KEY_PASSWORD, CI_KEY_ALIAS. Do not rotate the key merely because its old password was public.
 - Verify certificate identity against the installed prior release before tagging; GitHub APK and Play upload signing are separate.
