@@ -110,13 +110,36 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo no | avdmanager create avd --force --name notula-ci --package "system-images;android-35;google_apis;x86_64"
           mkdir -p validation
+          # Pin both tools to the same writable AVD directory. avdmanager may
+          # otherwise register an AVD under a different SDK/user-home directory.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/notula-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          AVD_PATH="$ANDROID_AVD_HOME/notula-ci.avd"
+          avdmanager create avd --force --name notula-ci \
+            --package "system-images;android-35;google_apis;x86_64" \
+            --device pixel_6 --path "$AVD_PATH" </dev/null
+          test -f "$AVD_PATH/config.ini"
+          if [ ! -f "$ANDROID_AVD_HOME/notula-ci.ini" ]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$AVD_PATH" \
+              > "$ANDROID_AVD_HOME/notula-ci.ini"
+          fi
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx notula-ci
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
           "$ANDROID_HOME/emulator/emulator" -avd notula-ci -no-window -no-audio -no-boot-anim \
             -no-snapshot -gpu swiftshader_indirect > validation/emulator.log 2>&1 &
-          timeout 180s adb wait-for-device
+          EMULATOR_PID=$!
+          adb start-server
           for attempt in $(seq 1 180); do
-            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; then
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              cat validation/emulator.log >&2
+              echo "Android emulator exited before booting" >&2
+              exit 1
+            fi
+            if [ "$(adb get-state 2>/dev/null || true)" = "device" ] &&
+               [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; then
               adb shell settings put global window_animation_scale 0
               adb shell settings put global transition_animation_scale 0
               adb shell settings put global animator_duration_scale 0
@@ -124,6 +147,7 @@ jobs:
             fi
             sleep 2
           done
+          tail -100 validation/emulator.log >&2
           echo "Android emulator did not finish booting" >&2
           exit 1
       - name: Run isolated Android history tests
