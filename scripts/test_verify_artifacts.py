@@ -1,6 +1,7 @@
 import struct
 import unittest
 import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from verify_artifacts import elf_info, verify_library, manifest_report
@@ -39,6 +40,28 @@ class ElfTests(unittest.TestCase):
 
 
 class ManifestTests(unittest.TestCase):
+    def test_restricted_permissions_declared_only_in_github_source(self):
+        app = Path(__file__).resolve().parents[1] / "app" / "src"
+        android_name = "{http://schemas.android.com/apk/res/android}name"
+        restricted = {
+            "android.permission.MANAGE_EXTERNAL_STORAGE",
+            "android.permission.QUERY_ALL_PACKAGES",
+        }
+
+        def declared(flavor):
+            path = app / flavor / "AndroidManifest.xml"
+            if not path.exists():
+                return set()
+            return {
+                node.get(android_name)
+                for node in ET.parse(path).getroot()
+                if node.tag in ("uses-permission", "uses-permission-sdk-23")
+            }
+
+        self.assertFalse(declared("main") & restricted)
+        self.assertFalse(declared("play") & restricted)
+        self.assertTrue(restricted <= declared("github"))
+
     def test_play_rejects_sensitive_permissions_and_cleartext(self):
         xml = """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
           <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
