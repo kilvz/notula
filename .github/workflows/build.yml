@@ -1,59 +1,210 @@
 name: Build APK
 
 on:
+  pull_request:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools'
-
       - name: Install SDK components
         run: |
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;27.3.13750724" "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test release validators
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Tests and lint (both distributions)
+        run: ./gradlew :app:testGithubDebugUnitTest :app:testPlayDebugUnitTest :app:lintGithubDebug :app:lintPlayDebug -Pabi=arm64-v8a --continue
+      - name: Show all lint errors
+        if: failure()
+        shell: bash
+        run: |
+          find app/build -name 'lint-results*.txt' -print -exec grep -B 1 -A 4 'Error:' {} \; || true
+      - name: Build both distributions
+        run: ./gradlew :app:assembleGithubRelease :app:bundlePlayRelease -Pabi=arm64-v8a
+      - name: Record dependency graphs
+        run: |
+          mkdir -p validation
+          ./gradlew :app:dependencies --configuration githubReleaseRuntimeClasspath > validation/github-dependencies.txt
+          ./gradlew :app:dependencies --configuration playReleaseRuntimeClasspath > validation/play-dependencies.txt
+      - name: Verify APK and AAB integrity, native alignment, merged permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          APK=(app/build/outputs/apk/github/release/*.apk)
+          AAB=(app/build/outputs/bundle/playRelease/*.aab)
+          test "${#APK[@]}" -eq 1
+          test "${#AAB[@]}" -eq 1
+          PLAY_MANIFEST=$(find app/build/intermediates/merged_manifests/playRelease -name AndroidManifest.xml -print -quit)
+          GITHUB_MANIFEST=$(find app/build/intermediates/merged_manifests/githubRelease -name AndroidManifest.xml -print -quit)
+          test -f "$PLAY_MANIFEST"
+          test -f "$GITHUB_MANIFEST"
+          python3 scripts/verify_artifacts.py --report validation/integrity.json \
+            --play-manifest "$PLAY_MANIFEST" --github-manifest "$GITHUB_MANIFEST" \
+            "${APK[@]}" "${AAB[@]}"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "${APK[0]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-validation
+          path: |
+            validation/
+            app/build/reports/lint-results*
+            app/build/intermediates/lint_intermediate_text_report/
+            app/build/test-results/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-builds
+          path: |
+            app/build/outputs/apk/github/release/*.apk
+            app/build/outputs/bundle/playRelease/*.aab
+          if-no-files-found: error
 
-      - uses: gradle/actions/setup-gradle@v3
+  instrumented-history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - name: Install emulator and SDK components
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;27.3.13750724" "cmake;3.22.1" \
+            "emulator" "system-images;android-35;google_apis;x86_64"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Enable emulator acceleration
+        shell: bash
+        run: |
+          test -c /dev/kvm
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            sudo chown root:"$(id -gn)" /dev/kvm
+            sudo chmod 660 /dev/kvm
+          fi
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+      - name: Boot a clean Android test device
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p validation
+          # Pin both tools to the same writable AVD directory. avdmanager may
+          # otherwise register an AVD under a different SDK/user-home directory.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/notula-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          AVD_PATH="$ANDROID_AVD_HOME/notula-ci.avd"
+          avdmanager create avd --force --name notula-ci \
+            --package "system-images;android-35;google_apis;x86_64" \
+            --device pixel_6 --path "$AVD_PATH" </dev/null
+          test -f "$AVD_PATH/config.ini"
+          if [ ! -f "$ANDROID_AVD_HOME/notula-ci.ini" ]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$AVD_PATH" \
+              > "$ANDROID_AVD_HOME/notula-ci.ini"
+          fi
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx notula-ci
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/emulator/emulator" -avd notula-ci -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader_indirect > validation/emulator.log 2>&1 &
+          EMULATOR_PID=$!
+          adb start-server
+          for attempt in $(seq 1 180); do
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              cat validation/emulator.log >&2
+              echo "Android emulator exited before booting" >&2
+              exit 1
+            fi
+            if [ "$(adb get-state 2>/dev/null || true)" = "device" ] &&
+               [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; then
+              adb shell settings put global window_animation_scale 0
+              adb shell settings put global transition_animation_scale 0
+              adb shell settings put global animator_duration_scale 0
+              exit 0
+            fi
+            sleep 2
+          done
+          tail -100 validation/emulator.log >&2
+          echo "Android emulator did not finish booting" >&2
+          exit 1
+      - name: Run isolated Android history tests
+        run: ./gradlew :app:connectedGithubDebugAndroidTest -Pabi=x86_64
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-instrumentation-results
+          path: |
+            app/build/outputs/androidTest-results/connected/
+            app/build/reports/androidTests/connected/
+            validation/emulator.log
+          if-no-files-found: ignore
+      - name: Stop emulator
+        if: always()
+        run: adb emu kill || true
 
-      - name: Unit tests
-        run: ./gradlew :app:testReleaseUnitTest
-
-      - name: Build public APK
-        run: ./gradlew :app:assembleRelease -Pabi=arm64-v8a
-
-      - name: Sign APK (CI key from secret)
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [build, instrumented-history]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-builds
+          path: builds
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;35.0.0'
+      - name: Sign and verify GitHub APK
         env:
           CI_KEYSTORE_B64: ${{ secrets.CI_KEYSTORE_B64 }}
+          CI_KEYSTORE_PASSWORD: ${{ secrets.CI_KEYSTORE_PASSWORD }}
+          CI_KEY_PASSWORD: ${{ secrets.CI_KEY_PASSWORD }}
+          CI_KEY_ALIAS: ${{ secrets.CI_KEY_ALIAS }}
+        shell: bash
         run: |
-          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -n1)
-          if [ -n "$CI_KEYSTORE_B64" ]; then
-            echo "$CI_KEYSTORE_B64" | base64 -d > ci-keystore.jks
-            $ANDROID_HOME/build-tools/34.0.0/apksigner sign \
-              --ks ci-keystore.jks --ks-pass pass:notula-public \
-              --key-pass pass:notula-public --ks-key-alias notula "$APK"
-          elif [ "${{ github.ref_type }}" = "tag" ]; then
-            echo "::error::Release tag build tanpa secret CI_KEYSTORE_B64 menghasilkan APK unsigned. Aborting."
-            exit 1
-          else
-            echo "::warning::Secret CI_KEYSTORE_B64 kosong — APK tidak ditandatangani (workflow_dispatch saja)."
-          fi
-          $ANDROID_HOME/build-tools/34.0.0/apksigner verify "$APK" || true
-
+          set -euo pipefail
+          : "${CI_KEYSTORE_B64:?Missing signing keystore}"
+          : "${CI_KEYSTORE_PASSWORD:?Missing keystore password}"
+          : "${CI_KEY_PASSWORD:?Missing key password}"
+          : "${CI_KEY_ALIAS:?Missing key alias}"
+          KEYSTORE="$(mktemp)"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          printf '%s' "$CI_KEYSTORE_B64" | base64 --decode > "$KEYSTORE"
+          APK=$(find builds -type f -name '*.apk' -print -quit)
+          test -n "$APK"
+          mkdir -p release
+          SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$SIGNER" sign --ks "$KEYSTORE" --ks-pass env:CI_KEYSTORE_PASSWORD \
+            --key-pass env:CI_KEY_PASSWORD --ks-key-alias "$CI_KEY_ALIAS" \
+            --out "release/Notula-${GITHUB_REF_NAME}.apk" "$APK"
+          "$SIGNER" verify --verbose "release/Notula-${GITHUB_REF_NAME}.apk"
+          (cd release && sha256sum *.apk > SHA256SUMS.txt)
       - uses: softprops/action-gh-release@v2
         with:
-          files: app/build/outputs/apk/release/*.apk
+          files: release/*
+          fail_on_unmatched_files: true

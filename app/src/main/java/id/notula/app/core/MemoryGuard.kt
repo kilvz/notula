@@ -42,7 +42,7 @@ object MemoryGuard {
     data class LocalChoice(val id: String, val note: String?)
 
     private val ORDER = listOf(
-        "turbo-q5", "turbo", "medium-q5", "small-q5", "small", "base-q5", "base", "tiny"
+        "turbo", "turbo-q5", "medium-q5", "small", "small-q5", "base", "tiny", "base-q5"
     )
 
     /**
@@ -53,7 +53,7 @@ object MemoryGuard {
      */
     fun resolveLocalModel(context: Context, prefs: Prefs): LocalChoice? {
         fun ok(id: String): Boolean {
-            if (prefs.rejectedModels.contains(id)) return false
+            if (prefs.rejectedModels.contains(id) || prefs.corruptModels.contains(id)) return false
             if (!LocalModels.isComplete(LocalModels.fileFor(context, id), id)) return false
             return canLoad(context, id)
         }

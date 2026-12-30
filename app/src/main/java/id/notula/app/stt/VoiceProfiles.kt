@@ -36,6 +36,7 @@ data class VoiceProfile(
 class VoiceStore(private val context: Context) {
 
     private val file = File(context.filesDir, "voice_profiles.json")
+    private val atomic = android.util.AtomicFile(file)
 
     private val _profiles = MutableStateFlow<List<VoiceProfile>>(emptyList())
     val profiles: StateFlow<List<VoiceProfile>> = _profiles.asStateFlow()
@@ -43,7 +44,8 @@ class VoiceStore(private val context: Context) {
     suspend fun load() = withContext(Dispatchers.IO) {
         if (!file.exists()) return@withContext
         runCatching {
-            val arr = JSONArray(file.readText())
+            val stored = atomic.readFully().toString(Charsets.UTF_8)
+            val arr = JSONArray(if (stored.startsWith("enc:v1:")) id.notula.app.core.KeystoreCrypto.unseal(stored) else stored)
             val list = ArrayList<VoiceProfile>(arr.length())
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
@@ -58,6 +60,7 @@ class VoiceStore(private val context: Context) {
                 )
             }
             _profiles.value = list
+            if (!stored.startsWith("enc:v1:")) persist()
         }
     }
 
@@ -229,7 +232,7 @@ class VoiceStore(private val context: Context) {
 
     suspend fun clear() = withContext(Dispatchers.IO) {
         _profiles.value = emptyList()
-        runCatching { file.delete() }
+        atomic.delete()
     }
 
     private fun persist() {
@@ -245,7 +248,15 @@ class VoiceStore(private val context: Context) {
                         .put("emb", encodeEmb(p.emb))
                 )
             }
-            file.writeText(arr.toString())
+            val encrypted = id.notula.app.core.KeystoreCrypto.seal(arr.toString())
+            val stream = atomic.startWrite()
+            try {
+                stream.write(encrypted.toByteArray(Charsets.UTF_8))
+                atomic.finishWrite(stream)
+            } catch (e: Throwable) {
+                atomic.failWrite(stream)
+                throw e
+            }
         }
     }
 

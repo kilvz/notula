@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import id.notula.app.stt.QwenManager
 
-class PrefsStore(context: Context) {
+class PrefsStore(private val context: Context) {
 
     private val sp = context.getSharedPreferences("notula_prefs", Context.MODE_PRIVATE)
 
@@ -14,6 +14,14 @@ class PrefsStore(context: Context) {
         // migrasi: paksa "selalu terjemahkan" aktif sekali untuk pengguna lama
         if (sp.getInt("prefs_version", 0) < 2) {
             sp.edit().putBoolean("translate_always", true).putInt("prefs_version", 2).apply()
+        }
+    }
+
+    init {
+        // Require a new, deliberate opt-in for network translation and voice matching.
+        if (sp.getInt("privacy_version", 0) < 1) {
+            sp.edit().putString("translation_engine", "mlkit")
+                .putBoolean("speaker_id", false).putInt("privacy_version", 1).apply()
         }
     }
 
@@ -26,18 +34,24 @@ class PrefsStore(context: Context) {
 
     private fun loadKeys(): Map<String, String> {
         val enc = sp.getString("keys_enc_v2", null)
-        if (enc != null) {
-            return KeystoreCrypto.decryptKeys(enc)?.filterValues { it.isNotBlank() }
-                ?: emptyMap()
-        }
         val legacy = Engine.entries.associate { it.name to (sp.getString("key_${it.name}", "") ?: "") }
             .filterValues { it.isNotBlank() }
+        if (legacy.isEmpty() && enc != null) {
+            return KeystoreCrypto.decryptKeys(enc)?.filterValues { it.isNotBlank() }
+                ?: emptyMap<String, String>().also { notifyKeyError() }
+        }
         if (legacy.isNotEmpty()) {
-            KeystoreCrypto.encryptKeys(legacy)?.let { cipherText ->
+            val cipherText = KeystoreCrypto.encryptKeys(legacy)
+            if (cipherText != null) {
                 sp.edit().apply {
                     putString("keys_enc_v2", cipherText)
                     Engine.entries.forEach { remove("key_${it.name}") }
                 }.apply()
+            } else {
+                // Never leave migrated secrets in plaintext. Re-entry is required.
+                sp.edit().apply { Engine.entries.forEach { remove("key_${it.name}") } }.apply()
+                notifyKeyError()
+                return emptyMap()
             }
         }
         return legacy
@@ -54,7 +68,7 @@ class PrefsStore(context: Context) {
             outputLanguage = sp.getString("output_language", "id") ?: "id",
             uiLanguage = sp.getString("ui_language", "auto") ?: "auto",
             translateAlways = sp.getBoolean("translate_always", true),
-            translationEngine = sp.getString("translation_engine", "auto") ?: "auto",
+            translationEngine = sp.getString("translation_engine", "mlkit") ?: "mlkit",
             mode = CaptureMode.entries.firstOrNull { it.name == sp.getString("mode", null) } ?: CaptureMode.MIC,
             filterApps = sp.getBoolean("filter_apps", false),
             selectedApps = sp.getStringSet("selected_apps", emptySet())?.toSet() ?: emptySet(),
@@ -94,7 +108,7 @@ class PrefsStore(context: Context) {
             denoise = sp.getBoolean("denoise", false),
             denoiseModel = sp.getString("denoise_model", "gtcrn") ?: "gtcrn",
             micGain = sp.getFloat("mic_gain", 1f).coerceIn(0.5f, 3f),
-            speakerId = sp.getBoolean("speaker_id", true),
+            speakerId = sp.getBoolean("speaker_id", false),
             diarize = sp.getBoolean("diarize", true),
             diarizeThreshold = sp.getFloat("diarize_threshold", 0.42f),
             soundThreshold = sp.getFloat("sound_threshold", 0.35f),
@@ -112,17 +126,32 @@ class PrefsStore(context: Context) {
         )
     }
 
+    private fun notifyKeyError() {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            android.widget.Toast.makeText(context.applicationContext,
+                if (UiStrings.isEnglish) "Secure key storage unavailable. Please re-enter the API key."
+                else "Penyimpanan kunci aman tidak tersedia. Masukkan ulang kunci API.",
+                android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Synchronized
     fun update(block: (Prefs) -> Prefs) {
         val next = block(_state.value)
         if (next == _state.value) return
-        persist(next)
+        if (!persist(next)) return
         // Bahasa tampilan dari pengaturan bahasa aplikasi sendiri.
         UiStrings.syncLanguage(next.uiLanguage)
         _state.value = next
     }
 
-    private fun persist(p: Prefs) {
-        val encKeys = KeystoreCrypto.encryptKeys(p.keys)
+    private fun persist(p: Prefs): Boolean {
+        val keysChanged = p.keys != _state.value.keys
+        val encKeys = if (keysChanged) KeystoreCrypto.encryptKeys(p.keys) else null
+        if (keysChanged && encKeys == null) {
+            notifyKeyError()
+            return false
+        }
         sp.edit().apply {
             putString("engine", p.engine.name)
             putString("language", p.language)
@@ -183,12 +212,10 @@ class PrefsStore(context: Context) {
             if (encKeys != null) {
                 putString("keys_enc_v2", encKeys)
                 Engine.entries.forEach { e -> remove("key_${e.name}") }
-            } else {
-                Engine.entries.forEach { e ->
-                    putString("key_${e.name}", p.keys[e.name] ?: "")
-                }
             }
+            Engine.entries.forEach { e -> remove("key_${e.name}") }
         }.apply()
+        return true
     }
 
     fun setKey(engine: Engine, key: String) = update { it.copy(keys = it.keys + (engine.name to key.trim())) }
@@ -271,7 +298,7 @@ object LocalModels {
         if (file == null || !file.exists()) return false
         val model = byId(id) ?: return file.length() > 5_000_000
         if (model.bytes <= 0) return file.length() > 5_000_000
-        return file.length() >= (model.bytes * 0.98).toLong()
+        return file.length() == model.bytes
     }
 
     /** Model lokal terbaik menurut profil perangkat (SoC, RAM, core, kelas performa). */

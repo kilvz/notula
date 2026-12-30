@@ -24,6 +24,30 @@ class SessionBusStatusTest {
     }
 
     @Test
+    fun lateCallbacksCannotOverwriteRecordingError() {
+        SessionBus.start("test")
+        SessionBus.running("Listening")
+        SessionBus.fail("Queue full")
+        SessionBus.status("Processing")
+        SessionBus.running("Listening")
+        assertEquals(CaptureStatus.ERROR, SessionBus.status.value)
+        assertEquals("Queue full", SessionBus.statusText.value)
+        SessionBus.stop()
+    }
+
+    @Test
+    fun lateCallbacksCannotReopenStoppingSession() {
+        SessionBus.start("test")
+        SessionBus.running("Listening")
+        SessionBus.stopping("Draining")
+        SessionBus.status("Transcribing")
+        SessionBus.running("Listening")
+        assertEquals(CaptureStatus.STOPPING, SessionBus.status.value)
+        assertEquals("Draining", SessionBus.statusText.value)
+        SessionBus.stop()
+    }
+
+    @Test
     fun stopAfterStoppingReturnsToIdle() {
         SessionBus.stopping("Menghentikan…")
         SessionBus.stop()

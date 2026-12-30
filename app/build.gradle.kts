@@ -13,7 +13,6 @@ val keystoreProps = Properties().apply {
 
 val ghOwner = (project.findProperty("ghOwner") as String?) ?: "kilvz"
 val ghRepo = (project.findProperty("ghRepo") as String?) ?: "notula"
-val ciSign = (project.findProperty("ciSign") as String?)?.toBoolean() ?: false
 
 android {
     namespace = "id.notula.app"
@@ -21,14 +20,7 @@ android {
     ndkVersion = "27.3.13750724"
 
     signingConfigs {
-        if (ciSign) {
-            create("release") {
-                storeFile = rootProject.file("ci-keystore.jks")
-                storePassword = "notula-public"
-                keyAlias = "notula"
-                keyPassword = "notula-public"
-            }
-        } else if (keystoreProps.getProperty("storeFile") != null) {
+        if (keystoreProps.getProperty("storeFile") != null) {
             create("release") {
                 storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
                 storePassword = keystoreProps.getProperty("storePassword")
@@ -41,9 +33,10 @@ android {
     defaultConfig {
         applicationId = "id.notula.app"
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 36
-        versionCode = 58
-        versionName = "1.57"
+        versionCode = 59
+        versionName = "1.58"
 
         buildConfigField("String", "GITHUB_OWNER", "\"$ghOwner\"")
         buildConfigField("String", "GITHUB_REPO", "\"$ghRepo\"")
@@ -52,6 +45,7 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += listOf(
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
                     "-DWHISPER_BUILD_EXAMPLES=OFF",
                     "-DWHISPER_BUILD_TESTS=OFF",
                     "-DWHISPER_BUILD_SERVER=OFF",
@@ -67,6 +61,18 @@ android {
             val override = (project.findProperty("abi") as String?)
                 ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
             abiFilters += (override ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64"))
+        }
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("github") {
+            dimension = "distribution"
+            buildConfigField("boolean", "PLAY_BUILD", "false")
+        }
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("boolean", "PLAY_BUILD", "true")
         }
     }
 
@@ -99,9 +105,8 @@ android {
         buildConfig = true
     }
     lint {
-        // lintVital memakai Kotlin 1.9 bawaan AGP dan mengeluh soal metadata 2.1
-        checkReleaseBuilds = false
-        abortOnError = false
+        checkReleaseBuilds = true
+        abortOnError = true
     }
 
     packaging {
@@ -141,4 +146,6 @@ dependencies {
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

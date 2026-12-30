@@ -1,6 +1,7 @@
 package id.notula.app.overlay
 
 import id.notula.app.core.UiText
+import id.notula.app.core.UiStrings
 import android.Manifest
 import android.app.Service
 import android.content.Context
@@ -728,6 +729,10 @@ class OverlayService : Service() {
     }
 
     private fun toggleRecording() {
+        if (id.notula.app.stt.FileJob.state.value.active) {
+            Toast.makeText(this, UiStrings.s365, Toast.LENGTH_SHORT).show()
+            return
+        }
         val running = SessionBus.status.value == CaptureStatus.RUNNING ||
             SessionBus.status.value == CaptureStatus.STARTING
         if (SessionBus.status.value == CaptureStatus.STOPPING) return

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.speech.SpeechRecognizer
+import android.os.Build
 import id.notula.app.stt.QwenManager
 
 /**
@@ -24,13 +25,13 @@ object EngineResolver {
     fun hasNetwork(context: Context): Boolean = runCatching {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }.getOrDefault(false)
 
     fun resolve(context: Context, prefs: Prefs): Choice {
         val localReady = localPath(context, prefs) != null
-        val androidReady = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }
-            .getOrDefault(false)
+        val androidReady = isOfflineAndroidAvailable(context)
         val micOnly = prefs.mode == CaptureMode.MIC
         val online = hasNetwork(context)
 
@@ -65,6 +66,11 @@ object EngineResolver {
         }
     }
 
+    fun isOfflineAndroidAvailable(context: Context): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && runCatching {
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        }.getOrDefault(false)
+
     /** Path model lokal yang siap dipakai (mengikuti autoModel/bestModelId). */
     fun localPath(context: Context, prefs: Prefs): String? {
         if (prefs.localModelId == "custom") {
@@ -72,11 +78,11 @@ object EngineResolver {
         }
         if (prefs.autoModel) {
             prefs.bestModelId?.let { id ->
-                LocalModels.fileFor(context, id)?.takeIf { it.exists() }?.let { return it.absolutePath }
+                LocalModels.fileFor(context, id)?.takeIf { LocalModels.isComplete(it, id) }?.let { return it.absolutePath }
             }
         }
         return LocalModels.fileFor(context, prefs.localModelId)
-            ?.takeIf { it.exists() && it.length() > 5_000_000 }
+            ?.takeIf { LocalModels.isComplete(it, prefs.localModelId) }
             ?.absolutePath
     }
 }

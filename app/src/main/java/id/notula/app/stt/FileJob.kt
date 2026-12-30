@@ -1,28 +1,16 @@
 package id.notula.app.stt
 
-import kotlinx.coroutines.async
-import id.notula.app.core.UiStrings
-import id.notula.app.core.UiText
 import android.content.Context
 import android.net.Uri
-import id.notula.app.core.Engine
-import id.notula.app.core.History
-import id.notula.app.core.Session
-import id.notula.app.core.SessionBus
-import id.notula.app.core.SourceApp
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import id.notula.app.core.*
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.UUID
 
-/** Transkripsi file audio yang diimpor pengguna (voice note, rekaman, dsb.). */
+/** Backpressured file decoding: retain at most one bounded VAD segment and one codec buffer. */
 object FileJob {
-
     data class State(
         val active: Boolean = false,
         val done: Int = 0,
@@ -35,188 +23,137 @@ object FileJob {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
+    private var job: Job? = null
 
-    @Volatile private var cancelled = false
+    fun clear() { if (!_state.value.active) _state.value = State() }
+    fun cancel() { job?.cancel() }
 
-    fun clear() { _state.value = State() }
-
-    fun cancel() { cancelled = true }
-
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Synchronized
     fun start(context: Context, uri: Uri, fileName: String) {
-        if (_state.value.active) return
-        val liveStatus = id.notula.app.core.SessionBus.status.value
-        if (liveStatus == id.notula.app.core.CaptureStatus.RUNNING ||
-            liveStatus == id.notula.app.core.CaptureStatus.STARTING ||
-            liveStatus == id.notula.app.core.CaptureStatus.STOPPING
-        ) {
-            _state.value = State(
-                active = false, error = id.notula.app.core.UiStrings.s365
-            )
-            return
-        }
-        cancelled = false
+        if (SessionGuard.isBusy()) return
+        val token = UUID.randomUUID().toString()
+        if (!SessionGuard.acquire(token)) return
+        val app = context.applicationContext
         _state.value = State(active = true, fileName = fileName)
         val prefs = History.prefs.prefs
-
-        scope.launch {
+        job = scope.launch(start = CoroutineStart.ATOMIC) {
             val started = System.currentTimeMillis()
-            var finishedOk = false
-            var engineRef: id.notula.app.stt.SttEngine? = null
-            var speakerRef: SpeakerIdentifier? = null
+            val sessionId = UUID.randomUUID().toString()
+            var engine: SttEngine? = null
+            var speaker: SpeakerIdentifier? = null
+            var detector: SoundDetector? = null
+            var enhancer: SpeechEnhancer? = null
+            var handle: DenoiseModel.Opened? = null
+            var failureMessage: String? = null
+            var startedBus = false
+            var saved: List<TranscriptLine> = emptyList()
+
+            suspend fun checkpoint() {
+                val lines = SessionBus.lines.value
+                if (startedBus && lines.isNotEmpty() && saved != lines) {
+                    History.store.save(Session(sessionId, started, System.currentTimeMillis(), lines))
+                    saved = lines
+                }
+            }
+
             try {
-                val engine = EngineFactory.create(prefs, History.prefs.modelPath(prefs.engine))
-                engineRef = engine
-                val warmup = if (prefs.engine == id.notula.app.core.Engine.LOCAL ||
-                    prefs.engine == id.notula.app.core.Engine.QWEN
-                ) scope.async { runCatching { engine.warmUp() } } else null
-                SessionBus.start("${engine.label} · file")
-                SessionBus.running("Mendekode audio…")
-
-                val pcm = withContext(Dispatchers.IO) {
-                    AudioFileDecoder.decode(context, uri)
-                }
-                if (prefs.soundDetection) {
-                    withContext(Dispatchers.Default) {
-                        runCatching {
-                            SoundDetector(context, prefs.soundThreshold, UiText.soundLabelLanguage(prefs)).use { det ->
-                                var i = 0
-                                while (i < pcm.size) {
-                                    val end = minOf(i + 1600, pcm.size)
-                                    val chunk = pcm.copyOfRange(i, end)
-                                    det.feed(chunk, i * 1000L / 16000).forEach { (label, at) ->
-                                        SessionBus.addSound(label, at)
-                                    }
-                                    i = end
-                                }
-                            }
-                        }
-                    }
-                }
-                var workPcm = pcm
+                val choice = EngineResolver.resolve(app, prefs)
+                val selected = prefs.copy(engine = choice.engine)
+                require(selected.engine != Engine.ANDROID) { UiText.androidEngineMicOnly }
+                val path = if (selected.engine == Engine.LOCAL && selected.localModelId != "custom") {
+                    val model = MemoryGuard.resolveLocalModel(app, selected)
+                        ?: error(UiText.noLocalModel(MemoryGuard.summary(app)))
+                    LocalModels.fileFor(app, model.id)?.absolutePath
+                } else History.prefs.modelPath(selected.engine)
+                var activeEngine = EngineFactory.create(selected, path)
+                engine = activeEngine
+                SessionBus.start("${activeEngine.label} · file", choice.message)
+                startedBus = true
+                SessionBus.running(UiText.loadingLocalModel)
+                activeEngine.warmUp()
+                if (prefs.soundDetection) detector = SoundDetector(app, prefs.soundThreshold, UiText.soundLabelLanguage(prefs))
+                if (prefs.speakerId) speaker = SpeakerIdentifier(app)
+                val diarizer = if (prefs.diarize) SessionDiarizer(prefs.diarizeThreshold) else null
                 if (prefs.denoise) {
-                    val handle = DenoiseModel.open(context, prefs.denoiseModel)
-                    if (handle != null) {
-                        SessionBus.status(UiText.reducingNoise)
-                        val enh = runCatching { SpeechEnhancer(prefs.denoiseModel, handle.paths) }.getOrNull()
-                        if (enh?.available == true) {
-                            runCatching { enh.process(pcm) }.getOrNull()
-                                ?.takeIf { it.isNotEmpty() }
-                                ?.let { workPcm = it }
-                        }
-                        runCatching { enh?.close() }
-                        runCatching { handle.close() }
-                    } else {
-                        SessionBus.status(UiText.denoiseModelMissing)
-                    }
+                    handle = DenoiseModel.open(app, prefs.denoiseModel)
+                    enhancer = handle?.let { SpeechEnhancer(prefs.denoiseModel, it.paths) }
                 }
-                val segments = withContext(Dispatchers.Default) { split(workPcm) }
-                if (segments.isEmpty()) error(UiText.noSpeechInFile)
+                val vad = VadSegmenter(16000, silenceMs = 480, minSpeechMs = 100, maxSegmentMs = 12000)
+                var endOffset = 0L
+                var count = 0
 
-                _state.value = _state.value.copy(total = segments.size)
-                val speaker = if (prefs.speakerId) {
-                    runCatching { SpeakerIdentifier(context) }.getOrNull()
-                } else null
-                speakerRef = speaker
-                val diarizer = if (prefs.diarize) {
-                    SessionDiarizer(prefs.diarizeThreshold)
-                } else null
-                if (warmup != null) {
-                    SessionBus.status(UiText.loadingLocalModel)
-                    warmup.await()
-                }
-                var elapsedAudioMs = 0L
-                segments.forEachIndexed { index, seg ->
-                    if (cancelled) {
-                        engine.close()
-                        SessionBus.status(UiText.cancelled)
-                        runCatching { speaker?.close() }
-                        _state.value = _state.value.copy(active = false, error = UiText.cancelledByUser)
-                        return@launch
+                suspend fun transcribe(seg: ShortArray, offset: Long) {
+                    currentCoroutineContext().ensureActive()
+                    val audio = enhancer?.process(seg) ?: seg
+                    val text = try {
+                        activeEngine.transcribe(audio, 16000)
+                    } catch (e: Exception) {
+                        if (e is CancellationException || !activeEngine.isCloud) throw e
+                        val fallback = MemoryGuard.resolveLocalModel(app, prefs) ?: throw e
+                        val local = EngineFactory.create(prefs.copy(engine = Engine.LOCAL, localModelId = fallback.id),
+                            LocalModels.fileFor(app, fallback.id)?.absolutePath)
+                        activeEngine.close()
+                        activeEngine = local
+                        engine = local
+                        SessionBus.setNote(UiText.engineNotAvailableLocal(UiText.engineTitle(prefs.engine)))
+                        local.transcribe(audio, 16000)
                     }
-                    SessionBus.status(UiText.transcribingPart(index + 1, segments.size))
-                    val text = runCatching { engine.transcribe(seg, 16000) }.getOrElse { e ->
-                        SessionBus.status(e.message ?: UiText.transcriptionFailed)
-                        ""
-                    }
+                    currentCoroutineContext().ensureActive()
                     if (text.isNotBlank()) {
                         val out = Translator.process(text, prefs)
-                        val guess = speaker?.let {
-                            runCatching { it.identify(FloatArray(seg.size) { i -> seg[i] / 32768f }) }
-                                .getOrNull()
-                        }
-                        val turn = guess?.let { g ->
-                            diarizer?.let { d -> runCatching { d.assign(g) }.getOrNull() }
-                        }
-                        SessionBus.addLine(
-                            text = out,
-                            source = SourceApp("file", UiText.audioFileSourceLabel),
-                            engine = engine.label,
-                            audioOffsetMs = elapsedAudioMs,
-                            speaker = turn?.name ?: guess?.name,
+                        val guess = speaker?.identify(FloatArray(audio.size) { i -> audio[i] / 32768f })
+                        val turn = guess?.let { diarizer?.assign(it) }
+                        currentCoroutineContext().ensureActive()
+                        SessionBus.addLine(out, SourceApp("file", UiText.audioFileSourceLabel), activeEngine.label,
+                            audioOffsetMs = offset, speaker = turn?.name ?: guess?.name,
                             speakerGender = turn?.gender ?: guess?.gender,
                             speakerEmb = turn?.emb?.let { VoiceStore.encodeEmb(it) } ?: guess?.embB64,
-                            speakerProfileId = turn?.profileId ?: guess?.profile?.id
-                        )
+                            speakerProfileId = turn?.profileId ?: guess?.profile?.id)
                     }
-                    elapsedAudioMs += seg.size * 1000L / 16000
-                    _state.value = _state.value.copy(done = index + 1)
+                    count++
+                    _state.value = _state.value.copy(done = count)
+                    checkpoint()
                 }
 
-                runCatching { speaker?.close() }
-                engine.close()
-                SessionBus.setLines(SessionBus.lines.value)
-                finishedOk = true
-                val lines = SessionBus.lines.value
-                if (lines.isNotEmpty()) {
-                    History.store.save(
-                        Session(lines = lines, id = UUID.randomUUID().toString(), startedAt = started, endedAt = System.currentTimeMillis())
-                    )
+                withContext(Dispatchers.IO) {
+                    AudioFileDecoder.decode(app, uri) { pcm, presentationMs ->
+                        // Keep the decoder's media timeline including silent intervals.
+                        var index = 0
+                        while (index < pcm.size) {
+                            currentCoroutineContext().ensureActive()
+                            val end = minOf(index + 320, pcm.size)
+                            val frame = pcm.copyOfRange(index, end)
+                            if (presentationMs + index / 16L > endOffset + 300 && vad.isSpeaking) {
+                                vad.flush()?.let { transcribe(it, (endOffset - it.size / 16L).coerceAtLeast(0L)) }
+                            }
+                            endOffset = presentationMs + end / 16L
+                            detector?.feed(frame, endOffset)?.forEach { (label, at) -> SessionBus.addSound(label, at) }
+                            vad.push(frame)?.let { transcribe(it, (endOffset - it.size / 16L).coerceAtLeast(0L)) }
+                            index = end
+                        }
+                        SessionBus.setElapsed(endOffset)
+                    }
                 }
-                SessionBus.status(UiText.fileDone(lines.size))
-                _state.value = _state.value.copy(active = false, finished = true)
-                SessionBus.stop()
+                vad.flush()?.let { transcribe(it, (endOffset - it.size / 16L).coerceAtLeast(0L)) }
+                if (count == 0 && SessionBus.lines.value.isEmpty()) error(UiText.noSpeechInFile)
             } catch (t: Throwable) {
-                val msg = t.message ?: UiStrings.s085
-                SessionBus.fail(msg)
-                _state.value = _state.value.copy(active = false, error = msg)
+                failureMessage = if (t is CancellationException) UiText.cancelledByUser else t.message ?: UiText.transcriptionFailed
             } finally {
-                if (!finishedOk) {
-                    runCatching { speakerRef?.close() }
-                    runCatching { engineRef?.close() }
-                    SessionBus.stop(keepError = SessionBus.status.value == id.notula.app.core.CaptureStatus.ERROR)
+                withContext(NonCancellable) {
+                    try { checkpoint() } catch (e: Exception) { failureMessage = e.message ?: "History save failed" }
+                    runCatching { detector?.close() }
+                    runCatching { speaker?.close() }
+                    runCatching { enhancer?.close() }
+                    runCatching { handle?.close() }
+                    runCatching { engine?.close() }
+                    if (failureMessage != null) SessionBus.fail(failureMessage!!)
+                    else SessionBus.status(UiText.fileDone(SessionBus.lines.value.size))
+                    SessionBus.stop(keepError = failureMessage != null)
+                    _state.value = _state.value.copy(active = false, finished = failureMessage == null, error = failureMessage)
+                    SessionGuard.release(token)
                 }
             }
         }
-    }
-
-    /** Potong audio mengikuti jeda bicara, maksimal 20 detik per potongan. */
-    private fun split(pcm: ShortArray): List<ShortArray> {
-        val vad = VadSegmenter(
-            sampleRate = 16000,
-            silenceMs = 480,
-            minSpeechMs = 180,
-            maxSegmentMs = 20000
-        )
-        val out = ArrayList<ShortArray>()
-        val step = 1600 // 100 ms
-        var i = 0
-        while (i < pcm.size) {
-            val end = minOf(i + step, pcm.size)
-            val chunk = pcm.copyOfRange(i, end)
-            vad.push(chunk)?.let { out += it }
-            i = end
-        }
-        vad.flush()?.let { out += it }
-
-        if (out.isEmpty()) {
-            // fallback: file tanpa jeda jelas — potong rata 20 detik
-            var start = 0
-            while (start < pcm.size) {
-                val end = minOf(start + 320_000, pcm.size)
-                if (end - start >= 1600) out += pcm.copyOfRange(start, end)
-                start = end
-            }
-        }
-        return out
     }
 }

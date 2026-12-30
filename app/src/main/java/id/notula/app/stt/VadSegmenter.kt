@@ -4,7 +4,7 @@ package id.notula.app.stt
 class VadSegmenter(
     private val sampleRate: Int = 16000,
     private val silenceMs: Int = 620,
-    private val minSpeechMs: Int = 320,
+    private val minSpeechMs: Int = 100,
     private val maxSegmentMs: Int = 15000
 ) {
     private val capacity = sampleRate * (maxSegmentMs + 1500) / 1000
@@ -62,8 +62,10 @@ class VadSegmenter(
 
     /** Akhiri segmen yang sedang berjalan (mis. saat akhir file). */
     fun flush(): ShortArray? {
-        if (speechMs < minSpeechMs || len == 0) { reset(); return null }
-        return finish()
+        // A stop/EOF is a real boundary; even a short voiced tail may contain a word.
+        val out = if (speechMs > 0 && len > 0) buf.copyOf(len) else null
+        reset()
+        return out
     }
 
     private fun append(chunk: ShortArray) {

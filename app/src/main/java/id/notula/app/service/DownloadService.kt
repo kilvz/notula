@@ -85,12 +85,11 @@ class DownloadService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (job?.isActive == true) return START_REDELIVER_INTENT
         kind = intent?.getStringExtra(EXTRA_KIND) ?: KIND_WHISPER
         modelId = intent?.getStringExtra(EXTRA_ID) ?: ""
 
         startForegroundCompat(buildNotification(0f, UiText.preparingDownload, true))
-
-        if (job?.isActive == true) return START_REDELIVER_INTENT
 
         job = scope.launch {
             val ticker = launch {

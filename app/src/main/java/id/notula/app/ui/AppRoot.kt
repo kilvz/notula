@@ -158,9 +158,8 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     }
 
     LaunchedEffect(Unit) {
-        History.store.load()
-        Tracker.setEnabled(Tracker.isServiceEnabled(ctx))
-        if (prefs.onboardingDone) {
+        runCatching { History.store.load() }.onFailure { toast(it.message ?: "History load failed") }
+        if (prefs.onboardingDone && !id.notula.app.BuildConfig.PLAY_BUILD) {
             val version = runCatching {
                 ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
             }.getOrNull() ?: "1.0"
@@ -215,6 +214,10 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
             OverlayService.start(ctx)
         }
         val needsDevice = prefs.mode != CaptureMode.MIC
+        if (needsDevice && prefs.filterApps && prefs.selectedApps.isEmpty()) {
+            toast(UiText.noAppsSelected)
+            return
+        }
         if (needsDevice) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 toast(UiStrings.s016)
@@ -235,7 +238,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     fun engineReady(engine: Engine = prefs.engine): Boolean = when (engine) {
         Engine.LOCAL -> History.prefs.modelPath(Engine.LOCAL) != null
         Engine.QWEN -> QwenManager.isInstalled(ctx)
-        Engine.ANDROID -> true
+        Engine.ANDROID -> EngineResolver.isOfflineAndroidAvailable(ctx)
         Engine.CUSTOM -> prefs.customBaseUrl.isNotBlank() && prefs.keyOf(Engine.CUSTOM).isNotBlank()
         else -> prefs.keyOf(engine).isNotBlank()
     }
@@ -297,11 +300,13 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
-        if (grants[Manifest.permission.RECORD_AUDIO] == true) launchCapture()
+        if (grants[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) launchCapture()
         else toast(UiStrings.s122)
     }
 
     fun start() {
+        if (id.notula.app.core.SessionGuard.isBusy()) return
         FileJob.clear()
         // Fallback: online → lokal → Android built-in. Hanya berhenti bila tidak ada
         // mesin yang benar-benar siap.
@@ -312,6 +317,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 when (prefs.engine) {
                     Engine.LOCAL -> UiStrings.s323
                     Engine.QWEN -> UiStrings.s322
+                    Engine.ANDROID -> UiText.androidSttUnavailable
                     else -> UiText.fillApiKeyFirst(UiText.engineTitle(prefs.engine))
                 }
             )

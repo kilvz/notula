@@ -36,9 +36,13 @@ class QwenLocalEngine(
 
     /** Muat model di awal sesi supaya ucapan pertama tidak menunggu loading. */
     override suspend fun warmUp() = withContext(Dispatchers.Default) {
-        mutex.withLock {
-            if (closed) return@withLock
-            if (recognizer == null) build()
+        try {
+            mutex.withLock {
+                if (closed) return@withLock
+                if (recognizer == null) build()
+            }
+        } finally {
+            if (closed) mutex.withLock { freeLocked() }
         }
     }
 
@@ -76,6 +80,11 @@ class QwenLocalEngine(
 
     private fun build(): OfflineRecognizer {
         require(convPath != null || dir.isDirectory) { UiText.qwenModelNotDownloaded }
+        if (convPath == null) require(QwenManager.FILES.all { entry ->
+            val file = File(dir, entry.path)
+            file.length() == entry.bytes &&
+                id.notula.app.util.Hash.sha256(file).equals(entry.sha256, ignoreCase = true)
+        }) { UiText.checksumMismatch }
         val config = OfflineRecognizerConfig(
             featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
             modelConfig = OfflineModelConfig(

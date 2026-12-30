@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- CutoutMode was introduced in Android 9; retain the base theme on API 26/27. -->
+    <style name="Theme.Notula" parent="Theme.Notula.Base">
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>

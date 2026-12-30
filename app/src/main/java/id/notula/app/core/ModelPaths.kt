@@ -23,7 +23,7 @@ object ModelPaths {
 
     fun internalRoot(context: Context): File = File(context.filesDir, "models")
 
-    fun hasPublicAccess(): Boolean = runCatching {
+    fun hasPublicAccess(): Boolean = !id.notula.app.BuildConfig.PLAY_BUILD && runCatching {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
             Environment.isExternalStorageManager()
         else true
@@ -43,7 +43,7 @@ object ModelPaths {
     fun candidates(context: Context): List<File> = listOf(
         root(context),
         internalRoot(context),
-        publicRoot()
+        if (hasPublicAccess()) publicRoot() else internalRoot(context)
     ).distinctBy { it.absolutePath }
 
     fun find(context: Context, relative: String): File? =

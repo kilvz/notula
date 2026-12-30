@@ -5,6 +5,7 @@ object Changelog {
     data class Entry(val version: String, val notes: List<String>)
 
     val entries = listOf(
+        Entry("1.58", listOf("Privacy-first translation and secure keys", "Reliable recording finalization and recoverable history", "Bounded file import and verified models", "Separate Play and GitHub builds")),
         Entry(
             "1.57", listOf(
                 "Filtered common speech-recognition hallucinations such as \"system\" appearing as a transcript line on noisy or silent audio"

@@ -54,6 +54,9 @@ object SpeakerModel {
     fun file(ctx: Context): File? =
         ModelPaths.find(ctx, REL)?.takeIf { it.length() == EXPECTED_SIZE }
 
+    fun verifiedFile(ctx: Context): File? =
+        file(ctx)?.takeIf { id.notula.app.util.Hash.sha256(it).equals(EXPECTED_SHA256, ignoreCase = true) }
+
     fun installed(ctx: Context): Boolean = file(ctx) != null
 
     fun sizeMb(ctx: Context): Long =

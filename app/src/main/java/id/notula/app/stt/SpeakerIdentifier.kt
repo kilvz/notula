@@ -30,7 +30,7 @@ class SpeakerIdentifier(context: Context) : Closeable {
 
     private val appCtx = context.applicationContext
     private val extractor: SpeakerEmbeddingExtractor? = runCatching {
-        val file = SpeakerModel.file(appCtx) ?: return@runCatching null
+        val file = SpeakerModel.verifiedFile(appCtx) ?: return@runCatching null
         SpeakerEmbeddingExtractor(
             config = SpeakerEmbeddingExtractorConfig(
                 model = file.absolutePath,

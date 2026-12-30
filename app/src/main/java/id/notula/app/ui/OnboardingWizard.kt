@@ -497,25 +497,7 @@ private fun SourceStep(prefs: Prefs, onOpenApps: () -> Unit) {
             )
         }
         Spacer(Modifier.height(12.dp))
-        val detectGranted = Tracker.isServiceEnabled(ctx)
-        Text(
-            if (detectGranted) UiText.appDetectOn
-            else UiText.appDetectNeedsA11y,
-            color = if (detectGranted) Mint else TextLow,
-            fontSize = 11.sp, lineHeight = 16.sp
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            UiStrings.s052,
-            color = VioletSoft, fontSize = 12.sp,
-            modifier = Modifier.clickable {
-                runCatching {
-                    ctx.startActivity(
-                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                    )
-                }
-            }
-        )
+        Text(UiText.filterAppsSubtitle, color = TextLow, fontSize = 11.sp, lineHeight = 16.sp)
     }
 }
 

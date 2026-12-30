@@ -222,8 +222,8 @@ object UiText {
     )
 
     val translationEngineNote: String get() = t(
-        "Automatic: Google Translate (needs internet), then offline ML Kit if that fails. Only text is sent, not audio.",
-        "Otomatis: Google Translate (butuh internet) lalu ML Kit offline bila gagal. Hanya teks yang dikirim, bukan audio."
+        "ML Kit is the private default. Selecting Automatic or Google sends transcript text to Google; audio is not sent for translation.",
+        "ML Kit adalah pilihan privat default. Memilih Otomatis atau Google mengirim teks transkrip ke Google, bukan audio."
     )
 
     val autoAudioWarning: String get() = t(
@@ -237,8 +237,8 @@ object UiText {
     )
 
     val androidEngineNote: String get() = t(
-        "Built-in Android engine: instant and free, no downloads. Works for Microphone mode only (not app audio).",
-        "Mesin bawaan Android: instan dan gratis, tanpa unduhan. Hanya bekerja untuk mode Mikrofon (tidak untuk audio aplikasi)."
+        "Android on-device requires a supported offline recognition service (Android 12+), microphone only.",
+        "Android on-device memerlukan layanan pengenalan offline yang didukung (Android 12+), hanya mikrofon."
     )
 
     val apiKeyStorageNote: String get() = t(
@@ -249,13 +249,13 @@ object UiText {
     val customUrlPlaceholder: String get() = t("https://your-server/v1", "https://server-kamu/v1")
 
     val filterAppsSubtitle: String get() = t(
-        "Only transcribe audio from the selected apps",
-        "Hanya transkripsikan audio dari aplikasi yang dipilih"
+        "Capture audio only from selected app UIDs (no Accessibility permission needed)",
+        "Rekam audio hanya dari UID aplikasi terpilih (tanpa izin Aksesibilitas)"
     )
 
     val noAppsSelected: String get() = t(
-        "No apps selected yet — all apps are transcribed.",
-        "Belum ada aplikasi dipilih — semua aplikasi ditranskripsikan."
+        "No apps selected — app audio capture is blocked until you choose apps.",
+        "Belum ada aplikasi dipilih — perekaman audio aplikasi diblokir hingga dipilih."
     )
 
     fun appsSelected(count: Int, period: Boolean = true): String {
@@ -304,9 +304,9 @@ object UiText {
 
     // ------------------------------------------------------------ settings
     val translationEngineNoteLong: String get() = t(
-        "Automatic: Google Translate (more natural, needs internet), then offline ML Kit if that fails. " +
+        "ML Kit is the private default. Selecting Automatic or Google sends transcript text to Google. " +
             "Only text is sent, not audio.",
-        "Otomatis: Google Translate (lebih natural, butuh internet) lalu ML Kit offline bila gagal. " +
+        "ML Kit adalah pilihan privat default. Memilih Otomatis atau Google mengirim teks transkrip ke Google. " +
             "Teks saja yang dikirim, bukan audio."
     )
 
@@ -403,11 +403,14 @@ object UiText {
     )
 
     val appListEmptyNote: String get() = t(
-        "The list is empty, so all apps are transcribed. Pick specific apps to limit it.",
-        "Daftar masih kosong, jadi semua aplikasi ikut ditranskrip. Pilih aplikasi tertentu kalau mau dibatasi."
+        "Select apps before recording app audio. Capture is blocked while the list is empty.",
+        "Pilih aplikasi sebelum merekam audio aplikasi. Perekaman diblokir saat daftar kosong."
     )
 
-    fun transcribingFile(done: Int, total: Int): String = t(
+    fun transcribingFile(done: Int, total: Int): String = if (total <= 0) t(
+        "Transcribing file… $done segments · tap the circle to cancel",
+        "Mentranskripsi file… $done segmen · ketuk lingkaran untuk batal"
+    ) else t(
         "Transcribing file… $done/$total · tap the circle to cancel",
         "Mentranskripsi file… $done/$total · ketuk lingkaran untuk batal"
     )

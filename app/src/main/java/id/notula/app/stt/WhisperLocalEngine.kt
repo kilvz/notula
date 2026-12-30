@@ -55,7 +55,7 @@ class WhisperLocalEngine(
             mutex.withLock {
                 if (closed) return@withLock
                 if (ctx == 0L) {
-                    ctx = WhisperLib.nativeInit(modelPath)
+                    ctx = openVerifiedModel()
                     if (ctx == 0L) throw IOException(UiText.whisperLoadFailed)
                 }
             }
@@ -76,7 +76,7 @@ class WhisperLocalEngine(
             mutex.withLock {
                 if (closed) return@withLock ""
                 if (ctx == 0L) {
-                    ctx = WhisperLib.nativeInit(modelPath)
+                    ctx = openVerifiedModel()
                     if (ctx == 0L) throw IOException(UiText.whisperLoadFailed)
                 }
                 val pcm = if (sampleRate == 16000) samples else AudioUtil.resample(samples, sampleRate, 16000)
@@ -92,6 +92,19 @@ class WhisperLocalEngine(
                 if (closed) mutex.withLock { freeLocked() }
             }
         }
+
+    private fun openVerifiedModel(): Long {
+        val file = java.io.File(modelPath)
+        val known = id.notula.app.core.LocalModels.ALL.firstOrNull { it.file == file.name }
+        // Custom models are explicitly imported; catalog models must match pinned hashes.
+        if (known != null) {
+            require(file.length() == known.bytes &&
+                id.notula.app.util.Hash.sha256(file).equals(known.sha256, ignoreCase = true)) {
+                UiText.checksumMismatch
+            }
+        } else require(file.isFile && file.length() > 5_000_000) { UiText.modelIncomplete }
+        return WhisperLib.nativeInit(modelPath)
+    }
 
     private fun clean(raw: String): String = TranscriptCleaner.clean(raw)
 

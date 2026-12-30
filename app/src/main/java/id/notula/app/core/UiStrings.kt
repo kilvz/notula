@@ -305,7 +305,7 @@ object UiStrings {
     val s268: String get() = if (isEn) "All transcript sessions will be permanently deleted from this device." else "Seluruh sesi transkrip akan dihapus permanen dari perangkat ini."
     val s269: String get() = if (isEn) "Higher = fewer sounds shown." else "Semakin tinggi = semakin sedikit bunyi yang ditampilkan."
     val s270: String get() = if (isEn) "Semi-bold" else "Semi"
-    val s271: String get() = if (isEn) "All apps (unrestricted)" else "Semua aplikasi (belum dibatasi)"
+    val s271: String get() = if (isEn) "No apps selected (capture blocked)" else "Belum ada aplikasi (perekaman diblokir)"
     val s272: String get() = if (isEn) "All engines" else "Semua mesin"
     val s273: String get() = if (isEn) "Sensitivity" else "Sensitivitas"
     val s274: String get() = if (isEn) "Elegant serif" else "Serif elegan"

@@ -21,7 +21,9 @@ object SpeakerActions {
         val display = profile?.name ?: clean
         line.speakerProfileId?.let { ClusterNames.put(it, display to profile?.id) }
         var changed = 0
-        val updated = SessionBus.lines.value.map { l ->
+        SessionBus.updateLines { lines ->
+            changed = 0
+            lines.map { l ->
             val same = l.id == line.id ||
                 (line.speakerProfileId != null && l.speakerProfileId == line.speakerProfileId) ||
                 (profile != null &&
@@ -36,7 +38,7 @@ object SpeakerActions {
                 )
             }
         }
-        if (changed > 0) SessionBus.setLines(updated)
+        }
         return changed
     }
 

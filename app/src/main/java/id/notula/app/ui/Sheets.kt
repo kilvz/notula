@@ -1,7 +1,6 @@
 package id.notula.app.ui
 
 import android.content.Intent
-import android.content.pm.PackageManager
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
@@ -77,21 +76,14 @@ suspend fun loadInstalledApps(context: android.content.Context): List<InstalledA
         val pm = context.packageManager
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val fromLauncher = runCatching {
-            pm.queryIntentActivities(launcherIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            pm.queryIntentActivities(launcherIntent, 0)
                 .map { it.activityInfo.packageName }
         }.getOrDefault(emptyList())
-        val fromMain = runCatching {
-            pm.queryIntentActivities(Intent(Intent.ACTION_MAIN), 0)
-                .map { it.activityInfo.packageName }
-        }.getOrDefault(emptyList())
-        val fromInstalled = runCatching {
-            pm.getInstalledApplications(PackageManager.GET_META_DATA).map { it.packageName }
-        }.getOrDefault(emptyList())
+        val extraPackages = extraVisiblePackages(pm)
 
         val packages = LinkedHashSet<String>()
         packages.addAll(fromLauncher)
-        packages.addAll(fromMain)
-        packages.addAll(fromInstalled)
+        packages.addAll(extraPackages)
         packages.remove(context.packageName)
 
         val apps = packages.mapNotNull { pkg ->
@@ -104,7 +96,7 @@ suspend fun loadInstalledApps(context: android.content.Context): List<InstalledA
 
         android.util.Log.d(
             "NotulaApps",
-            "launcher=${fromLauncher.size} main=${fromMain.size} installed=${fromInstalled.size} final=${apps.size}"
+            "launcher=${fromLauncher.size} extra=${extraPackages.size} final=${apps.size}"
         )
         apps
     }

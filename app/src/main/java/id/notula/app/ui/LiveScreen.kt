@@ -113,7 +113,6 @@ fun LiveScreen(
     val status by SessionBus.status.collectAsStateWithLifecycle()
     val statusText by SessionBus.statusText.collectAsStateWithLifecycle()
     val interim by SessionBus.interim.collectAsStateWithLifecycle()
-    val currentApp by Tracker.foreground.collectAsStateWithLifecycle()
     val fallbackNote by SessionBus.fallbackNote.collectAsStateWithLifecycle()
     val fileJob by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
@@ -376,7 +375,7 @@ fun LiveScreen(
                 )
             }
             if (prefs.mode != CaptureMode.MIC && prefs.filterApps && prefs.selectedApps.isEmpty() &&
-                currentApp != null && status == CaptureStatus.IDLE
+                status == CaptureStatus.IDLE
             ) {
                 InfoBanner(
                     title = UiStrings.s079,
@@ -541,8 +540,10 @@ fun LiveScreen(
             text = { Text(UiStrings.s153) },
             confirmButton = {
                 TextButton(onClick = {
-                    SessionBus.clearLines()
-                    History.store.clearAllSync()
+                    if (!id.notula.app.core.SessionGuard.isBusy()) scope.launch {
+                        runCatching { History.store.clearAll() }.onSuccess { SessionBus.clearLines() }
+                            .onFailure { SessionBus.fail(it.message ?: "History deletion failed") }
+                    }
                     confirmClear = false
                 }) { Text(UiStrings.s099, color = Coral) }
             },

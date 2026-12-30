@@ -2,7 +2,11 @@ package id.notula.app.service
 
 import id.notula.app.stt.SpeechEnhancer
 import id.notula.app.stt.DenoiseModel
-import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
@@ -31,7 +35,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import id.notula.app.MainActivity
 import id.notula.app.R
-import id.notula.app.capture.Tracker
 import id.notula.app.core.AppCtx
 import id.notula.app.core.CaptureMode
 import id.notula.app.core.CaptureStatus
@@ -41,7 +44,6 @@ import id.notula.app.core.History
 import id.notula.app.core.LocalModels
 import id.notula.app.core.MemoryGuard
 import id.notula.app.core.Prefs
-import id.notula.app.core.PrefsStore
 import id.notula.app.core.Session
 import id.notula.app.core.SessionBus
 import id.notula.app.core.SourceApp
@@ -84,6 +86,7 @@ class CaptureService : Service() {
         private const val NOTIF_ID = 41
 
         fun start(context: Context, projectionCode: Int = 0, projectionData: Intent? = null) {
+            if (id.notula.app.core.SessionGuard.isBusy()) return
             val i = Intent(context, CaptureService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_CODE, projectionCode)
@@ -102,7 +105,7 @@ class CaptureService : Service() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val prefsStore by lazy { PrefsStore(this) }
+    private val prefsStore get() = History.prefs
     private var prefs: Prefs = Prefs()
     private var engine: SttEngine? = null
     private var speakerRef: SpeakerIdentifier? = null
@@ -121,7 +124,14 @@ class CaptureService : Service() {
     /** Pembongkaran sesi masih berjalan: jangan buka sesi baru di instance ini. */
     @Volatile private var tearingDown = false
     private var startedAt = 0L
-    private var saved = false
+    private var sessionId = ""
+    private val ownerToken = UUID.randomUUID().toString()
+    private var pipelineJob: Job? = null
+    private var checkpointJob: Job? = null
+    @Volatile private var acceptResults = false
+    private var startedElapsed = 0L
+    private fun audioNow() = (android.os.SystemClock.elapsedRealtime() - startedElapsed).coerceAtLeast(0L)
+    private var lastPersisted: List<id.notula.app.core.TranscriptLine> = emptyList()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -149,14 +159,21 @@ class CaptureService : Service() {
         // Instance yang sama bisa menerima START sebelum pembongkaran selesai
         // (mis. tombol overlay ditekan cepat). Tolak agar tidak ada dua sesi.
         if (running || tearingDown) return
-        prefs = PrefsStore(this).prefs
+        if (!id.notula.app.core.SessionGuard.acquire(ownerToken)) {
+            stopSelf()
+            return
+        }
+        prefs = History.prefs.prefs
         val resolved = EngineResolver.resolve(this, prefs)
         val fallbackNote = resolved.message
         if (resolved.engine != prefs.engine) {
             prefs = prefs.copy(engine = resolved.engine)
         }
         startedAt = System.currentTimeMillis()
-        saved = false
+        sessionId = UUID.randomUUID().toString()
+        startedElapsed = android.os.SystemClock.elapsedRealtime()
+        lastPersisted = emptyList()
+        acceptResults = true
         running = true
 
         val needsMic = prefs.mode != CaptureMode.DEVICE
@@ -197,9 +214,18 @@ class CaptureService : Service() {
             acquire(4 * 60 * 60 * 1000L)
         }
 
+        checkpointJob = scope.launch {
+            while (isActive) {
+                delay(2_000)
+                try { persistSession() } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    SessionBus.setNote(if (UiStrings.isEnglish) "History save failed" else "Gagal menyimpan riwayat")
+                }
+            }
+        }
         timerJob = scope.launch {
             while (isActive && running) {
-                SessionBus.setElapsed(System.currentTimeMillis() - startedAt)
+                SessionBus.setElapsed(audioNow())
                 delay(500)
             }
         }
@@ -211,7 +237,7 @@ class CaptureService : Service() {
                 val mem = MemoryGuard.info(this@CaptureService)
                 if (mem.availMb < 200) {
                     SessionBus.fail(UiText.lowRamStop(mem.availMb))
-                    shutdown("RAM menipis")
+                    scope.launch { shutdown("RAM menipis") }
                     break
                 }
             }
@@ -233,23 +259,34 @@ class CaptureService : Service() {
                 @Suppress("DEPRECATION") intent?.getParcelableExtra(EXTRA_DATA)
             }
             if (data == null) {
-                scope.launch { shutdown(UiText.appAudioPermissionMissing) }
+                scope.launch {
+                    SessionBus.fail(UiText.appAudioPermissionMissing)
+                    shutdown(UiText.appAudioPermissionMissing)
+                }
                 return
             }
             val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = runCatching { mgr.getMediaProjection(code, data) }.getOrNull()
             if (projection == null) {
-                scope.launch { shutdown(UiText.appAudioStartFailed) }
+                scope.launch {
+                    SessionBus.fail(UiText.appAudioStartFailed)
+                    shutdown(UiText.appAudioStartFailed)
+                }
                 return
             }
             projection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() {
-                    scope.launch { shutdown(UiText.appAudioStoppedBySystem) }
+                    if (!running) return
+                    scope.launch {
+                        if (!running) return@launch
+                        SessionBus.fail(UiText.appAudioStoppedBySystem)
+                        shutdown(UiText.appAudioStoppedBySystem)
+                    }
                 }
             }, Handler(Looper.getMainLooper()))
         }
 
-        scope.launch {
+        pipelineJob = scope.launch {
             try {
                 if (prefs.engine == Engine.ANDROID) {
                     if (needsDevice) {
@@ -265,10 +302,16 @@ class CaptureService : Service() {
                     runPcmPipeline(fallbackNote)
                 }
             } catch (t: Throwable) {
-                if (running) {
-                    SessionBus.fail(t.message ?: UiText.unexpectedError)
-                    shutdown(t.message ?: UiText.unexpectedError)
-                }
+                if (t is CancellationException) throw t
+                SessionBus.fail(t.message ?: UiText.unexpectedError)
+            } finally {
+                // Resources created after a cancellation during warm-up must also be closed.
+                runCatching { speakerRef?.close() }
+                runCatching { enhancer?.close() }
+                runCatching { denoiseHandle?.close() }
+                runCatching { engine?.close() }
+                // Stop is coordinated by a sibling, never by joining this job from itself.
+                if (running) scope.launch { shutdown(UiText.sessionFinished) }
             }
         }
     }
@@ -282,9 +325,9 @@ class CaptureService : Service() {
 
     // ---------------------------------------------------------------- PCM
 
-    private data class Segment(val pcm: ShortArray, val source: SourceApp?, val fromDevice: Boolean)
+    private data class Segment(val pcm: ShortArray, val source: SourceApp?, val fromDevice: Boolean, val offsetMs: Long)
 
-    private suspend fun runPcmPipeline(note: String? = null) {
+    private suspend fun runPcmPipeline(note: String? = null) = coroutineScope {
         // Pilih model lokal yang benar-benar muat di RAM.
         var memoryNote: String? = null
         val modelPath: String?
@@ -292,11 +335,11 @@ class CaptureService : Service() {
             if (prefs.localModelId == "custom" && prefs.customModelPath != null) {
                 modelPath = prefs.customModelPath
             } else {
-                val choice = MemoryGuard.resolveLocalModel(this, prefs)
+                val choice = MemoryGuard.resolveLocalModel(this@CaptureService, prefs)
                     ?: throw IllegalStateException(
-                        UiText.noLocalModel(MemoryGuard.summary(this))
+                        UiText.noLocalModel(MemoryGuard.summary(this@CaptureService))
                     )
-                val file = LocalModels.fileFor(this, choice.id)
+                val file = LocalModels.fileFor(this@CaptureService, choice.id)
                 if (!LocalModels.isComplete(file, choice.id)) {
                     throw IllegalStateException(UiText.modelIncomplete)
                 }
@@ -304,19 +347,19 @@ class CaptureService : Service() {
                 memoryNote = choice.note
                 android.util.Log.d(
                     "MemoryGuard",
-                    "preferred=${prefs.localModelId} chosen=${choice.id} avail=${MemoryGuard.info(this).availMb}MB"
+                    "preferred=${prefs.localModelId} chosen=${choice.id} avail=${MemoryGuard.info(this@CaptureService).availMb}MB"
                 )
             }
         } else if (prefs.engine == Engine.QWEN) {
-            val mem = MemoryGuard.info(this)
+            val mem = MemoryGuard.info(this@CaptureService)
             if (mem.availMb < 2200 || mem.totalMb < 5500) {
                 val localPrefs = prefs.copy(engine = Engine.LOCAL)
-                val fallback = MemoryGuard.resolveLocalModel(this, localPrefs)
+                val fallback = MemoryGuard.resolveLocalModel(this@CaptureService, localPrefs)
                     ?: throw IllegalStateException(
                         UiText.qwenLowRam(mem.availMb)
                     )
                 prefs = localPrefs
-                modelPath = LocalModels.fileFor(this, fallback.id)?.absolutePath
+                modelPath = LocalModels.fileFor(this@CaptureService, fallback.id)?.absolutePath
                 memoryNote = UiText.qwenFallbackWhisper(
                     LocalModels.byId(fallback.id)?.title ?: fallback.id
                 )
@@ -327,12 +370,12 @@ class CaptureService : Service() {
             modelPath = prefsStore.modelPath(prefs.engine)
         }
 
-        val local = EngineFactory.create(prefs, modelPath)
+        var local = EngineFactory.create(prefs, modelPath)
         engine = local
         memoryNote?.let { SessionBus.setNote(it) }
         // Pengurang derau eksperimental (model GTCRN diunduh terpisah).
         if (prefs.denoise) {
-            val handle = DenoiseModel.open(this, prefs.denoiseModel)
+            val handle = DenoiseModel.open(this@CaptureService, prefs.denoiseModel)
             if (handle == null) {
                 SessionBus.setNote(UiText.denoiseModelMissing)
             } else {
@@ -353,33 +396,22 @@ class CaptureService : Service() {
         // Model lokal dimuat di awal sesi (di latar belakang) supaya tidak
         // diam-diam "tidak merespons" saat pengguna mulai berbicara.
         val needsWarmup = prefs.engine == Engine.LOCAL || prefs.engine == Engine.QWEN
-        val warmup = if (needsWarmup) scope.async {
-            val res = runCatching { local.warmUp() }
-            if (res.isFailure) {
-                val msg = res.exceptionOrNull()?.message ?: UiText.whisperLoadFailed
-                if (running) {
-                    SessionBus.fail(msg)
-                    shutdown(msg)
-                }
-                false
-            } else true
-        } else null
-        SessionBus.running(if (warmup != null) loadingText else readyStatus)
-        if (warmup != null) {
-            scope.launch {
-                warmup.await()
-                if (running && SessionBus.statusText.value == loadingText) {
-                    SessionBus.status(readyStatus)
-                }
+        if (running) SessionBus.running(if (needsWarmup) loadingText else readyStatus)
+
+        // At most ~12 MB of queued PCM, even if an API stalls. A full queue
+        // signals an explicit incomplete session rather than silently dropping audio.
+        val queue = Channel<Segment>(24)
+        fun enqueue(segment: Segment) {
+            if (queue.trySend(segment).isFailure) {
+                SessionBus.fail(if (UiStrings.isEnglish) "Audio backlog full; recording stopped. Some audio was not transcribed."
+                    else "Antrean audio penuh; perekaman dihentikan. Sebagian audio belum ditranskripsi.")
+                scope.launch { shutdown(UiText.sessionFinished) }
+                throw CancellationException("Audio backlog full")
             }
         }
-
-        val queue = Channel<Segment>(Channel.UNLIMITED)
-        val failures = intArrayOf(0)
-        val worker = scope.launch {
-            // Tunggu model selesai dimuat sebelum memproses segmen pertama.
-            warmup?.let { runCatching { it.await() } }
-            if (!running) return@launch
+        val worker = launch {
+            if (needsWarmup) local.warmUp()
+            if (running) SessionBus.status(readyStatus)
             // Pengenal pembicara dimuat di worker agar perekaman bisa mulai duluan.
             val speaker = if (prefs.speakerId) {
                 runCatching { SpeakerIdentifier(this@CaptureService) }.getOrNull()?.also {
@@ -411,7 +443,8 @@ class CaptureService : Service() {
                         queue.receiveCatching().getOrNull()
                     } ?: break
                     if (next.source?.pkg != first.source?.pkg ||
-                        next.fromDevice != first.fromDevice
+                        next.fromDevice != first.fromDevice ||
+                        next.offsetMs > batch.last().offsetMs + batch.last().pcm.size / 16L + 800
                     ) {
                         pending = next
                         break
@@ -423,11 +456,8 @@ class CaptureService : Service() {
 
                 if (MemoryGuard.info(this@CaptureService).availMb < 120) {
                     SessionBus.fail(UiText.lowRamStopped)
-                    shutdown("RAM menipis")
-                    break
+                    throw IllegalStateException(UiText.lowRamStopped)
                 }
-
-                if (!running) break
                 val merged = concat(batch.map { it.pcm }, samples)
                 val seconds = "%.1f".format(Locale.US, merged.size / 16000f)
                 if (running) SessionBus.status(UiText.transcribing(seconds))
@@ -444,44 +474,44 @@ class CaptureService : Service() {
                     val turn = guess?.let { g ->
                         diarizer?.let { d -> runCatching { d.assign(g) }.getOrNull() }
                     }
-                    val text = local.transcribe(audio, 16000)
-                    // Sesi bisa saja sudah dihentikan selagi transkripsi jalan.
-                    if (!running) break
+                    val text = try {
+                        local.transcribe(audio, 16000)
+                    } catch (failure: Exception) {
+                        if (failure is CancellationException || !local.isCloud) throw failure
+                        val choice = MemoryGuard.resolveLocalModel(this@CaptureService, prefs)
+                            ?: throw failure
+                        val path = LocalModels.fileFor(this@CaptureService, choice.id)?.absolutePath
+                            ?: throw failure
+                        val fallback = EngineFactory.create(prefs.copy(engine = Engine.LOCAL, localModelId = choice.id), path)
+                        local.close()
+                        local = fallback
+                        engine = fallback
+                        SessionBus.setNote(UiText.engineNotAvailableLocal(UiText.engineTitle(prefs.engine)))
+                        fallback.transcribe(audio, 16000)
+                    }
+                    currentCoroutineContext().ensureActive()
+                    if (!acceptResults) break
                     if (text.isNotBlank()) {
                         val out = Translator.process(text, prefs)
+                        currentCoroutineContext().ensureActive()
+                        if (!acceptResults) break
                         SessionBus.addLine(
                             text = out,
                             source = first.source,
                             engine = local.label,
+                            audioOffsetMs = first.offsetMs,
                             speaker = turn?.name ?: guess?.name,
                             speakerGender = turn?.gender ?: guess?.gender,
                             speakerEmb = turn?.emb?.let { VoiceStore.encodeEmb(it) } ?: guess?.embB64,
                             speakerProfileId = turn?.profileId ?: guess?.profile?.id
                         )
-                        failures[0] = 0
                     }
                 } catch (t: Throwable) {
-                    failures[0]++
-                    val msg = when (t) {
-                        is OutOfMemoryError -> {
-                            if (prefs.engine == Engine.LOCAL) {
-                                History.prefs.update {
-                                    it.copy(rejectedModels = it.rejectedModels + prefs.localModelId)
-                                }
-                            }
-                            UiText.modelTooBig
-                        }
-                        else -> t.message ?: UiText.transcriptionFailed
-                    }
-                    SessionBus.status(msg)
-                    if (failures[0] >= 2) {
-                        SessionBus.fail(msg)
-                        shutdown(msg)
-                        break
-                    }
-                    delay(1000)
+                    if (t is CancellationException) throw t
+                    // Do not report success after an untranscribed segment.
+                    throw IllegalStateException(t.message ?: UiText.transcriptionFailed, t)
                 }
-                if (running && queue.isEmpty) SessionBus.status(UiStrings.s169)
+                if (running) SessionBus.status(UiStrings.s169)
             }
         }
 
@@ -490,7 +520,7 @@ class CaptureService : Service() {
         val needsDevice = prefs.mode != CaptureMode.MIC
 
         if (needsMic) {
-            jobs += scope.launch {
+            jobs += launch {
                 val detector = if (prefs.soundDetection && MemoryGuard.info(this@CaptureService).availMb > 250)
                     runCatching { SoundDetector(this@CaptureService, prefs.soundThreshold, UiText.soundLabelLanguage(prefs)) }.getOrNull()
                 else null
@@ -500,12 +530,10 @@ class CaptureService : Service() {
                     recordLoop(
                         rec, inputRate = 16000, stereo = false, fromDevice = false,
                         vad = VadSegmenter(16000), sound = detector, micGain = prefs.micGain
-                    ) { pcm -> queue.send(Segment(pcm, SourceApp("", UiText.microphone), false)) }
+                    ) { pcm, offset -> enqueue(Segment(pcm, SourceApp("", UiText.microphone), false, offset)) }
                 } catch (t: Throwable) {
-                    if (running) {
-                        SessionBus.fail(t.message ?: UiText.micFailed)
-                        shutdown(t.message ?: UiText.micFailed)
-                    }
+                    if (t is CancellationException) throw t
+                    if (running) throw t
                 } finally {
                     detector?.close()
                 }
@@ -513,7 +541,7 @@ class CaptureService : Service() {
         }
 
         if (needsDevice) {
-            jobs += scope.launch {
+            jobs += launch {
                 val detector = if (prefs.soundDetection && MemoryGuard.info(this@CaptureService).availMb > 250)
                     runCatching { SoundDetector(this@CaptureService, prefs.soundThreshold, UiText.soundLabelLanguage(prefs)) }.getOrNull()
                 else null
@@ -526,26 +554,25 @@ class CaptureService : Service() {
                     recordLoop(
                         rec, inputRate = 48000, stereo = opened.second, fromDevice = true,
                         vad = VadSegmenter(16000), sound = detector
-                    ) { pcm ->
-                        if (deviceAllowed()) queue.send(Segment(pcm, Tracker.current(), true))
+                    ) { pcm, offset ->
+                        enqueue(Segment(pcm, deviceSource(), true, offset))
                     }
                 } catch (t: Throwable) {
-                    if (running) {
-                        SessionBus.fail(t.message ?: UiText.appAudioCaptureFailed)
-                        shutdown(t.message ?: UiText.appAudioCaptureFailed)
-                    }
+                    if (t is CancellationException) throw t
+                    if (running) throw t
                 } finally {
                     detector?.close()
                 }
             }
         }
 
-        // Tunggu pembaca audio selesai (selama sesi berjalan). JANGAN diberi
-        // timeout di sini: timeout membuat sesi berhenti sendiri setelah 3 dtk.
-        jobs.forEach { it.join() }
-        queue.close()
-        kotlinx.coroutines.withTimeoutOrNull(20_000) { worker.join() }
-        if (running) shutdown(UiText.sessionFinished)
+        try {
+            jobs.forEach { it.join() }
+            queue.close()
+            worker.join()
+        } finally {
+            queue.cancel()
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -575,13 +602,19 @@ class CaptureService : Service() {
         val proj = projection ?: return null
         val rate = 48000
         fun build(channels: Int): AudioRecord? = runCatching {
-            val cfg = AudioPlaybackCaptureConfiguration.Builder(proj)
+            val builder = AudioPlaybackCaptureConfiguration.Builder(proj)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                 .addMatchingUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                 .addMatchingUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
-                .build()
+            if (prefs.filterApps) {
+                require(prefs.selectedApps.isNotEmpty()) { "Select an app to capture" }
+                val uids = prefs.selectedApps.map { packageManager.getApplicationInfo(it, 0).uid }.toSet()
+                require(uids.isNotEmpty())
+                uids.forEach { builder.addMatchingUid(it) }
+            }
+            val cfg = builder.build()
             val min = AudioRecord.getMinBufferSize(rate, channels, AudioFormat.ENCODING_PCM_16BIT)
             if (min <= 0) return null
             AudioRecord.Builder()
@@ -601,10 +634,14 @@ class CaptureService : Service() {
             ?: build(AudioFormat.CHANNEL_IN_MONO)?.let { it to false }
     }
 
-    private fun deviceAllowed(): Boolean {
-        if (!prefs.filterApps || prefs.selectedApps.isEmpty()) return true
-        val pkg = Tracker.currentPackage() ?: return false
-        return prefs.selectedApps.contains(pkg)
+    private fun deviceSource(): SourceApp {
+        val selected = prefs.selectedApps
+        if (prefs.filterApps && selected.size == 1) {
+            val pkg = selected.single()
+            val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+            return SourceApp(pkg, label)
+        }
+        return SourceApp("device", if (UiStrings.isEnglish) "App audio (mixed)" else "Suara aplikasi (gabungan)")
     }
 
     private suspend fun recordLoop(
@@ -615,23 +652,25 @@ class CaptureService : Service() {
         vad: VadSegmenter,
         sound: SoundDetector? = null,
         micGain: Float = 1f,
-        emit: suspend (ShortArray) -> Unit
+        emit: suspend (ShortArray, Long) -> Unit
     ) = withContext(Dispatchers.Default) {
         val channels = if (stereo) 2 else 1
         val frame = 20 // ms
         val buffer = ShortArray(inputRate / 1000 * frame * channels)
+        var endOffset = audioNow()
         try {
+            if (!running) return@withContext
             record.startRecording()
-        } catch (t: Throwable) {
-            throw IllegalStateException(UiText.recordStartFailed(t.message))
-        }
-        try {
+            var consecutiveErrors = 0
             while (isActive && running) {
                 val n = record.read(buffer, 0, buffer.size)
                 if (n <= 0) {
-                    if (n < 0) delay(30)
+                    if (n < 0 && ++consecutiveErrors >= 3 && running)
+                        error(UiText.recordStartFailed("AudioRecord.read: $n"))
+                    delay(20)
                     continue
                 }
+                consecutiveErrors = 0
                 val snap = buffer.copyOf(n)
                 val pcmRaw = when {
                     stereo -> AudioUtil.stereoToMono16k(snap, n, inputRate)
@@ -643,14 +682,9 @@ class CaptureService : Service() {
                 } else pcmRaw
                 if (pcm16.isEmpty()) continue
 
-                val allowed = !fromDevice || deviceAllowed()
-                if (!allowed) {
-                    vad.reset()
-                    SessionBus.pushWave(0f)
-                    continue
-                }
+                endOffset = audioNow()
                 sound?.let { det ->
-                    val offset = (System.currentTimeMillis() - startedAt).coerceAtLeast(0)
+                    val offset = endOffset
                     runCatching {
                         det.feed(pcm16, offset).forEach { (label, at) ->
                             SessionBus.addSound(label, at)
@@ -662,32 +696,32 @@ class CaptureService : Service() {
                 SessionBus.pushWave(vad.instantLevel)
                 if (segment != null && segment.size >= 1600) {
                     SessionBus.status(UiText.processingSegment)
-                    emit(segment)
+                    emit(segment, (endOffset - segment.size / 16L).coerceAtLeast(0L))
                 }
             }
         } finally {
+            try {
+                if (currentCoroutineContext().isActive) vad.flush()?.let { emit(it, (endOffset - it.size / 16L).coerceAtLeast(0L)) }
+            } finally {
             runCatching { record.stop() }
             runCatching { record.release() }
             synchronized(records) { records.remove(record) }
+            }
         }
     }
 
     // ---------------------------------------------------------------- Android STT
 
     private suspend fun runAndroidSpeech() = withContext(Dispatchers.Main) {
-        if (!SpeechRecognizer.isRecognitionAvailable(this@CaptureService)) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !EngineResolver.isOfflineAndroidAvailable(this@CaptureService)) {
             throw IllegalStateException(UiText.androidSttUnavailable)
         }
         val handler = Handler(Looper.getMainLooper())
         mainHandler = handler
-        val onDevice = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
-            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(this@CaptureService) }
-                .getOrDefault(false)
-        val recognizer = if (onDevice) {
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(this@CaptureService)
-        } else {
-            SpeechRecognizer.createSpeechRecognizer(this@CaptureService)
-        }
+        val onDevice = true
+        val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this@CaptureService)
+        val finalResult = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var utteranceOffset = audioNow()
         speech = recognizer
         android.util.Log.i("CaptureService", "AndroidSTT onDevice=$onDevice")
 
@@ -713,6 +747,7 @@ class CaptureService : Service() {
 
         recognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: android.os.Bundle?) {
+                if (!running) return
                 SessionBus.running(UiStrings.s169)
             }
 
@@ -722,14 +757,14 @@ class CaptureService : Service() {
                 SessionBus.pushWave(v)
             }
 
-            override fun onBeginningOfSpeech() {}
+            override fun onBeginningOfSpeech() { utteranceOffset = audioNow() }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {
                 SessionBus.status(UiText.processing)
             }
 
             override fun onError(error: Int) {
-                if (!running) return
+                if (!running) { finalResult.complete(Unit); return }
                 when (error) {
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                         val msg = UiText.micDenied
@@ -771,15 +806,15 @@ class CaptureService : Service() {
             }
 
             override fun onResults(results: android.os.Bundle?) {
-                if (!running) return
+                if (!acceptResults) return
                 val text = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty()
                 if (text.isNotBlank()) {
-                    SessionBus.addLine(text, SourceApp("", UiText.microphone), "Android STT")
+                    SessionBus.addLine(text, SourceApp("", UiText.microphone), "Android on-device", audioOffsetMs = utteranceOffset)
                 }
                 SessionBus.setInterim("")
-                handler.postDelayed({ listen() }, 250)
+                if (running) handler.postDelayed({ listen() }, 250) else finalResult.complete(Unit)
             }
 
             override fun onPartialResults(partialResults: android.os.Bundle?) {
@@ -796,7 +831,12 @@ class CaptureService : Service() {
         listen()
 
         // tahan coroutine tetap hidup sampai dihentikan
-        while (running) delay(500)
+        while (running) delay(100)
+        handler.removeCallbacksAndMessages(null)
+        runCatching { recognizer.stopListening() }
+        if (withTimeoutOrNull(3_000) { finalResult.await() } == null && acceptResults) {
+            SessionBus.fail(if (UiStrings.isEnglish) "Final Android speech result timed out" else "Hasil ucapan terakhir habis waktu")
+        }
     }
 
     override fun onTrimMemory(level: Int) {
@@ -830,88 +870,64 @@ class CaptureService : Service() {
 
     @Synchronized
     private fun claimStop(): Boolean {
-        if (!running) return false
+        if (!running || tearingDown) return false
+        tearingDown = true
         running = false
         return true
     }
 
     private suspend fun shutdown(reason: String) {
         if (!claimStop()) return
-        android.util.Log.i("CaptureService", "berhenti: $reason")
-        tearingDown = true
-        // UI langsung tahu sesi sedang berhenti, jadi tombol Stop tidak lagi
-        // terlihat macet ketika pembongkaran audio/native butuh waktu.
         SessionBus.stopping()
+        android.util.Log.i("CaptureService", "Stopping session")
+        timerJob?.cancel()
+        memoryJob?.cancel()
+        synchronized(records) { records.toList() }.forEach { r -> runCatching { r.stop() } }
 
-        // Semua langkah pembongkaran dibungkus: satu kegagalan (mis. AudioRecord
-        // yang sudah dilepas) tidak boleh membuat UI tertahan di "Menghentikan…".
-        runCatching {
-            // SpeechRecognizer hanya boleh dipakai dari thread pembuatnya (main).
-            // Dulu stopListening()/destroy() dipanggil dari thread Default saat
-            // menekan Stop — penyebab utama aplikasi menggantung.
-            val speechRef = speech
+        val pipeline = pipelineJob
+        if (pipeline != null && withTimeoutOrNull(90_000) { pipeline.join() } == null) {
+            acceptResults = false
+            pipeline.cancel()
+            SessionBus.fail(if (UiStrings.isEnglish) "Stopped before all pending audio finished"
+                else "Dihentikan sebelum semua audio selesai diproses")
+        }
+        acceptResults = false
+        checkpointJob?.cancel()
+        checkpointJob?.join()
+        withContext(Dispatchers.Main) {
+            mainHandler?.removeCallbacksAndMessages(null)
+            runCatching { speech?.destroy() }
             speech = null
             mainHandler = null
-            if (speechRef != null) {
-                Handler(Looper.getMainLooper()).post {
-                    runCatching { speechRef.stopListening() }
-                    runCatching { speechRef.destroy() }
-                }
-            }
-
-            val proj = projection
+            runCatching { projection?.stop() }
             projection = null
-            if (proj != null) {
-                Handler(Looper.getMainLooper()).post { runCatching { proj.stop() } }
-            }
-
-            // Cukup stop(): read() yang sedang menunggu langsung kembali dan
-            // recordLoop yang melepas AudioRecord-nya. Dulu dua thread menutup
-            // record yang sama (stop+release di sini DAN di recordLoop) sehingga
-            // bisa macet di AudioFlinger.
-            val open = synchronized(records) { records.toList() }
-            open.forEach { r -> runCatching { r.stop() } }
-
-            timerJob?.cancel()
-            memoryJob?.cancel()
-            runCatching { speakerRef?.close() }
-            speakerRef = null
-            runCatching { enhancer?.close() }
-            enhancer = null
-            runCatching { denoiseHandle?.close() }
-            denoiseHandle = null
-            // close() engine tidak lagi menunggu transkripsi: sumber daya native
-            // dibebaskan oleh transcribe yang sedang jalan (cegah hang/crash).
-            runCatching { engine?.close() }
-            engine = null
-            wakeLock?.let { runCatching { if (it.isHeld) it.release() } }
-            wakeLock = null
         }
-        runCatching { persistSession() }
+        runCatching { speakerRef?.close() }; speakerRef = null
+        runCatching { enhancer?.close() }; enhancer = null
+        runCatching { denoiseHandle?.close() }; denoiseHandle = null
+        runCatching { engine?.close() }; engine = null
+        wakeLock?.let { runCatching { if (it.isHeld) it.release() } }
+        wakeLock = null
+        try { persistSession() } catch (e: Exception) {
+            SessionBus.fail(if (UiStrings.isEnglish) "Could not save transcript history" else "Gagal menyimpan riwayat transkrip")
+        }
         SessionBus.stop(keepError = SessionBus.status.value == CaptureStatus.ERROR)
-        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
-        tearingDown = false
-        stopSelf()
+        withContext(Dispatchers.Main) {
+            ServiceCompat.stopForeground(this@CaptureService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
     }
 
-    private suspend fun persistSession() {        if (saved) return
+    private suspend fun persistSession() {
         val lines = SessionBus.lines.value
-        if (lines.isEmpty()) return
-        saved = true
-        runCatching {
-            History.store.save(
-                Session(
-                    id = UUID.randomUUID().toString(),
-                    startedAt = startedAt,
-                    endedAt = System.currentTimeMillis(),
-                    lines = lines
-                )
-            )
-        }
+        if (lines.isEmpty() || lines == lastPersisted) return
+        History.store.save(Session(sessionId, startedAt, System.currentTimeMillis(), lines))
+        lastPersisted = lines
     }
 
     override fun onDestroy() {
         running = false
+        acceptResults = false
         runCatching { speech?.destroy() }
         // Hanya stop(): pelepasan AudioRecord tetap di recordLoop (finally) agar
         // tidak ada dua thread yang menutup objek yang sama.
@@ -919,6 +935,16 @@ class CaptureService : Service() {
         open.forEach { r -> runCatching { r.stop() } }
         runCatching { projection?.stop() }
         wakeLock?.let { runCatching { if (it.isHeld) it.release() } }
+        if (id.notula.app.core.SessionGuard.owns(ownerToken)) {
+            if (SessionBus.status.value in setOf(CaptureStatus.RUNNING, CaptureStatus.STARTING, CaptureStatus.STOPPING))
+                SessionBus.fail(if (UiStrings.isEnglish) "Recording ended unexpectedly; saved checkpoints remain in History" else "Perekaman berhenti; riwayat terakhir tersimpan")
+            // Cancellation cannot interrupt an in-flight native inference call. Retain
+            // ownership until all children have actually exited, preventing old audio
+            // or a checkpoint from leaking into the next recording.
+            scope.coroutineContext[Job]?.invokeOnCompletion {
+                id.notula.app.core.SessionGuard.release(ownerToken)
+            }
+        }
         scope.cancel()
         super.onDestroy()
     }
