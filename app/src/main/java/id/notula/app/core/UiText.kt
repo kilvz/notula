@@ -919,6 +919,32 @@ object UiText {
         "Legacy history was imported, but its old file could not be removed. It will not be imported again.",
         "Riwayat lama sudah diimpor, tetapi berkas lamanya tidak dapat dihapus. Berkas itu tidak akan diimpor ulang."
     )
+    val historyRecoveryTitle: String get() = t("History recovery", "Pemulihan riwayat")
+    val discardLegacyFile: String get() = t("Discard old file", "Hapus berkas lama")
+    val legacyDeleteFailed: String get() = t(
+        "Could not delete the old history file. Check storage access and try again.",
+        "Berkas riwayat lama tidak dapat dihapus. Periksa akses penyimpanan lalu coba lagi."
+    )
+    val historyClearIncomplete: String get() = t(
+        "History was cleared, but the retained legacy history file could not be removed. It will not be imported again; retry from the recovery banner.",
+        "Riwayat sudah dihapus, tetapi berkas riwayat lama yang tersimpan tidak dapat dihapus. Berkas itu tidak akan diimpor ulang; coba lagi dari banner pemulihan."
+    )
+    val androidLanguageUnsupported: String get() = t(
+        "Android on-device speech does not support this language. Choose another language or engine in Settings.",
+        "Pengenalan ucapan on-device Android tidak mendukung bahasa ini. Pilih bahasa atau mesin lain di Atur."
+    )
+    val androidLanguageDownloadStarted: String get() = t(
+        "The Android speech language pack is not installed yet. Android was asked to download it; wait for the download to finish in Android speech settings, then try again.",
+        "Paket bahasa pengenalan ucapan Android belum terpasang. Android diminta mengunduhnya; tunggu unduhan selesai di pengaturan ucapan Android, lalu coba lagi."
+    )
+    val androidLanguageUnavailable: String get() = t(
+        "The Android speech language pack is unavailable. Install it in Android speech settings or choose another engine.",
+        "Paket bahasa pengenalan ucapan Android tidak tersedia. Pasang di pengaturan ucapan Android atau pilih mesin lain."
+    )
+    val downloadStopping: String get() = t(
+        "Stopping previous download…",
+        "Menghentikan unduhan sebelumnya…"
+    )
 
     // ------------------------------------------------------------ download / voice / overlay a11y
     val downloadTimedOut: String get() = t(

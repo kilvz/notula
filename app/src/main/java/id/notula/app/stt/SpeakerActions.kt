@@ -50,14 +50,17 @@ object SpeakerActions {
     suspend fun applySession(session: Session, line: TranscriptLine, name: String): Session? {
         val clean = name.trim().take(40)
         if (clean.isBlank()) return session
-        val emb = VoiceStore.decodeEmb(line.speakerEmb)
-        val profile = History.voices.save(line.speakerProfileId, clean, line.speakerGender ?: "?", emb)
-        val display = profile?.name ?: clean
-        line.speakerProfileId?.let { ClusterNames.put(it, display to profile?.id) }
         return History.store.updateSession(session.id) { current ->
+            // Validate the target against the current stored session inside the
+            // store lock before mutating voice profiles or cluster mappings.
+            val target = current.lines.firstOrNull { it.id == line.id } ?: return@updateSession current
+            val emb = VoiceStore.decodeEmb(target.speakerEmb)
+            val profile = History.voices.save(target.speakerProfileId, clean, target.speakerGender ?: "?", emb)
+            val display = profile?.name ?: clean
+            target.speakerProfileId?.let { ClusterNames.put(it, display to profile?.id) }
             val lines = current.lines.map { l ->
-                val same = l.id == line.id ||
-                    (line.speakerProfileId != null && l.speakerProfileId == line.speakerProfileId) ||
+                val same = l.id == target.id ||
+                    (target.speakerProfileId != null && l.speakerProfileId == target.speakerProfileId) ||
                     (profile != null &&
                         (l.speakerProfileId == profile.id ||
                             VoiceStore.sameSpeaker(emb, VoiceStore.decodeEmb(l.speakerEmb))))

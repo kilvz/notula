@@ -52,9 +52,7 @@ object AudioFileDecoder {
             var inputDone = false
             var outputDone = false
             var guard = 0
-            var streamResampler: AudioUtil.StreamingResampler? = null
-            var streamRate = -1
-            var lastEndMs = 0L
+            val timeline = TimelineResampler(16000)
 
             while (!outputDone) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -110,28 +108,16 @@ object AudioFileDecoder {
                                 }
                             }
                             val mono = downmix(pcm, channels)
-                            val normalized = if (sampleRate == 16000 || mono.isEmpty()) mono else {
-                                val r = streamResampler?.takeIf { streamRate == sampleRate }
-                                    ?: AudioUtil.StreamingResampler(sampleRate, 16000).also {
-                                        streamResampler = it
-                                        streamRate = sampleRate
-                                    }
-                                r.process(mono)
-                            }
                             val offset = (info.presentationTimeUs / 1000).coerceAtLeast(0L)
+                            val chunks = timeline.feed(mono, sampleRate, offset)
                             codec.releaseOutputBuffer(outIdx, false)
-                            if (normalized.isNotEmpty()) {
-                                lastEndMs = offset + normalized.size / 16L
-                                consume(normalized, offset)
-                            }
+                            for (chunk in chunks) consume(chunk.samples, chunk.offsetMs)
                         } else codec.releaseOutputBuffer(outIdx, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
                     }
                 }
             }
-            streamResampler?.flush()?.takeIf { it.isNotEmpty() }?.let { tail ->
-                consume(tail, lastEndMs)
-            }
+            for (chunk in timeline.flush()) consume(chunk.samples, chunk.offsetMs)
         } finally {
             decoder?.let { codec ->
                 runCatching { codec.stop() }

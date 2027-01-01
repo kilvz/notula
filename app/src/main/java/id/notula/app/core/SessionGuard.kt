@@ -7,24 +7,35 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /** Apakah ada sesi transkripsi/berkas yang sedang berjalan. */
 object SessionGuard {
-    private val owner = java.util.concurrent.atomic.AtomicReference<String?>(null)
+    private val lock = Any()
+    private var owner: String? = null
     private val _owned = MutableStateFlow(false)
-    /** Observable ownership, including native cleanup after STOPPING/ERROR. */
+    /** Observable ownership derived from the same synchronized state as acquire/release. */
     val owned: StateFlow<Boolean> = _owned.asStateFlow()
-    fun acquire(token: String): Boolean {
-        val ok = owner.compareAndSet(null, token)
-        if (ok) _owned.value = true
-        return ok
+
+    fun acquire(token: String): Boolean = synchronized(lock) {
+        if (owner != null) return false
+        owner = token
+        _owned.value = true
+        true
     }
+
     fun release(token: String) {
-        if (owner.compareAndSet(token, null)) _owned.value = false
+        synchronized(lock) {
+            if (owner == token) {
+                owner = null
+                _owned.value = false
+            }
+        }
     }
-    fun owns(token: String): Boolean = owner.get() == token
+
+    fun owns(token: String): Boolean = synchronized(lock) { owner == token }
 
     /** Versi murni untuk unit test. */
     fun isBusy(status: CaptureStatus, fileJobActive: Boolean): Boolean =
         status == CaptureStatus.RUNNING || status == CaptureStatus.STARTING ||
             status == CaptureStatus.STOPPING || fileJobActive
 
-    fun isBusy(): Boolean = owner.get() != null || isBusy(SessionBus.status.value, FileJob.state.value.active)
+    fun isBusy(): Boolean = synchronized(lock) { owner != null } ||
+        isBusy(SessionBus.status.value, FileJob.state.value.active)
 }

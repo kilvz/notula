@@ -83,9 +83,14 @@ object UpdateChecker {
     }
 
     fun isNewer(latest: String, current: String): Boolean {
-        if (latest.isBlank()) return false
-        val a = latest.split('.').mapNotNull { it.toIntOrNull() }
-        val b = current.split('.').mapNotNull { it.toIntOrNull() }
+        val cleanLatest = latest.trim().removePrefix("v").removePrefix("V")
+        val cleanCurrent = current.trim().removePrefix("v").removePrefix("V")
+        if (cleanLatest.isBlank()) return false
+        // Only numeric dotted release tags participate in update prompts.
+        if (!Regex("^\\d+(?:\\.\\d+)*$").matches(cleanLatest)) return false
+        if (!Regex("^\\d+(?:\\.\\d+)*$").matches(cleanCurrent)) return false
+        val a = cleanLatest.split('.').mapNotNull { it.toIntOrNull() }
+        val b = cleanCurrent.split('.').mapNotNull { it.toIntOrNull() }
         for (i in 0 until maxOf(a.size, b.size)) {
             val x = a.getOrElse(i) { 0 }
             val y = b.getOrElse(i) { 0 }

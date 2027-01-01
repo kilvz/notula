@@ -146,6 +146,84 @@ class SessionStoreTest {
         }
     }
 
+    @Test fun clearAllRemovesMalformedLegacyAndReportsComplete() = runBlocking {
+        isolated { name, legacy ->
+            legacy.writeText("not valid json")
+            SessionStore(context, name, legacy).use { store ->
+                store.load()
+                assertEquals(SessionStore.LegacyIssue.MALFORMED, store.legacyIssue.value)
+                store.save(Session("new", 0, 10, listOf(
+                    TranscriptLine(1, "new", 10, 0, null, "test")
+                )))
+                val result = store.clearAll()
+                assertTrue(result.complete)
+                assertTrue(result.databaseCleared)
+                assertTrue(result.legacyRemoved)
+                assertFalse(legacy.exists())
+                assertNull(store.legacyIssue.value)
+                assertTrue(store.sessions.value.isEmpty())
+            }
+            SessionStore(context, name, legacy).use { reopened ->
+                reopened.load()
+                assertTrue(reopened.sessions.value.isEmpty())
+                assertNull(reopened.legacyIssue.value)
+            }
+        }
+    }
+
+    @Test fun clearAllPartialFailurePreventsRepairImportAndCanRetry() = runBlocking {
+        isolated { name, legacy ->
+            fun legacyJson() = JSONArray().put(JSONObject().put("id", "old").put("startedAt", 1)
+                .put("endedAt", 10).put("lines", JSONArray().put(JSONObject().put("id", 3)
+                    .put("text", "legacy").put("timeMs", 5).put("offsetMs", 4)
+                    .put("engine", "test")))).toString()
+            legacy.writeText(legacyJson())
+            SessionStore(context, name, legacy, deleteLegacy = { false }).use { store ->
+                store.load()
+                assertEquals(SessionStore.LegacyIssue.CLEANUP_FAILED, store.legacyIssue.value)
+                store.save(Session("new", 20, 30, listOf(
+                    TranscriptLine(4, "new", 25, 0, null, "test")
+                )))
+                val result = store.clearAll()
+                assertTrue(result.databaseCleared)
+                assertFalse(result.legacyRemoved)
+                assertFalse(result.complete)
+                assertEquals(SessionStore.LegacyIssue.CLEANUP_FAILED, store.legacyIssue.value)
+                assertTrue(legacy.exists())
+                // Repairing/replacing the file later must not resurrect an import.
+                legacy.writeText(legacyJson())
+            }
+            SessionStore(context, name, legacy, deleteLegacy = { false }).use { reopened ->
+                reopened.load()
+                assertTrue(reopened.sessions.value.isEmpty())
+                assertTrue(legacy.exists())
+                assertEquals(SessionStore.LegacyIssue.CLEANUP_FAILED, reopened.legacyIssue.value)
+            }
+            SessionStore(context, name, legacy).use { fixed ->
+                fixed.load()
+                assertTrue(fixed.sessions.value.isEmpty())
+                assertFalse(legacy.exists())
+                assertNull(fixed.legacyIssue.value)
+            }
+        }
+    }
+
+    @Test fun rejectedSessionEditDoesNotRunTransform() = runBlocking {
+        isolated { name, legacy ->
+            SessionStore(context, name, legacy).use { store ->
+                val line = TranscriptLine(1, "A", 10, 0, null, "test")
+                store.beginSession("active", "writer")
+                store.save(Session("active", 0, 10, listOf(line)), "writer")
+                var called = false
+                assertNull(store.updateSession("active") { called = true; it })
+                assertFalse(called)
+                assertNull(store.updateSession("missing") { called = true; it })
+                assertFalse(called)
+                store.endSession("active", "writer")
+            }
+        }
+    }
+
     @Test fun activeWriterBlocksDeleteAndStaleEdits() = runBlocking {
         isolated { name, legacy ->
             val line = TranscriptLine(1, "A", 10, 0, null, "test")

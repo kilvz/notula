@@ -118,9 +118,9 @@ android {
 
 dependencies {
     constraints {
-        // CVE-2026-102554: fixed Android variant (pulled transitively by LiteRT).
-        implementation("com.google.guava:guava:33.7.2-android") {
-            because("GHSA-xxph-c9ww-hj94 / CVE-2026-102554 fixed in 33.7.2-android")
+        // CVE-2026-102554 / additional hash-flooding hardening (pulled by LiteRT).
+        implementation("com.google.guava:guava:33.8.0-android") {
+            because("GHSA-xxph-c9ww-hj94 / CVE-2026-102554 fixed in 33.7.2+; 33.8.0 includes further hardening")
         }
         // CVE-2025-48924: fixed release (pulled transitively by Commons Compress).
         implementation("org.apache.commons:commons-lang3:3.18.0") {

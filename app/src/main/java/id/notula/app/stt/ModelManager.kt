@@ -14,9 +14,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.withContext
 import id.notula.app.core.History
 import id.notula.app.util.Hash
@@ -35,7 +37,8 @@ object ModelManager {
         val total: Long = 0,
         val done: Boolean = false,
         val error: String? = null,
-        val manual: Boolean = false
+        val manual: Boolean = false,
+        val cleaningUp: Boolean = false
     ) {
         val fraction: Float
             get() = if (total <= 0) 0f else (downloaded.toFloat() / total).coerceIn(0f, 1f)
@@ -46,6 +49,8 @@ object ModelManager {
     val progress: StateFlow<Progress> = _progress.asStateFlow()
     private var job: Job? = null
     private val lock = Mutex()
+    private val activeCall = AtomicReference<Call?>(null)
+    @Volatile private var cancelReason: String? = null
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -68,8 +73,9 @@ object ModelManager {
     /** Unduh dan tunggu sampai selesai (dipakai auto-tuner). */
     suspend fun downloadNow(ctx: Context, id: String, manual: Boolean = false): Boolean = lock.withLock {
         cancelled = false
+        cancelReason = null
         val model = LocalModels.byId(id) ?: return false
-        if (isInstalled(ctx, id) && verify(ctx, id)) return true
+        if (isInstalled(ctx, id) && verifyLocked(ctx, id)) return true
         if (SessionGuard.isBusy()) {
             _progress.value = Progress(active = false, modelId = id, error = UiStrings.s366)
             return false
@@ -84,59 +90,128 @@ object ModelManager {
         val total = if (model.bytes > 0) model.bytes else model.sizeMb.toLong() * 1024 * 1024
         _progress.value = Progress(active = true, modelId = id, total = total, manual = manual)
         return try {
-            val have = if (part.exists()) part.length() else 0L
+            fun checkCancelled() {
+                if (cancelled) error(cancelReason ?: UiText.cancelled)
+            }
+            var have = if (part.isFile) part.length() else 0L
+            if (part.exists() && !part.isFile) {
+                part.deleteRecursively()
+                have = 0L
+            }
+            if (have > total) {
+                part.delete()
+                have = 0L
+            }
+            if (have == total && total > 0) {
+                val h = Hash.sha256(part)
+                if (model.sha256.isNotBlank() && h?.equals(model.sha256, ignoreCase = true) == true) {
+                    check(DownloadFiles.atomicFinalize(part, target)) { UiText.saveModelFailed }
+                    History.prefs.update {
+                        it.copy(verifiedModels = it.verifiedModels + id, corruptModels = it.corruptModels - id)
+                    }
+                    _progress.value = Progress(active = false, modelId = id, done = true, manual = manual)
+                    return@withLock true
+                }
+                part.delete()
+                have = 0L
+            }
             val need = total - have
             val spaceBase = target.parentFile ?: ctx.filesDir
             if (need > 0 && spaceBase.usableSpace < need) {
                 error(UiText.notEnoughStorageMb(need / 1024 / 1024))
             }
-            if (cancelled) error(UiText.cancelled)
-            val builder = Request.Builder().url(LocalModels.BASE_URL + model.file)
-            if (have > 0) builder.header("Range", "bytes=$have-")
-            client.newCall(builder.build()).execute().use { res ->
-                if (!res.isSuccessful) error(UiText.httpDownloadFailed(res.code))
-                val body = res.body ?: error(UiText.emptyResponse)
-                val append = have > 0 && res.code == 206
-                val start = if (append) have else 0L
-                if (!append && part.exists()) part.delete()
-                java.io.FileOutputStream(part, append).use { out ->
-                    body.byteStream().use { input ->
-                        val buf = ByteArray(256 * 1024)
-                        var read: Int
-                        var sum = 0L
-                        while (input.read(buf).also { read = it } > 0) {
-                            if (cancelled) error(UiText.cancelled)
-                            out.write(buf, 0, read)
-                            sum += read
-                            _progress.value = _progress.value.copy(
-                                downloaded = start + sum,
-                                total = if (res.body?.contentLength() ?: -1 > 0)
-                                    start + (res.body?.contentLength() ?: 0L) else total
-                            )
+            checkCancelled()
+            var finalizedInLoop = false
+            var retriedWithoutRange = false
+            while (true) {
+                checkCancelled()
+                have = if (part.isFile) part.length() else 0L
+                if (have > total) {
+                    part.delete()
+                    have = 0L
+                }
+                if (have == total && total > 0) {
+                    val h = Hash.sha256(part)
+                    if (model.sha256.isNotBlank() && h?.equals(model.sha256, ignoreCase = true) == true) {
+                        check(DownloadFiles.atomicFinalize(part, target)) { UiText.saveModelFailed }
+                        finalizedInLoop = true
+                        break
+                    }
+                    part.delete()
+                    have = 0L
+                }
+                val builder = Request.Builder().url(LocalModels.BASE_URL + model.file)
+                if (have > 0) builder.header("Range", "bytes=$have-")
+                var retry = false
+                val call = client.newCall(builder.build())
+                activeCall.set(call)
+                try {
+                    call.execute().use { res ->
+                        if (res.code == 416 && have > 0 && !retriedWithoutRange) {
+                            retriedWithoutRange = true
+                            part.delete()
+                            retry = true
+                        } else {
+                            if (!res.isSuccessful) error(UiText.httpDownloadFailed(res.code))
+                            val body = res.body ?: error(UiText.emptyResponse)
+                            val append = have > 0 && res.code == 206
+                            val start = if (append) have else 0L
+                            if (append && !DownloadFiles.validContentRange(res.header("Content-Range"), have, total)) {
+                                error(UiText.httpDownloadFailed(res.code))
+                            }
+                            val length = body.contentLength()
+                            if (length >= 0 && start + length > total) error(UiText.modelFileIncomplete)
+                            if (!append && part.exists()) part.delete()
+                            java.io.FileOutputStream(part, append).use { out ->
+                                body.byteStream().use { input ->
+                                    val buf = ByteArray(256 * 1024)
+                                    var read: Int
+                                    var sum = 0L
+                                    while (input.read(buf).also { read = it } > 0) {
+                                        checkCancelled()
+                                        sum += read
+                                        if (start + sum > total) error(UiText.modelFileIncomplete)
+                                        out.write(buf, 0, read)
+                                        _progress.value = _progress.value.copy(
+                                            downloaded = start + sum,
+                                            total = total
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
+                } finally {
+                    activeCall.compareAndSet(call, null)
                 }
+                if (retry) continue
+                break
             }
-            if (!LocalModels.isComplete(part, id)) error(UiText.modelFileIncomplete)
-            val hash = Hash.sha256(part)
-            val corrupt = model.sha256.isNotBlank() && hash?.equals(model.sha256, ignoreCase = true) != true
-            if (corrupt) {
-                part.delete()
-                History.prefs.update {
-                    it.copy(corruptModels = it.corruptModels + id, verifiedModels = it.verifiedModels - id)
+            if (!finalizedInLoop) {
+                if (part.length() != total) error(UiText.modelFileIncomplete)
+                val hash = Hash.sha256(part)
+                val corrupt = model.sha256.isNotBlank() && hash?.equals(model.sha256, ignoreCase = true) != true
+                if (corrupt) {
+                    part.delete()
+                    History.prefs.update {
+                        it.copy(corruptModels = it.corruptModels + id, verifiedModels = it.verifiedModels - id)
+                    }
+                    error(UiText.checksumMismatch)
                 }
-                error(UiText.checksumMismatch)
+                check(DownloadFiles.atomicFinalize(part, target)) { UiText.saveModelFailed }
             }
-            if (target.exists()) target.delete()
-            check(part.renameTo(target)) { UiText.saveModelFailed }
             History.prefs.update {
                 it.copy(verifiedModels = it.verifiedModels + id, corruptModels = it.corruptModels - id)
             }
             _progress.value = Progress(active = false, modelId = id, done = true, manual = manual)
             true
         } catch (t: Throwable) {
-            _progress.value = Progress(active = false, modelId = id, error = t.message ?: UiText.downloadFailed)
+            val reason = if (cancelled) cancelReason ?: UiText.cancelled
+            else t.message ?: UiText.downloadFailed
+            _progress.value = Progress(active = false, modelId = id, error = reason, cleaningUp = false)
             false
+        } finally {
+            activeCall.set(null)
         }
     }
 
@@ -159,16 +234,20 @@ object ModelManager {
 
     /** Hitung ulang SHA-256 model terpasang dan simpan hasilnya. */
     suspend fun verify(ctx: Context, id: String): Boolean = withContext(Dispatchers.IO) {
-        val model = LocalModels.byId(id) ?: return@withContext false
-        val file = LocalModels.fileFor(ctx, id) ?: return@withContext false
-        if (!file.exists()) return@withContext false
+        lock.withLock { verifyLocked(ctx, id) }
+    }
+
+    private fun verifyLocked(ctx: Context, id: String): Boolean {
+        val model = LocalModels.byId(id) ?: return false
+        val file = LocalModels.fileFor(ctx, id) ?: return false
+        if (!file.exists()) return false
         val hash = Hash.sha256(file)
         val ok = hash != null && (model.sha256.isBlank() || hash.equals(model.sha256, ignoreCase = true))
         History.prefs.update {
             if (ok) it.copy(verifiedModels = it.verifiedModels + id, corruptModels = it.corruptModels - id)
             else it.copy(corruptModels = it.corruptModels + id, verifiedModels = it.verifiedModels - id)
         }
-        ok
+        return ok
     }
 
     /** Periksa semua model Whisper yang terpasang. */
@@ -186,12 +265,20 @@ object ModelManager {
 
     fun cancel(error: String = UiText.cancelled) {
         cancelled = true
+        cancelReason = error
+        activeCall.getAndSet(null)?.cancel()
+        val wasActive = _progress.value.active
+        _progress.value = _progress.value.copy(
+            active = false,
+            error = error,
+            cleaningUp = wasActive
+        )
         job?.cancel()
-        _progress.value = _progress.value.copy(active = false, error = error)
     }
 
     fun delete(ctx: Context, id: String) {
         if (SessionGuard.isBusy()) return
+        if (_progress.value.active || _progress.value.cleaningUp) return
         val model = LocalModels.byId(id) ?: return
         ModelPaths.candidates(ctx).forEach { root ->
             runCatching { File(root, model.file).delete() }

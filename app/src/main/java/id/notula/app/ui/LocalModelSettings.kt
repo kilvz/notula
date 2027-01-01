@@ -58,6 +58,7 @@ import id.notula.app.core.LocalModels
 import id.notula.app.core.MemoryGuard
 import id.notula.app.core.ModelPaths
 import id.notula.app.core.Prefs
+import id.notula.app.core.SessionGuard
 import id.notula.app.stt.ModelManager
 import id.notula.app.stt.QwenManager
 import id.notula.app.ui.theme.Amber
@@ -95,7 +96,9 @@ fun LocalModelsCard(
     var publicStorage by remember { mutableStateOf(ModelPaths.isPublicActive()) }
     val captureStatus by id.notula.app.core.SessionBus.status.collectAsStateWithLifecycle()
     val fileJobState by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
-    val sessionBusy = captureStatus == id.notula.app.core.CaptureStatus.RUNNING ||
+    val guardOwned by SessionGuard.owned.collectAsStateWithLifecycle()
+    val sessionBusy = guardOwned ||
+        captureStatus == id.notula.app.core.CaptureStatus.RUNNING ||
         captureStatus == id.notula.app.core.CaptureStatus.STARTING ||
         captureStatus == id.notula.app.core.CaptureStatus.STOPPING || fileJobState.active
     // Operasi yang mengubah berkas model saat sesi berjalan bisa membuat
@@ -254,6 +257,9 @@ fun LocalModelsCard(
                 "${progress.downloaded / 1024 / 1024} / ${progress.total / 1024 / 1024} MB · ${progress.modelId}",
                 color = TextLow, fontSize = 10.sp
             )
+        } else if (progress.cleaningUp) {
+            Spacer(Modifier.height(4.dp))
+            Text(UiText.downloadStopping, color = TextLow, fontSize = 10.sp)
         }
 
         Spacer(Modifier.height(10.dp))
@@ -499,6 +505,10 @@ fun LocalModelsCard(
                     "${(qwen.fraction * 100).toInt()}%",
                     color = Amber, fontSize = 11.5.sp
                 )
+                qwen.cleaningUp -> Text(
+                    "…",
+                    color = TextLow, fontSize = 11.5.sp
+                )
                 qwenCorrupt -> Text(
                     UiStrings.s327,
                     color = Amber, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
@@ -533,10 +543,10 @@ fun LocalModelsCard(
             }
             Spacer(Modifier.width(8.dp))
         }
-        if (qwen.active) {
+        if (qwen.active || qwen.cleaningUp) {
             Spacer(Modifier.height(4.dp))
             LinearProgressIndicator(
-                progress = { qwen.fraction },
+                progress = { if (qwen.active) qwen.fraction else 0f },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(4.dp)
@@ -546,18 +556,25 @@ fun LocalModelsCard(
             )
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${qwen.downloaded / 1024 / 1024} / ${qwen.total / 1024 / 1024} MB" +
-                        if (qwen.currentFile.isNotBlank()) " · ${qwen.currentFile}" else "",
-                    color = TextLow, fontSize = 10.sp, modifier = Modifier.weight(1f)
-                )
-                Text(
-                    UiStrings.s029, color = Coral, fontSize = 11.sp,
-                    modifier = Modifier.clickable { QwenManager.cancel() }.padding(6.dp)
-                )
+                if (qwen.cleaningUp) {
+                    Text(
+                        UiText.downloadStopping,
+                        color = TextLow, fontSize = 10.sp, modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    Text(
+                        "${qwen.downloaded / 1024 / 1024} / ${qwen.total / 1024 / 1024} MB" +
+                            if (qwen.currentFile.isNotBlank()) " · ${qwen.currentFile}" else "",
+                        color = TextLow, fontSize = 10.sp, modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        UiStrings.s029, color = Coral, fontSize = 11.sp,
+                        modifier = Modifier.clickable { QwenManager.cancel() }.padding(6.dp)
+                    )
+                }
             }
         }
-        if (qwen.error != null) {
+        if (qwen.error != null && !qwen.cleaningUp) {
             Spacer(Modifier.height(4.dp))
             Text(qwen.error ?: "", color = Coral, fontSize = 10.5.sp)
         }

@@ -36,6 +36,15 @@ class SessionStore(
     private val _legacyIssue = MutableStateFlow<LegacyIssue?>(null)
     val legacyIssue: StateFlow<LegacyIssue?> = _legacyIssue.asStateFlow()
 
+    /** Result of an explicit delete-all, including retained legacy-file cleanup. */
+    data class ClearResult(
+        val databaseCleared: Boolean,
+        val legacyRemoved: Boolean,
+        val blockedByActiveSession: Boolean = false
+    ) {
+        val complete: Boolean get() = databaseCleared && legacyRemoved
+    }
+
     private val db = object : SQLiteOpenHelper(context.applicationContext, databaseName, null, 1) {
         override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
         override fun onCreate(db: SQLiteDatabase) {
@@ -160,14 +169,50 @@ class SessionStore(
         }
     }
 
-    /** Clear only when no active writer exists. Returns false if anything is active. */
-    suspend fun clearAll(): Boolean = withContext(Dispatchers.IO) {
+    /**
+     * Clear all history only when no active writer exists. Explicit deletion
+     * also dispositions any retained legacy JSON (malformed or cleanup-pending)
+     * and reports partial failure instead of falsely claiming complete deletion.
+     */
+    suspend fun clearAll(): ClearResult = withContext(Dispatchers.IO) {
         mutex.withLock {
             ensureLoaded()
-            if (synchronized(activeLock) { activeWriters.isNotEmpty() }) return@withLock false
-            db.writableDatabase.delete("sessions", null, null)
+            if (synchronized(activeLock) { activeWriters.isNotEmpty() }) {
+                return@withLock ClearResult(false, false, blockedByActiveSession = true)
+            }
+            val database = db.writableDatabase
+            database.delete("sessions", null, null)
             _sessions.value = emptyList()
-            true
+            if (!legacy.exists()) {
+                _legacyIssue.value = null
+                return@withLock ClearResult(true, true)
+            }
+            // Explicit deletion overrides recovery preservation. Record the
+            // discard decision before attempting deletion so a failed unlink
+            // cannot resurrect or import the file later even if repaired.
+            setMarker(database, MARKER_DISCARDED)
+            val deleted = runCatching { deleteLegacy(legacy) }.getOrDefault(false) || !legacy.exists()
+            _legacyIssue.value = if (deleted) null else LegacyIssue.CLEANUP_FAILED
+            ClearResult(databaseCleared = true, legacyRemoved = deleted)
+        }
+    }
+
+    /**
+     * Explicitly discard the retained legacy JSON file (for example from the
+     * persistent recovery banner) without deleting healthy SQLite history.
+     */
+    suspend fun discardLegacyFile(): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureLoaded()
+            if (!legacy.exists()) {
+                _legacyIssue.value = null
+                return@withLock true
+            }
+            val database = db.writableDatabase
+            setMarker(database, MARKER_DISCARDED)
+            val deleted = runCatching { deleteLegacy(legacy) }.getOrDefault(false) || !legacy.exists()
+            _legacyIssue.value = if (deleted) null else LegacyIssue.CLEANUP_FAILED
+            deleted
         }
     }
 
@@ -175,7 +220,7 @@ class SessionStore(
      * Apply an edit against the latest stored session rather than a stale UI
      * snapshot. Returns null when the session is missing or currently active.
      */
-    suspend fun updateSession(id: String, transform: (Session) -> Session): Session? =
+    suspend fun updateSession(id: String, transform: suspend (Session) -> Session): Session? =
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 ensureLoaded()
@@ -224,9 +269,9 @@ class SessionStore(
             _legacyIssue.value = null
             return
         }
-        val migrated = database.rawQuery("SELECT name FROM metadata WHERE name='legacy_imported'", null)
-            .use { it.moveToFirst() }
-        if (!migrated) {
+        val imported = hasMarker(database, MARKER_IMPORTED)
+        val discarded = hasMarker(database, MARKER_DISCARDED)
+        if (!imported && !discarded) {
             val parsed = try {
                 parseLegacy(legacy)
             } catch (t: Exception) {
@@ -238,11 +283,19 @@ class SessionStore(
             // original intact; a committed migration is never re-imported.
             database.transaction {
                 for (session in parsed) writeSession(this, session, null)
-                execSQL("INSERT OR REPLACE INTO metadata(name) VALUES('legacy_imported')")
+                execSQL("INSERT OR REPLACE INTO metadata(name) VALUES(?)", arrayOf(MARKER_IMPORTED))
             }
         }
         val deleted = runCatching { deleteLegacy(legacy) }.getOrDefault(false) || !legacy.exists()
         _legacyIssue.value = if (deleted) null else LegacyIssue.CLEANUP_FAILED
+    }
+
+    private fun hasMarker(database: SQLiteDatabase, name: String): Boolean =
+        database.rawQuery("SELECT 1 FROM metadata WHERE name=?", arrayOf(name))
+            .use { it.moveToFirst() }
+
+    private fun setMarker(database: SQLiteDatabase, name: String) {
+        database.execSQL("INSERT OR REPLACE INTO metadata(name) VALUES(?)", arrayOf(name))
     }
 
     private fun parseLegacy(file: File): List<Session> {
@@ -311,5 +364,10 @@ class SessionStore(
     private inline fun SQLiteDatabase.transaction(block: SQLiteDatabase.() -> Unit) {
         beginTransaction()
         try { block(); setTransactionSuccessful() } finally { endTransaction() }
+    }
+
+    private companion object {
+        const val MARKER_IMPORTED = "legacy_imported"
+        const val MARKER_DISCARDED = "legacy_discarded"
     }
 }

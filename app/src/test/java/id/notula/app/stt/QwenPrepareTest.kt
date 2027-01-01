@@ -84,4 +84,14 @@ class QwenPrepareTest {
         assertEquals(6, QwenManager.FILES.size)
         assertEquals(QwenManager.FILES.sumOf { it.bytes }, QwenManager.totalBytes)
     }
+
+    @Test fun contentRangeValidationRequiresExactOffsetAndTotal() {
+        assertTrue(DownloadFiles.validContentRange("bytes 100-199/200", 100, 200))
+        assertTrue(QwenManager.validContentRange("bytes 0-199/200", 0, 200))
+        assertFalse(DownloadFiles.validContentRange("bytes 99-199/200", 100, 200))
+        assertFalse(DownloadFiles.validContentRange("bytes 100-198/200", 100, 200))
+        assertFalse(DownloadFiles.validContentRange("bytes 100-199/201", 100, 200))
+        assertFalse(DownloadFiles.validContentRange(null, 100, 200))
+        assertFalse(DownloadFiles.validContentRange("bytes */200", 100, 200))
+    }
 }

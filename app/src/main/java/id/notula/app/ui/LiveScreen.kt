@@ -119,6 +119,7 @@ fun LiveScreen(
     val fallbackNote by SessionBus.fallbackNote.collectAsStateWithLifecycle()
     val fileJob by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
     val owned by SessionGuard.owned.collectAsStateWithLifecycle()
+    val legacyIssue by History.store.legacyIssue.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     var confirmClear by remember { mutableStateOf(false) }
     var renameLine by remember { mutableStateOf<TranscriptLine?>(null) }
@@ -337,6 +338,23 @@ fun LiveScreen(
                         onAction = onOpenSettings
                     )
                 }
+            }
+            legacyIssue?.let { issue ->
+                InfoBanner(
+                    title = UiText.historyRecoveryTitle,
+                    body = when (issue) {
+                        id.notula.app.core.SessionStore.LegacyIssue.MALFORMED -> UiText.legacyHistoryMalformed
+                        id.notula.app.core.SessionStore.LegacyIssue.CLEANUP_FAILED -> UiText.legacyHistoryCleanup
+                    },
+                    tone = Amber,
+                    actionLabel = UiText.discardLegacyFile,
+                    onAction = {
+                        scope.launch {
+                            val ok = runCatching { History.store.discardLegacyFile() }.getOrDefault(false)
+                            if (!ok) Toast.makeText(ctx, UiText.legacyDeleteFailed, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                )
             }
             if (status == CaptureStatus.ERROR && statusText.isNotBlank()) {
                 InfoBanner(
@@ -559,7 +577,12 @@ fun LiveScreen(
                 TextButton(onClick = {
                     if (!SessionGuard.isBusy()) scope.launch {
                         runCatching { History.store.clearAll() }
-                            .onSuccess { cleared -> if (cleared) SessionBus.clearLines() }
+                            .onSuccess { result ->
+                                if (result.databaseCleared) SessionBus.clearLines()
+                                if (!result.complete) {
+                                    Toast.makeText(ctx, UiText.historyClearIncomplete, Toast.LENGTH_LONG).show()
+                                }
+                            }
                             .onFailure { SessionBus.fail(it.message ?: "History deletion failed") }
                     }
                     confirmClear = false

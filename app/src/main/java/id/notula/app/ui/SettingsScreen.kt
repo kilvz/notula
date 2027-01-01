@@ -1387,7 +1387,12 @@ fun SettingsScreen(
                 TextButton(onClick = {
                     if (!id.notula.app.core.SessionGuard.isBusy()) clearScope.launch {
                         runCatching { History.store.clearAll() }
-                            .onSuccess { cleared -> if (cleared) SessionBus.clearLines() }
+                            .onSuccess { result ->
+                                if (result.databaseCleared) SessionBus.clearLines()
+                                if (!result.complete) {
+                                    Toast.makeText(ctx, UiText.historyClearIncomplete, Toast.LENGTH_LONG).show()
+                                }
+                            }
                             .onFailure { SessionBus.fail(it.message ?: "History deletion failed") }
                     }
                     confirmReset = false

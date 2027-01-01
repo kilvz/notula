@@ -34,6 +34,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -136,14 +137,19 @@ fun HistoryScreen(onBack: () -> Unit) {
 
     selected?.let { selectedSession ->
         // Resolve against the live store snapshot so checkpoint lines appear
-        // while a session is still being written.
-        val live = sessions.firstOrNull { it.id == selectedSession.id } ?: selectedSession
-        SessionDetail(
-            session = live,
-            active = live.id in activeIds,
-            onDismiss = { selected = null },
-            onUpdated = { selected = it }
-        )
+        // while a session is still being written, and close stale details when
+        // the session was deleted or discarded.
+        val live = sessions.firstOrNull { it.id == selectedSession.id }
+        if (live == null) {
+            LaunchedEffect(selectedSession.id) { selected = null }
+        } else {
+            SessionDetail(
+                session = live,
+                active = live.id in activeIds,
+                onDismiss = { selected = null },
+                onUpdated = { selected = it }
+            )
+        }
     }
 }
 

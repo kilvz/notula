@@ -99,6 +99,7 @@ object FileJob {
                 val vad = VadSegmenter(16000, silenceMs = 480, minSpeechMs = 100, maxSegmentMs = 12000)
                 var endOffset = 0L
                 var count = 0
+                var lastCheckpointWall = System.currentTimeMillis()
 
                 suspend fun transcribe(seg: ShortArray, offset: Long) {
                     currentCoroutineContext().ensureActive()
@@ -150,6 +151,12 @@ object FileJob {
                             index = end
                         }
                         SessionBus.setElapsed(endOffset)
+                        // Persist sound-only events even during long silent gaps.
+                        val now = System.currentTimeMillis()
+                        if (now - lastCheckpointWall >= 2_000) {
+                            checkpoint()
+                            lastCheckpointWall = now
+                        }
                     }
                 }
                 vad.flush()?.let { transcribe(it, (endOffset - it.size / 16L).coerceAtLeast(0L)) }

@@ -70,6 +70,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
+import kotlin.coroutines.resume
 
 /**
  * Foreground service yang merekam audio (mic dan/atau audio aplikasi lain)
@@ -671,6 +672,28 @@ class CaptureService : Service() {
         val buffer = ShortArray(inputRate / 1000 * frame * channels)
         val resampler = if (inputRate != 16000) AudioUtil.StreamingResampler(inputRate, 16000) else null
         var endOffset = audioNow()
+        suspend fun processPcm(pcmRaw: ShortArray) {
+            val pcm16 = if (!fromDevice && micGain != 1f) {
+                AudioUtil.applyGain(pcmRaw, micGain)
+            } else pcmRaw
+            if (pcm16.isEmpty()) return
+            endOffset = audioNow()
+            sound?.let { det ->
+                val offset = endOffset
+                runCatching {
+                    det.feed(pcm16, offset).forEach { (label, at) ->
+                        SessionBus.addSound(label, at)
+                    }
+                }
+            }
+            val segment = vad.push(pcm16)
+            SessionBus.offerAmplitude(vad.level)
+            SessionBus.pushWave(vad.instantLevel)
+            if (segment != null && segment.size >= 1600) {
+                SessionBus.status(UiText.processingSegment)
+                emit(segment, (endOffset - segment.size / 16L).coerceAtLeast(0L))
+            }
+        }
         try {
             if (!running) return@withContext
             record.startRecording()
@@ -686,32 +709,15 @@ class CaptureService : Service() {
                 consecutiveErrors = 0
                 val snap = buffer.copyOf(n)
                 val mono = if (stereo) AudioUtil.stereoToMono(snap, n / 2) else snap
-                val pcmRaw = resampler?.process(mono) ?: mono
-                val pcm16 = if (!fromDevice && micGain != 1f) {
-                    AudioUtil.applyGain(pcmRaw, micGain)
-                } else pcmRaw
-                if (pcm16.isEmpty()) continue
-
-                endOffset = audioNow()
-                sound?.let { det ->
-                    val offset = endOffset
-                    runCatching {
-                        det.feed(pcm16, offset).forEach { (label, at) ->
-                            SessionBus.addSound(label, at)
-                        }
-                    }
-                }
-                val segment = vad.push(pcm16)
-                SessionBus.offerAmplitude(vad.level)
-                SessionBus.pushWave(vad.instantLevel)
-                if (segment != null && segment.size >= 1600) {
-                    SessionBus.status(UiText.processingSegment)
-                    emit(segment, (endOffset - segment.size / 16L).coerceAtLeast(0L))
-                }
+                processPcm(resampler?.process(mono) ?: mono)
             }
         } finally {
             try {
-                if (currentCoroutineContext().isActive) vad.flush()?.let { emit(it, (endOffset - it.size / 16L).coerceAtLeast(0L)) }
+                if (currentCoroutineContext().isActive) {
+                    // Flush the resampler tail through the same gain/sound/VAD path.
+                    resampler?.flush()?.takeIf { it.isNotEmpty() }?.let { tail -> processPcm(tail) }
+                    vad.flush()?.let { emit(it, (endOffset - it.size / 16L).coerceAtLeast(0L)) }
+                }
             } finally {
             runCatching { record.stop() }
             runCatching { record.release() }
@@ -738,26 +744,102 @@ class CaptureService : Service() {
         var langCode = id.notula.app.core.LangCodes.cloudCode(prefs.language)
         var locale = if (langCode == null) Locale.getDefault() else Locale.forLanguageTag(langCode)
         var retriedWithDefaultLocale = false
+        var recoverableFailures = 0
+
+        fun recognitionIntent(target: Locale) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, target.toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, onDevice)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
+        }
+
+        fun failAndStop(message: String) {
+            if (!running) {
+                finalResult.complete(Unit)
+                return
+            }
+            SessionBus.fail(message)
+            handler.removeCallbacksAndMessages(null)
+            runCatching { recognizer.stopListening() }
+            finalResult.complete(Unit)
+            scope.launch { shutdown(message) }
+        }
 
         fun listen() {
             if (!running) return
-            val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale.toLanguageTag())
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, onDevice)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
+            runCatching { recognizer.startListening(recognitionIntent(locale)) }
+        }
+
+        @android.annotation.TargetApi(Build.VERSION_CODES.TIRAMISU)
+        fun statusFor(tag: String, support: android.speech.RecognitionSupport): id.notula.app.core.AndroidSpeechSupport.Status =
+            id.notula.app.core.AndroidSpeechSupport.classify(
+                tag,
+                support.installedOnDeviceLanguages.toList(),
+                support.pendingOnDeviceLanguages.toList(),
+                support.supportedOnDeviceLanguages.toList()
+            )
+
+        // API 33+ can distinguish installed/download-needed/unsupported before
+        // recording starts; older APIs rely on the bounded runtime errors below.
+        if (Build.VERSION.SDK_INT >= 33) {
+            val intent = recognitionIntent(locale)
+            val support = withTimeoutOrNull(4_000) {
+                kotlinx.coroutines.suspendCancellableCoroutine<android.speech.RecognitionSupport?> { cont ->
+                    runCatching {
+                        recognizer.checkRecognitionSupport(
+                            intent,
+                            androidx.core.content.ContextCompat.getMainExecutor(this@CaptureService),
+                            object : android.speech.RecognitionSupportCallback {
+                                override fun onError(error: Int) {
+                                    if (cont.isActive) cont.resume(null)
+                                }
+
+                                override fun onSupportResult(recognitionSupport: android.speech.RecognitionSupport) {
+                                    if (cont.isActive) cont.resume(recognitionSupport)
+                                }
+                            }
+                        )
+                    }.onFailure { if (cont.isActive) cont.resume(null) }
+                }
             }
-            runCatching { recognizer.startListening(i) }
+            if (support != null) {
+                var status = statusFor(locale.toLanguageTag(), support)
+                if (status == id.notula.app.core.AndroidSpeechSupport.Status.UNSUPPORTED) {
+                    val defaultLocale = Locale.getDefault()
+                    if (defaultLocale.toLanguageTag() != locale.toLanguageTag() &&
+                        statusFor(defaultLocale.toLanguageTag(), support) !=
+                        id.notula.app.core.AndroidSpeechSupport.Status.UNSUPPORTED
+                    ) {
+                        retriedWithDefaultLocale = true
+                        locale = defaultLocale
+                        SessionBus.status(UiText.langUnsupportedFallback)
+                        status = statusFor(locale.toLanguageTag(), support)
+                    }
+                }
+                when (status) {
+                    id.notula.app.core.AndroidSpeechSupport.Status.NEEDS_DOWNLOAD -> {
+                        runCatching { recognizer.triggerModelDownload(recognitionIntent(locale)) }
+                        failAndStop(UiText.androidLanguageDownloadStarted)
+                        return@withContext
+                    }
+                    id.notula.app.core.AndroidSpeechSupport.Status.UNSUPPORTED -> {
+                        failAndStop(UiText.androidLanguageUnsupported)
+                        return@withContext
+                    }
+                    else -> Unit
+                }
+            }
         }
 
         recognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: android.os.Bundle?) {
                 if (!running) return
+                recoverableFailures = 0
                 SessionBus.running(UiStrings.s169)
             }
 
@@ -799,24 +881,44 @@ class CaptureService : Service() {
                         return
                     }
                     SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> {
-                        if (!retriedWithDefaultLocale) {
+                        val defaultLocale = Locale.getDefault()
+                        if (!retriedWithDefaultLocale &&
+                            defaultLocale.toLanguageTag() != locale.toLanguageTag()
+                        ) {
                             retriedWithDefaultLocale = true
-                            locale = Locale.getDefault()
+                            locale = defaultLocale
                             SessionBus.status(UiText.langUnsupportedFallback)
                             handler.postDelayed({ listen() }, 600)
                         } else {
-                            SessionBus.status(UiText.langUnsupported)
-                            handler.postDelayed({ listen() }, 1500)
+                            failAndStop(UiText.androidLanguageUnsupported)
                         }
                         return
                     }
-                    else -> SessionBus.status(UiText.recognizeFailed(error))
+                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
+                        val started = Build.VERSION.SDK_INT >= 33 && runCatching {
+                            recognizer.triggerModelDownload(recognitionIntent(locale))
+                        }.isSuccess
+                        failAndStop(
+                            if (started) UiText.androidLanguageDownloadStarted
+                            else UiText.androidLanguageUnavailable
+                        )
+                        return
+                    }
+                    else -> {
+                        recoverableFailures++
+                        if (recoverableFailures >= 5) {
+                            failAndStop(UiText.recognizeFailed(error))
+                            return
+                        }
+                        SessionBus.status(UiText.recognizeFailed(error))
+                    }
                 }
                 handler.postDelayed({ listen() }, 450)
             }
 
             override fun onResults(results: android.os.Bundle?) {
                 if (!acceptResults) return
+                recoverableFailures = 0
                 val text = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty()
