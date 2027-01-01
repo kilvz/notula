@@ -250,15 +250,26 @@ class SessionStore(
         val database = db.writableDatabase
         recoverLegacy(database)
         val sessions = ArrayList<Session>()
-        database.rawQuery("SELECT id, started, ended FROM sessions ORDER BY started DESC", null).use { cursor ->
+        val cursor = database.rawQuery(
+            "SELECT id, started, ended FROM sessions ORDER BY started DESC", null
+        )
+        try {
             while (cursor.moveToNext()) {
                 val id = cursor.getString(0)
                 val lines = ArrayList<TranscriptLine>()
-                database.query("lines", arrayOf("payload"), "session_id=?", arrayOf(id), null, null, "line_id").use { lc ->
+                val lc = database.query(
+                    "lines", arrayOf("payload"), "session_id=?", arrayOf(id),
+                    null, null, "line_id"
+                )
+                try {
                     while (lc.moveToNext()) lines += readLine(JSONObject(lc.getString(0)))
+                } finally {
+                    lc.close()
                 }
                 sessions += Session(id, cursor.getLong(1), cursor.getLong(2), lines.sortedBy { it.offsetMs })
             }
+        } finally {
+            cursor.close()
         }
         _sessions.value = sessions
         loaded = true
@@ -300,9 +311,14 @@ class SessionStore(
         }
     }
 
-    private fun hasMarker(database: SQLiteDatabase, name: String): Boolean =
-        database.rawQuery("SELECT 1 FROM metadata WHERE name=?", arrayOf(name))
-            .use { it.moveToFirst() }
+    private fun hasMarker(database: SQLiteDatabase, name: String): Boolean {
+        val cursor = database.rawQuery("SELECT 1 FROM metadata WHERE name=?", arrayOf(name))
+        return try {
+            cursor.moveToFirst()
+        } finally {
+            cursor.close()
+        }
+    }
 
     private fun setMarker(database: SQLiteDatabase, name: String) {
         database.execSQL("INSERT OR REPLACE INTO metadata(name) VALUES(?)", arrayOf(name))

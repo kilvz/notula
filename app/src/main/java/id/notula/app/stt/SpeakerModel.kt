@@ -88,7 +88,7 @@ object SpeakerModel {
                 .build()
             client.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) error(UiText.httpDownloadFailed(res.code))
-                val body = res.body ?: error(UiText.emptyResponse)
+                val body = res.body
                 val append = have > 0 && res.code == 206
                 val start = if (append) have else 0L
                 if (!append && part.exists()) part.delete()

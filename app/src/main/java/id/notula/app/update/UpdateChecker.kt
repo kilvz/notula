@@ -48,7 +48,7 @@ object UpdateChecker {
                     return@use null
                 }
                 if (!res.isSuccessful) error("GitHub HTTP ${res.code}")
-                val root = JSONObject(res.body?.string().orEmpty())
+                val root = JSONObject(res.body.string())
                 val tag = root.optString("tag_name").removePrefix("v").removePrefix("V")
                 val notes = root.optString("body").take(700)
                 val page = root.optString("html_url")

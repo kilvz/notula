@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
@@ -16,7 +15,8 @@ val ghRepo = (project.findProperty("ghRepo") as String?) ?: "notula"
 
 android {
     namespace = "id.notula.app"
-    compileSdk = 36
+    compileSdk = 37
+    compileSdkMinor = 2
     ndkVersion = "27.3.13750724"
 
     signingConfigs {
@@ -34,13 +34,12 @@ android {
         applicationId = "id.notula.app"
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 59
         versionName = "1.58"
 
         buildConfigField("String", "GITHUB_OWNER", "\"$ghOwner\"")
         buildConfigField("String", "GITHUB_REPO", "\"$ghRepo\"")
-        resourceConfigurations += listOf("in", "en")
 
         externalNativeBuild {
             cmake {
@@ -109,6 +108,10 @@ android {
         abortOnError = true
     }
 
+    androidResources {
+        localeFilters += listOf("in", "en")
+    }
+
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
         // libsherpa-onnx + libonnxruntime ikut dikompres agar APK tetap < 50 MB
@@ -128,13 +131,13 @@ dependencies {
         }
     }
 
-    val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
 
-    implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.activity:activity-compose:1.9.3")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-service:2.8.7")
+    implementation("androidx.core:core-ktx:1.20.0")
+    implementation("androidx.activity:activity-compose:1.13.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-service:2.11.1")
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
@@ -143,20 +146,20 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     // Ekstrak arsip .tar.bz2 model VoxLock (fase 2 kurangi derau)
-    implementation("org.apache.commons:commons-compress:1.27.1")
+    implementation("org.apache.commons:commons-compress:1.28.0")
 
     // Terjemahan on-device (gratis, offline setelah model diunduh)
     implementation("com.google.mlkit:translate:17.0.3")
     implementation("com.google.mlkit:language-id:17.0.6")
 
     // Deteksi bunyi on-device (YAMNet)
-    implementation("com.google.ai.edge.litert:litert:2.4.1") // successor of TensorFlow Lite, same org.tensorflow.lite API, 16 KB aligned
+    implementation("com.google.ai.edge.litert:litert:2.5.0") // successor of TensorFlow Lite, same org.tensorflow.lite API, 16 KB aligned
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test:runner:1.6.2")
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }

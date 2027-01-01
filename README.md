@@ -126,7 +126,7 @@ Can be turned off with the **Automatically download the best model** switch.
 
 ## Build
 
-Prerequisites: JDK 17, Android SDK 36, Build Tools 35.0.0, NDK 27.3, CMake 3.22.1.
+Prerequisites: JDK 17, Android SDK Platform 37.2, Build Tools 37.0.0, NDK 27.3, CMake 3.22.1.
 
 ```bash
 ./gradlew :app:assembleGithubDebug -Pabi=arm64-v8a

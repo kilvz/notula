@@ -117,7 +117,7 @@ object SpeakerActions {
             return updated
         } catch (t: Throwable) {
             if (History.voices.profiles.value != voicesBefore) {
-                runCatching { History.voices.replaceSnapshot(voicesBefore) }
+                try { History.voices.replaceSnapshot(voicesBefore) } catch (_: Throwable) {}
             }
             throw t
         }

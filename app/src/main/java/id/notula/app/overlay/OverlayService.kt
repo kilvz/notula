@@ -31,6 +31,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.toColorInt
 import androidx.core.content.res.ResourcesCompat
 import id.notula.app.MainActivity
 import id.notula.app.R
@@ -119,7 +120,7 @@ class OverlayService : Service() {
         scope.launch {
             combine(SessionBus.lines, SessionBus.interim, SessionBus.statusText) { a, b, c ->
                 Triple(a, b, c)
-            }.collect { withContext(Dispatchers.Main) { runCatching { render() } } }
+            }.collect { withContext(Dispatchers.Main) { try { render() } catch (_: Throwable) {} } }
         }
         scope.launch {
             combine(SessionBus.status, SessionGuard.owned) { st, owned -> st to owned }
@@ -189,8 +190,8 @@ class OverlayService : Service() {
         dotView = dot
 
         val title = TextView(this).apply {
-            text = "NOTULA"
-            setTextColor(Color.parseColor("#B9A6FF"))
+            text = getString(R.string.overlay_title)
+            setTextColor("#B9A6FF".toColorInt())
             textSize = 9.5f
             letterSpacing = 0.14f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -201,7 +202,7 @@ class OverlayService : Service() {
             TextView(this).apply {
                 text = label
                 contentDescription = description
-                setTextColor(Color.parseColor("#B9A6FF"))
+                setTextColor("#B9A6FF".toColorInt())
                 textSize = size
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 setPadding(dp(6), dp(4), dp(6), dp(4))
@@ -223,9 +224,9 @@ class OverlayService : Service() {
         })
 
         val rec = TextView(this).apply {
-            text = "REC"
+            text = getString(R.string.overlay_rec)
             contentDescription = UiText.overlayStartRecording
-            setTextColor(Color.parseColor("#6EE7C8"))
+            setTextColor("#6EE7C8".toColorInt())
             textSize = 9.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             letterSpacing = 0.08f
@@ -242,7 +243,7 @@ class OverlayService : Service() {
         val close = TextView(this).apply {
             text = "×"
             contentDescription = UiText.overlayClose
-            setTextColor(Color.parseColor("#8B8AA6"))
+            setTextColor("#8B8AA6".toColorInt())
             textSize = 18f
             setPadding(dp(7), 0, dp(2), 0)
             setOnClickListener {
@@ -260,7 +261,7 @@ class OverlayService : Service() {
             // tanpa maxLines/ellipsize: ScrollView yang membatasi tinggi tampil,
             // teks lengkap bisa digulir dan posisi dikunci ke baris terbaru
             setLineSpacing(dp(3).toFloat(), 1f)
-            setShadowLayer(7f, 0f, 1f, Color.parseColor("#CC000000"))
+            setShadowLayer(7f, 0f, 1f, "#CC000000".toColorInt())
         }
         captionView = caption
         val captionScroll = ScrollView(this).apply {
@@ -287,7 +288,7 @@ class OverlayService : Service() {
         val grip = TextView(this).apply {
             text = "◢"
             contentDescription = UiText.overlayResize
-            setTextColor(Color.parseColor("#7C7B96"))
+            setTextColor("#7C7B96".toColorInt())
             textSize = 15f
             alpha = 0.7f
             gravity = Gravity.END
@@ -424,7 +425,7 @@ class OverlayService : Service() {
         card.layoutParams = lp
         root?.requestLayout()
         val p = params ?: return
-        runCatching { wm.updateViewLayout(root, p) }
+        try { wm.updateViewLayout(root, p) } catch (_: Throwable) {}
     }
 
     /**
@@ -575,7 +576,7 @@ class OverlayService : Service() {
                     if (kotlin.math.abs(dx) > dp(5) || kotlin.math.abs(dy) > dp(5)) moved = true
                     p.x = startX + dx
                     p.y = startY + dy
-                    runCatching { wm.updateViewLayout(root, p) }
+                    try { wm.updateViewLayout(root, p) } catch (_: Throwable) {}
                     true
                 }
                 MotionEvent.ACTION_UP -> {
@@ -597,7 +598,7 @@ class OverlayService : Service() {
 
     private fun circleBackground(): GradientDrawable = GradientDrawable(
         GradientDrawable.Orientation.TL_BR,
-        intArrayOf(Color.parseColor("#8B6CFF"), Color.parseColor("#6EE7C8"))
+        intArrayOf("#8B6CFF".toColorInt(), "#6EE7C8".toColorInt())
     ).apply {
         shape = GradientDrawable.OVAL
         alpha = (prefs.overlayBubbleAlpha.coerceIn(0.1f, 1f) * 255).toInt()
@@ -627,10 +628,10 @@ class OverlayService : Service() {
 
     private fun pillBackground(running: Boolean): GradientDrawable = GradientDrawable().apply {
         cornerRadius = dp(9).toFloat()
-        setColor(Color.parseColor(if (running) "#1AFF7A9A" else "#1A6EE7C8"))
+        setColor((if (running) "#1AFF7A9A" else "#1A6EE7C8").toColorInt())
         setStroke(
             dp(1),
-            Color.parseColor(if (running) "#66FF7A9A" else "#556EE7C8")
+            (if (running) "#66FF7A9A" else "#556EE7C8").toColorInt()
         )
     }
 
@@ -672,7 +673,7 @@ class OverlayService : Service() {
         val sb = SpannableStringBuilder()
 
         if (lines.isEmpty() && interim.isBlank()) {
-            caption.setTextColor(Color.parseColor("#A3A2BA"))
+            caption.setTextColor("#A3A2BA".toColorInt())
             caption.text = when (status) {
                 CaptureStatus.RUNNING -> id.notula.app.core.UiStrings.s169
                 CaptureStatus.STARTING -> id.notula.app.core.UiStrings.s173
@@ -690,20 +691,20 @@ class OverlayService : Service() {
             val start = sb.length
             if (prefs.overlayShowTime) {
                 sb.append(Fmt.duration(line.offsetMs)).append("  ")
-                sb.setSpan(ForegroundColorSpan(Color.parseColor("#7C7B96")), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(ForegroundColorSpan("#7C7B96".toColorInt()), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 sb.setSpan(RelativeSizeSpan(0.72f), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             line.speaker?.let { spk ->
                 val s = sb.length
                 sb.append(spk).append(": ")
-                sb.setSpan(ForegroundColorSpan(Color.parseColor("#8FB9FF")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(ForegroundColorSpan("#8FB9FF".toColorInt()), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 sb.setSpan(RelativeSizeSpan(0.8f), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 sb.setSpan(StyleSpan(Typeface.BOLD), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             if (line.isSound) {
                 val s = sb.length
                 sb.append("(").append(line.text).append(")")
-                sb.setSpan(ForegroundColorSpan(Color.parseColor("#8E8DA8")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(ForegroundColorSpan("#8E8DA8".toColorInt()), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 sb.setSpan(StyleSpan(Typeface.ITALIC), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             } else {
                 sb.append(line.text)
@@ -714,14 +715,14 @@ class OverlayService : Service() {
             if (lines.isNotEmpty()) sb.append("\n")
             val s = sb.length
             sb.append(interim)
-            sb.setSpan(ForegroundColorSpan(Color.parseColor("#9D7CFF")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(ForegroundColorSpan("#9D7CFF".toColorInt()), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sb.setSpan(StyleSpan(Typeface.ITALIC), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         if (status == CaptureStatus.ERROR && statusText.isNotBlank()) {
             if (sb.isNotEmpty()) sb.append("\n")
             val s = sb.length
             sb.append("⚠ ").append(statusText)
-            sb.setSpan(ForegroundColorSpan(Color.parseColor("#FF8CA6")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(ForegroundColorSpan("#FF8CA6".toColorInt()), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sb.setSpan(RelativeSizeSpan(0.82f), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         caption.text = sb
@@ -743,12 +744,12 @@ class OverlayService : Service() {
         recButton?.isEnabled = !blocked
         recButton?.alpha = if (blocked) 0.55f else 1f
         recButton?.setTextColor(
-            Color.parseColor(if (running) "#FF7A9A" else "#6EE7C8")
+            (if (running) "#FF7A9A" else "#6EE7C8").toColorInt()
         )
         recButton?.background = pillBackground(running)
         dotView?.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(if (running) Color.parseColor("#6EE7C8") else Color.parseColor("#6E6D86"))
+            setColor(if (running) "#6EE7C8".toColorInt() else "#6E6D86".toColorInt())
         }
     }
 
@@ -784,17 +785,13 @@ class OverlayService : Service() {
         CaptureService.start(this)
     }
 
-    private fun overlayType(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else
-            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+    private fun overlayType(): Int = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
         OverlayState.active.value = false
-        root?.let { runCatching { wm.removeView(it) } }
+        root?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
         root = null
         scope.cancel()
         super.onDestroy()

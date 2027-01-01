@@ -67,7 +67,7 @@ object DeviceDetect {
         val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
         val maxFreq = readMaxFreqMhz(cores)
         val soc = readSoc()
-        val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: Build.CPU_ABI
+        val abi = Build.SUPPORTED_ABIS.first()
         val perfClass = if (Build.VERSION.SDK_INT >= 31) {
             runCatching { Build.VERSION.MEDIA_PERFORMANCE_CLASS }.getOrDefault(0)
         } else 0

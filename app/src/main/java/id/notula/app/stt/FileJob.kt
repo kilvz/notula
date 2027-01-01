@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Backpressured file decoding: retain at most one bounded VAD segment and one codec buffer. */
 object FileJob {
@@ -29,7 +30,6 @@ object FileJob {
     fun clear() { if (!_state.value.active) _state.value = State() }
     fun cancel() { job?.cancel() }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Synchronized
     fun start(context: Context, uri: Uri, fileName: String) {
         if (SessionGuard.isBusy()) return
@@ -40,7 +40,9 @@ object FileJob {
         val app = context.applicationContext
         _state.value = State(active = true, fileName = fileName)
         val prefs = History.prefs.prefs
-        job = scope.launch(start = CoroutineStart.ATOMIC) {
+        val bodyStarted = AtomicBoolean(false)
+        val launched = scope.launch {
+            bodyStarted.set(true)
             val started = System.currentTimeMillis()
             var engine: SttEngine? = null
             var speaker: SpeakerIdentifier? = null
@@ -172,16 +174,17 @@ object FileJob {
             } finally {
                 withContext(NonCancellable) {
                     try { checkpoint() } catch (e: Exception) { failureMessage = e.message ?: "History save failed" }
-                    runCatching { detector?.close() }
-                    runCatching { speaker?.close() }
-                    runCatching { enhancer?.close() }
-                    runCatching { handle?.close() }
-                    runCatching { engine?.close() }
+                    try { detector?.close() } catch (_: Throwable) {}
+                    try { speaker?.close() } catch (_: Throwable) {}
+                    try { enhancer?.close() } catch (_: Throwable) {}
+                    try { handle?.close() } catch (_: Throwable) {}
+                    try { engine?.close() } catch (_: Throwable) {}
                     val finalLines = SessionBus.lines.value
                     val speechCount = finalLines.count { !it.isSound }
                     val soundCount = finalLines.count { it.isSound }
                     val soundOnly = failureMessage == null && speechCount == 0 && soundCount > 0
-                    if (failureMessage != null) SessionBus.fail(failureMessage!!)
+                    val failure = failureMessage
+                    if (failure != null) SessionBus.fail(failure)
                     else SessionBus.status(
                         if (soundOnly) UiText.fileDoneSounds(soundCount)
                         else UiText.fileDone(finalLines.size)
@@ -198,5 +201,17 @@ object FileJob {
                 }
             }
         }
+        launched.invokeOnCompletion {
+            if (!bodyStarted.get()) {
+                _state.value = _state.value.copy(
+                    active = false,
+                    finished = false,
+                    error = UiText.cancelledByUser
+                )
+                History.store.endSession(sessionId, token)
+                SessionGuard.release(token)
+            }
+        }
+        job = launched
     }
 }

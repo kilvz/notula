@@ -37,11 +37,16 @@ data class VoiceProfile(
  * mengganti nama pembicara pada transkrip.
  */
 class VoiceStore(
-    private val context: Context,
-    private val file: File = File(context.filesDir, "voice_profiles.json"),
+    private val file: File,
     private val sealText: (String) -> String = { KeystoreCrypto.seal(it) },
     private val writeAtomic: (android.util.AtomicFile, ByteArray) -> Boolean = defaultWrite
 ) {
+    constructor(
+        context: Context,
+        file: File = File(context.filesDir, "voice_profiles.json"),
+        sealText: (String) -> String = { KeystoreCrypto.seal(it) },
+        writeAtomic: (android.util.AtomicFile, ByteArray) -> Boolean = defaultWrite
+    ) : this(file, sealText, writeAtomic)
     enum class Issue { LEGACY_MIGRATION_FAILED, DECRYPT_FAILED, WRITE_FAILED }
     data class SaveOutcome(val profile: VoiceProfile?, val failed: Boolean)
     private enum class LoadState { UNINITIALIZED, READY, RECOVERY_REQUIRED }
@@ -125,7 +130,7 @@ class VoiceStore(
     suspend fun discardStoredProfiles(): Boolean = withContext(Dispatchers.IO) {
         lock.withLock {
             if (loadState == LoadState.UNINITIALIZED) loadLocked()
-            runCatching { atomic.delete() }
+            try { atomic.delete() } catch (_: Throwable) {}
             if (file.exists()) {
                 _issue.value = Issue.WRITE_FAILED
                 false
@@ -269,16 +274,16 @@ class VoiceStore(
             }
             if (existing != null) {
                 val sameDim = emb != null && emb.size == existing.emb.size
-                val merged = when {
-                    sameDim -> {
-                        val w = existing.samples.coerceAtMost(12).toFloat()
-                        val avg = FloatArray(existing.emb.size) { i ->
-                            (existing.emb[i] * w + emb!![i]) / (w + 1f)
-                        }
-                        normalize(avg)
+                val merged = if (emb != null && sameDim) {
+                    val w = existing.samples.coerceAtMost(12).toFloat()
+                    val avg = FloatArray(existing.emb.size) { i ->
+                        (existing.emb[i] * w + emb[i]) / (w + 1f)
                     }
-                    emb != null -> normalize(emb.copyOf())
-                    else -> existing.emb
+                    normalize(avg)
+                } else if (emb != null) {
+                    normalize(emb.copyOf())
+                } else {
+                    existing.emb
                 }
                 val updated = existing.copy(
                     name = clean,
@@ -370,7 +375,7 @@ class VoiceStore(
     suspend fun clear(): Boolean = withContext(Dispatchers.IO) {
         lock.withLock {
             if (!ensureLoadedLocked()) return@withLock false
-            runCatching { atomic.delete() }
+            try { atomic.delete() } catch (_: Throwable) {}
             if (file.exists()) {
                 _issue.value = Issue.WRITE_FAILED
                 false

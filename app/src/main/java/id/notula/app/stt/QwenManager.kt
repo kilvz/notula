@@ -20,6 +20,7 @@ import java.io.File
 import id.notula.app.core.History
 import id.notula.app.core.ModelPaths
 import id.notula.app.util.Hash
+import id.notula.app.util.StorageSpace
 import id.notula.app.service.DownloadService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -126,7 +127,7 @@ object QwenManager {
     }
 
     private fun writeVerifiedMarker(root: File) {
-        runCatching { File(root, ".verified").writeText(markerFingerprint(root)) }
+        try { File(root, ".verified").writeText(markerFingerprint(root)) } catch (_: Throwable) {}
     }
 
     private fun hasValidKnownHashes(root: File): Boolean = FILES.all { f ->
@@ -210,7 +211,7 @@ object QwenManager {
                     it.copy(verifiedModels = it.verifiedModels + "qwen", corruptModels = it.corruptModels - "qwen")
                 }
             } else {
-                runCatching { File(root, ".verified").delete() }
+                try { File(root, ".verified").delete() } catch (_: Throwable) {}
                 History.prefs.update {
                     it.copy(corruptModels = it.corruptModels + "qwen", verifiedModels = it.verifiedModels - "qwen")
                 }
@@ -256,14 +257,14 @@ object QwenManager {
                     hash(target)?.equals(f.sha256, ignoreCase = true) == true
                 if (valid) {
                     // A verified target needs no partial; remove stale leftovers.
-                    if (part.exists()) runCatching { part.deleteRecursively() }
+                    if (part.exists()) try { part.deleteRecursively() } catch (_: Throwable) {}
                     result += Prepared(f, target, part, complete = true, resumeFrom = 0L)
                     continue
                 }
                 // Wrong-size/invalid old target occupies space; reclaim it.
-                runCatching { target.deleteRecursively() }
+                try { target.deleteRecursively() } catch (_: Throwable) {}
             }
-            if (part.exists() && !part.isFile) runCatching { part.deleteRecursively() }
+            if (part.exists() && !part.isFile) try { part.deleteRecursively() } catch (_: Throwable) {}
             var have = if (part.isFile) part.length() else 0L
             if (have > f.bytes) {
                 part.delete()
@@ -325,7 +326,7 @@ object QwenManager {
                 val prepared = prepareFiles(root, FILES)
                 checkCancelled(gen, isCancelled)
                 val need = requiredBytes(prepared)
-                val free = root.usableSpace
+                val free = if (need > 0) StorageSpace.ensureAllocatable(context, root, need) else 0L
                 if (need > 0 && free < need) {
                     _progress.value = Progress(
                         active = false,
@@ -381,7 +382,7 @@ object QwenManager {
                                     retry = true
                                 } else {
                                     if (!res.isSuccessful) error(UiText.qwenDownloadFailed(f.path, res.code))
-                                    val body = res.body ?: error(UiText.emptyResponseFor(f.path))
+                                    val body = res.body
                                     val append = have > 0 && res.code == 206
                                     val start = if (append) have else 0L
                                     if (append && !validContentRange(res.header("Content-Range"), have, f.bytes)) {
@@ -488,7 +489,7 @@ object QwenManager {
         if (SessionGuard.isBusy()) return
         if (_progress.value.active || _progress.value.cleaningUp || currentGeneration != 0L) return
         dir(context).deleteRecursively()
-        legacyDirs(context).forEach { runCatching { it.deleteRecursively() } }
+        legacyDirs(context).forEach { try { it.deleteRecursively() } catch (_: Throwable) {} }
         History.prefs.update {
             it.copy(verifiedModels = it.verifiedModels - "qwen", corruptModels = it.corruptModels - "qwen")
         }

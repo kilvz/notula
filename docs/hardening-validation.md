@@ -4,6 +4,7 @@ This checklist describes tests to run, not test results. Do not tag or publish u
 
 ## Build, signing and distribution
 
+- Build uses Gradle 9.9.4, AGP 9.6.0-rc02, built-in Kotlin 2.5.0, compileSdk 37.2, targetSdk 37.
 - Run `./gradlew :app:testGithubDebugUnitTest :app:testPlayDebugUnitTest :app:lintGithubDebug :app:lintPlayDebug -Pabi=arm64-v8a`.
 - Build `assembleGithubRelease` and `bundlePlayRelease` with the same ABI flag.
 - CI runs isolated database and Keystore instrumentation tests on an Android 35 x86_64 emulator. The app’s ARM64-specific native engines are not exercised by that job. Run `./gradlew :app:connectedGithubDebugAndroidTest -Pabi=arm64-v8a` on an ARM64 test phone with synthetic/non-sensitive data.

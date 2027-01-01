@@ -127,7 +127,7 @@ Bisa dimatikan di sakelar **Unduh otomatis model terbaik**.
 
 ## Build
 
-Prasyarat: JDK 17, Android SDK 36, NDK 27.3, CMake 3.22.
+Prasyarat: JDK 17, Android SDK Platform 37.2, Build Tools 37.0.0, NDK 27.3, CMake 3.22.1.
 
 ```bash
 ./gradlew :app:assembleGithubDebug -Pabi=arm64-v8a          # APK debug

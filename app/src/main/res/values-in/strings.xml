@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Notula</string>
+    <string name="channel_capture">Perekaman &amp; transkripsi</string>
+    <string name="overlay_title">NOTULA</string>
+    <string name="overlay_rec">REC</string>
+</resources>

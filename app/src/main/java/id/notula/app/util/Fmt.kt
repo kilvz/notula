@@ -5,9 +5,8 @@ import java.util.Date
 import java.util.Locale
 
 object Fmt {
-    private val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-
-    fun clock(ms: Long): String = timeFmt.format(Date(ms))
+    fun clock(ms: Long): String =
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
 
     fun duration(ms: Long): String {
         val total = ms / 1000
@@ -19,12 +18,12 @@ object Fmt {
     }
 
     fun dayLabel(ms: Long): String {
-        val fmt = SimpleDateFormat("EEEE, d MMM yyyy", Locale("in", "ID"))
+        val fmt = SimpleDateFormat("EEEE, d MMM yyyy", Locale.forLanguageTag("id-ID"))
         return fmt.format(Date(ms))
     }
 
     fun fullStamp(ms: Long): String {
-        val fmt = SimpleDateFormat("d MMM yyyy · HH:mm:ss", Locale("in", "ID"))
+        val fmt = SimpleDateFormat("d MMM yyyy · HH:mm:ss", Locale.forLanguageTag("id-ID"))
         return fmt.format(Date(ms))
     }
 }

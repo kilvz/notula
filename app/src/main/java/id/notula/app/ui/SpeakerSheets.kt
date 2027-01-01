@@ -41,7 +41,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -174,7 +175,10 @@ fun SpeakerRenameDialog(
 fun SpeakerSheet(onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
     val profiles by History.voices.profiles.collectAsStateWithLifecycle()
     val voiceIssue by History.voices.issue.collectAsStateWithLifecycle()
     val voiceReady by History.voices.ready.collectAsStateWithLifecycle()
@@ -654,22 +658,22 @@ private suspend fun recordSample(seconds: Int): FloatArray? = withContext(Dispat
             .build()
     }.getOrNull() ?: return@withContext null
     if (rec.state != AudioRecord.STATE_INITIALIZED) {
-        runCatching { rec.release() }
+        try { rec.release() } catch (_: Throwable) {}
         return@withContext null
     }
     val total = rate * seconds
     val out = ShortArray(total)
     var off = 0
-    runCatching {
+    try {
         rec.startRecording()
         while (off < total) {
             val n = rec.read(out, off, minOf(min, total - off))
             if (n <= 0) break
             off += n
         }
-    }
-    runCatching { rec.stop() }
-    runCatching { rec.release() }
+    } catch (_: Throwable) {}
+    try { rec.stop() } catch (_: Throwable) {}
+    try { rec.release() } catch (_: Throwable) {}
     if (off < rate / 2) return@withContext null
     val f = FloatArray(off)
     for (i in 0 until off) f[i] = out[i] / 32768f

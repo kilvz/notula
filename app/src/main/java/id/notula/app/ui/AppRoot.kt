@@ -6,7 +6,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,6 +38,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,16 +103,16 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     val status by SessionBus.status.collectAsStateWithLifecycle()
     val modelProgress by ModelManager.progress.collectAsStateWithLifecycle()
 
-    var tab by remember { mutableStateOf(TAB_LIVE) }
-    var settingsScrollRequest by remember { mutableStateOf(0) }
+    var tab by remember { mutableIntStateOf(TAB_LIVE) }
+    var settingsScrollRequest by remember { mutableIntStateOf(0) }
     var showApps by remember { mutableStateOf(false) }
     var showFont by remember { mutableStateOf(false) }
     var showOverlay by remember { mutableStateOf(false) }
     var pendingStart by remember { mutableStateOf(false) }
     val overlayActive by OverlayState.active.collectAsStateWithLifecycle()
     var overlayPermitted by remember { mutableStateOf(Settings.canDrawOverlays(ctx)) }
-    var permTick by remember { mutableStateOf(0) }
-    var lastPermRequest by remember { mutableStateOf(0L) }
+    var permTick by remember { mutableIntStateOf(0) }
+    var lastPermRequest by remember { mutableLongStateOf(0L) }
     val fixPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permTick++ }
@@ -146,7 +148,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
                 if (History.prefs.prefs.onboardingDone) requestMissingPermissions()
                 if (id.notula.app.core.ModelPaths.isPublicActive()) {
                     kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-                        runCatching { id.notula.app.core.ModelPaths.migrateToPublic(ctx) }
+                        try { id.notula.app.core.ModelPaths.migrateToPublic(ctx) } catch (_: Throwable) {}
                     }
                 }
             }
@@ -282,7 +284,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         } else {
             runCatching {
                 overlayLauncher.launch(
-                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName))
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, ("package:" + ctx.packageName).toUri())
                 )
             }.onFailure { toast(UiText.cannotOpenOverlayPermission(it.message)) }
         }

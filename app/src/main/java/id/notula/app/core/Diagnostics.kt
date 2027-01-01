@@ -88,15 +88,15 @@ object Diagnostics {
     fun crashFile(context: Context): File = File(context.filesDir, "last_crash.txt")
 
     fun writeCrash(context: Context, t: Throwable) {
-        runCatching {
+        try {
             val text = buildString {
                 appendLine(stamp(System.currentTimeMillis()))
                 appendLine("${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
                 appendLine(t.toString())
-                t.stackTraceToString()
+                appendLine(t.stackTraceToString())
             }
             crashFile(context).writeText(text.takeLast(20000))
-        }
+        } catch (_: Throwable) {}
     }
 
     private fun readCrashLog(context: Context): String? {

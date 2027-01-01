@@ -41,7 +41,7 @@ object ModelPaths {
     fun root(context: Context): File {
         if (hasPublicAccess()) {
             val pub = publicRoot()
-            runCatching { pub.mkdirs() }
+            try { pub.mkdirs() } catch (_: Throwable) {}
             if (pub.canWrite()) return pub
         }
         return internalRoot(context).apply { mkdirs() }

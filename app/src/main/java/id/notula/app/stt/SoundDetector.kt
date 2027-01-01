@@ -145,7 +145,7 @@ class SoundDetector(
     }
 
     override fun close() {
-        runCatching { interpreter.close() }
+        try { interpreter.close() } catch (_: Throwable) {}
     }
 
     companion object {

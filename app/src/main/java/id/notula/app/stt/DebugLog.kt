@@ -5,9 +5,9 @@ package id.notula.app.stt
  * aman dipanggil dari unit test JVM (android.util.Log tidak tersedia di sana).
  */
 internal inline fun debugLog(tag: String, message: () -> String) {
-    runCatching {
+    try {
         if (android.util.Log.isLoggable(tag, android.util.Log.DEBUG)) {
             android.util.Log.d(tag, message())
         }
-    }
+    } catch (_: Throwable) {}
 }

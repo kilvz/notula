@@ -46,7 +46,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.content.Intent
-import android.net.Uri
+import android.os.Build
+import androidx.core.net.toUri
 import android.provider.Settings
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -182,17 +183,28 @@ fun LocalModelsCard(
                         .clip(RoundedCornerShape(8.dp))
                         .background(Violet.copy(alpha = 0.14f))
                         .clickable {
-                            runCatching {
-                                ctx.startActivity(
-                                    Intent(
-                                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                        Uri.parse("package:" + ctx.packageName)
-                                    )
-                                )
-                            }.onFailure {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                                 runCatching {
-                                    ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                                    ctx.startActivity(
+                                        Intent(
+                                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                            ("package:" + ctx.packageName).toUri()
+                                        )
+                                    )
+                                }.onFailure {
+                                    try {
+                                        ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                                    } catch (_: Throwable) {}
                                 }
+                            } else {
+                                try {
+                                    ctx.startActivity(
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            ("package:" + ctx.packageName).toUri()
+                                        )
+                                    )
+                                } catch (_: Throwable) {}
                             }
                         }
                         .padding(horizontal = 10.dp, vertical = 6.dp)

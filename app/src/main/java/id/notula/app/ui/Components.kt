@@ -41,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -538,10 +539,14 @@ fun SliderRow(
             Spacer(Modifier.weight(1f))
             Text(valueText, color = VioletSoft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
+        val coerced = value.coerceIn(range.start, range.endInclusive)
+        val sliderState = rememberSliderState(coerced, 0, range)
+        LaunchedEffect(coerced, range) {
+            if (sliderState.value != coerced) sliderState.value = coerced
+        }
         Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
+            state = sliderState,
             onValueChange = onChange,
-            valueRange = range,
             colors = SliderDefaults.colors(
                 thumbColor = VioletSoft,
                 activeTrackColor = Violet,
@@ -592,9 +597,9 @@ fun InfoBanner(
 fun IconChip(
     text: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier,
     tone: Color = VioletSoft,
     onClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
 ) {
     Row(

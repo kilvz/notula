@@ -48,9 +48,9 @@ class WhisperLocalEngine(
     /** Muat model di awal sesi supaya ucapan pertama tidak menunggu loading. */
     override suspend fun warmUp() = withContext(Dispatchers.Default) {
         val oldPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())
-        runCatching {
+        try {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-        }
+        } catch (_: Throwable) {}
         try {
             mutex.withLock {
                 if (closed) return@withLock
@@ -60,7 +60,7 @@ class WhisperLocalEngine(
                 }
             }
         } finally {
-            runCatching { android.os.Process.setThreadPriority(oldPriority) }
+            try { android.os.Process.setThreadPriority(oldPriority) } catch (_: Throwable) {}
             if (closed) mutex.withLock { freeLocked() }
         }
     }
@@ -69,9 +69,9 @@ class WhisperLocalEngine(
         withContext(Dispatchers.Default) {
             val oldPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())
             // Jangan rebut CPU dengan UI; HP tetap responsif.
-            runCatching {
+            try {
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            }
+            } catch (_: Throwable) {}
             try {
             mutex.withLock {
                 if (closed) return@withLock ""
@@ -85,7 +85,7 @@ class WhisperLocalEngine(
                 clean(text)
             }
             } finally {
-                runCatching { android.os.Process.setThreadPriority(oldPriority) }
+                try { android.os.Process.setThreadPriority(oldPriority) } catch (_: Throwable) {}
                 // Sesi dihentikan saat transkripsi berjalan: model dibebaskan
                 // di sini supaya close() tidak membebaskan native di tengah
                 // pemakaian (dulu penyebab aplikasi hang saat menekan Stop).
@@ -127,9 +127,9 @@ class WhisperLocalEngine(
         if (freed) return
         freed = true
         if (ctx != 0L) {
-            runCatching { WhisperLib.nativeFree(ctx) }
+            try { WhisperLib.nativeFree(ctx) } catch (_: Throwable) {}
             ctx = 0L
         }
-        runCatching { keepAlive?.close() }
+        try { keepAlive?.close() } catch (_: Throwable) {}
     }
 }

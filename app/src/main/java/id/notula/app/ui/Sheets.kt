@@ -37,7 +37,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -105,7 +106,10 @@ suspend fun loadInstalledApps(context: android.content.Context): List<InstalledA
 @Composable
 fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
     val apps by produceState(initialValue = emptyList<InstalledApp>()) {
         value = loadInstalledApps(ctx)
     }
@@ -216,7 +220,10 @@ fun AppPickerSheet(prefs: Prefs, onDismiss: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FontSheet(prefs: Prefs, onDismiss: () -> Unit) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -316,13 +323,13 @@ fun FontSheet(prefs: Prefs, onDismiss: () -> Unit) {
                 label = UiStrings.s128,
                 value = prefs.letterSpacing,
                 range = -0.5f..2.5f,
-                valueText = String.format("%.1f", prefs.letterSpacing)
+                valueText = String.format(java.util.Locale.US, "%.1f", prefs.letterSpacing)
             ) { v -> History.prefs.update { it.copy(letterSpacing = v) } }
             SliderRow(
                 label = UiStrings.s305,
                 value = prefs.lineHeight,
                 range = 1.0f..2.0f,
-                valueText = String.format("%.2f", prefs.lineHeight)
+                valueText = String.format(java.util.Locale.US, "%.2f", prefs.lineHeight)
             ) { v -> History.prefs.update { it.copy(lineHeight = v) } }
             Spacer(Modifier.height(20.dp))
             Spacer(Modifier.navigationBarsPadding())

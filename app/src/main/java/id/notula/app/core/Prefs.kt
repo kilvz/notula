@@ -6,9 +6,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import id.notula.app.stt.QwenManager
 import id.notula.app.util.Hash
+import androidx.core.content.edit
 
 class PrefsStore(
-    private val context: Context,
+    context: Context,
     prefsName: String = "notula_prefs"
 ) {
 
@@ -17,15 +18,21 @@ class PrefsStore(
     init {
         // migrasi: paksa "selalu terjemahkan" aktif sekali untuk pengguna lama
         if (sp.getInt("prefs_version", 0) < 2) {
-            sp.edit().putBoolean("translate_always", true).putInt("prefs_version", 2).apply()
+            sp.edit {
+                putBoolean("translate_always", true)
+                putInt("prefs_version", 2)
+            }
         }
     }
 
     init {
         // Require a new, deliberate opt-in for network translation and voice matching.
         if (sp.getInt("privacy_version", 0) < 1) {
-            sp.edit().putString("translation_engine", "mlkit")
-                .putBoolean("speaker_id", false).putInt("privacy_version", 1).apply()
+            sp.edit {
+                putString("translation_engine", "mlkit")
+                putBoolean("speaker_id", false)
+                putInt("privacy_version", 1)
+            }
         }
     }
 
@@ -47,13 +54,13 @@ class PrefsStore(
         if (legacy.isNotEmpty()) {
             val cipherText = KeystoreCrypto.encryptKeys(legacy)
             if (cipherText != null) {
-                sp.edit().apply {
+                sp.edit {
                     putString("keys_enc_v2", cipherText)
                     Engine.entries.forEach { remove("key_${it.name}") }
-                }.apply()
+                }
             } else {
                 // Never leave migrated secrets in plaintext. Re-entry is required.
-                sp.edit().apply { Engine.entries.forEach { remove("key_${it.name}") } }.apply()
+                sp.edit { Engine.entries.forEach { remove("key_${it.name}") } }
                 notifyKeyError()
                 return emptyMap()
             }
@@ -131,8 +138,9 @@ class PrefsStore(
     }
 
     private fun notifyKeyError() {
+        val toastContext = runCatching { AppCtx.get() }.getOrNull() ?: return
         android.os.Handler(android.os.Looper.getMainLooper()).post {
-            android.widget.Toast.makeText(context.applicationContext,
+            android.widget.Toast.makeText(toastContext,
                 if (UiStrings.isEnglish) "Secure key storage unavailable. Please re-enter the API key."
                 else "Penyimpanan kunci aman tidak tersedia. Masukkan ulang kunci API.",
                 android.widget.Toast.LENGTH_LONG).show()
@@ -156,7 +164,7 @@ class PrefsStore(
             notifyKeyError()
             return false
         }
-        sp.edit().apply {
+        sp.edit {
             putString("engine", p.engine.name)
             putString("language", p.language)
             putString("output_language", p.outputLanguage)
@@ -218,7 +226,7 @@ class PrefsStore(
                 Engine.entries.forEach { e -> remove("key_${e.name}") }
             }
             Engine.entries.forEach { e -> remove("key_${e.name}") }
-        }.apply()
+        }
         return true
     }
 
@@ -254,9 +262,9 @@ class PrefsStore(
 
 /** Konteks aplikasi untuk dipakai di tempat yang tidak punya Context. */
 object AppCtx {
-    private var app: Context? = null
-    fun set(c: Context) { app = c.applicationContext }
-    fun get(): Context = requireNotNull(app) { "AppCtx belum diinisialisasi" }
+    private var appRef: java.lang.ref.WeakReference<Context>? = null
+    fun set(c: Context) { appRef = java.lang.ref.WeakReference(c.applicationContext) }
+    fun get(): Context = requireNotNull(appRef?.get()) { "AppCtx belum diinisialisasi" }
 }
 
 object LocalModels {

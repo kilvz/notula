@@ -120,10 +120,10 @@ object AudioFileDecoder {
             for (chunk in timeline.flush()) consume(chunk.samples, chunk.offsetMs, false)
         } finally {
             decoder?.let { codec ->
-                runCatching { codec.stop() }
-                runCatching { codec.release() }
+                try { codec.stop() } catch (_: Throwable) {}
+                try { codec.release() } catch (_: Throwable) {}
             }
-            runCatching { extractor.release() }
+            try { extractor.release() } catch (_: Throwable) {}
         }
     }
 

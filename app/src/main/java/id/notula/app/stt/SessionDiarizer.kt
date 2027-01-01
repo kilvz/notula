@@ -167,10 +167,12 @@ class SessionDiarizer(private val threshold: Float = 0.42f) {
     }
 
     /** Ganti nama klaster (dipakai saat pengguna menamai pembicara di transkrip). */
-    fun rename(clusterId: String?, name: String, profileId: String?) = synchronized(lock) {
-        if (clusterId == null) return
-        ClusterNames.put(clusterId, name to profileId)
-        clusters.filter { it.profileId == clusterId }.forEach { it.label = name }
+    fun rename(clusterId: String?, name: String, profileId: String?) {
+        synchronized(lock) {
+            if (clusterId == null) return@synchronized
+            ClusterNames.put(clusterId, name to profileId)
+            clusters.filter { it.profileId == clusterId }.forEach { it.label = name }
+        }
     }
 
     private fun updateCentroid(c: Cluster, emb: FloatArray) {

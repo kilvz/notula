@@ -4,7 +4,7 @@ import id.notula.app.core.UiText
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.background
@@ -46,7 +46,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -436,15 +435,10 @@ private fun ModelStep(
                 Spacer(Modifier.height(10.dp))
             }
             if (engine.needsKey) {
-                OutlinedTextField(
+                ApiKeyField(
                     value = prefs.keyOf(engine),
                     onValueChange = { v -> History.prefs.setKey(engine, v) },
-                    label = { Text("API key", fontSize = 12.sp) },
-                    placeholder = { Text(engine.keyHint, fontSize = 12.sp) },
-                    leadingIcon = { Icon(Icons.Rounded.Key, null, tint = TextLow, modifier = Modifier.size(18.dp)) },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
+                    hint = engine.keyHint
                 )
             }
             if (engine.docsUrl.isNotBlank()) {
@@ -453,7 +447,7 @@ private fun ModelStep(
                     UiText.getApiKeyAt(UiText.engineTitle(engine)),
                     color = VioletSoft, fontSize = 12.sp,
                     modifier = Modifier.clickable {
-                        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(engine.docsUrl))) }
+                        try { ctx.startActivity(Intent(Intent.ACTION_VIEW, engine.docsUrl.toUri())) } catch (_: Throwable) {}
                     }
                 )
             }
@@ -533,14 +527,14 @@ private fun PermissionStep(permTick: Int, onRequestPermissions: () -> Unit) {
             granted = overlayGranted,
             actionLabel = UiStrings.s042,
             onAction = {
-                runCatching {
+                try {
                     ctx.startActivity(
                         Intent(
                             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:" + ctx.packageName)
+                            ("package:" + ctx.packageName).toUri()
                         )
                     )
-                }
+                } catch (_: Throwable) {}
             }
         )
         Spacer(Modifier.height(4.dp))

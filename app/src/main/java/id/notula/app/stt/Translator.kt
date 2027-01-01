@@ -86,7 +86,7 @@ object Translator {
                     .build()
                 http.newCall(req).awaitResponse().use { res ->
                     if (!res.isSuccessful) return@use null
-                    val body = res.body?.string().orEmpty()
+                    val body = res.body.string()
                     val root = JSONArray(body)
                     val segs = root.optJSONArray(0) ?: return@use null
                     val sb = StringBuilder()

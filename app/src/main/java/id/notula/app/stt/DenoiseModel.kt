@@ -130,7 +130,7 @@ object DenoiseModel {
     /** Model yang siap dibaca mesin native; tutup setelah selesai. */
     class Opened(val paths: List<String>, private val handles: List<Closeable>) : Closeable {
         override fun close() {
-            handles.forEach { runCatching { it.close() } }
+            handles.forEach { try { it.close() } catch (_: Throwable) {} }
         }
     }
 
@@ -192,7 +192,7 @@ object DenoiseModel {
 
     fun cancel() {
         cancelled = true
-        runCatching { currentCall?.cancel() }
+        try { currentCall?.cancel() } catch (_: Throwable) {}
         currentCall = null
         job?.cancel()
         job = null
@@ -239,7 +239,7 @@ object DenoiseModel {
                     call.execute().use { res ->
                         checkCancelled()
                         if (!res.isSuccessful) error(UiText.httpDownloadFailed(res.code))
-                        val body = res.body ?: error(UiText.emptyResponse)
+                        val body = res.body
                         val append = have > 0 && res.code == 206
                         val start = if (append) have else 0L
                         if (!append && part.exists()) part.delete()
@@ -298,7 +298,7 @@ object DenoiseModel {
                         call.execute().use { res ->
                             checkCancelled()
                             if (!res.isSuccessful) error(UiText.httpDownloadFailed(res.code))
-                            val body = res.body ?: error(UiText.emptyResponse)
+                            val body = res.body
                             val append = have > 0 && res.code == 206
                             val start = if (append) have else 0L
                             if (!append && part.exists()) part.delete()

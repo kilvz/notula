@@ -79,7 +79,7 @@ class OpenAiCompatibleEngine(
                 .build()
 
             Http.client.newCall(req).awaitResponse().use { res ->
-                val text = res.body?.string().orEmpty()
+                val text = res.body.string()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 JSONObject(text).optString("text").trim()
             }
@@ -136,7 +136,7 @@ class GeminiEngine(
                 .build()
 
             Http.client.newCall(req).awaitResponse().use { res ->
-                val text = res.body?.string().orEmpty()
+                val text = res.body.string()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 val root = JSONObject(text)
                 val candidates = root.optJSONArray("candidates") ?: return@use ""
@@ -182,7 +182,7 @@ class ElevenLabsEngine(
                 .build()
 
             Http.client.newCall(req).awaitResponse().use { res ->
-                val text = res.body?.string().orEmpty()
+                val text = res.body.string()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 JSONObject(text).optString("text").trim()
             }
@@ -212,7 +212,7 @@ class DeepgramEngine(
                 .build()
 
             Http.client.newCall(req).awaitResponse().use { res ->
-                val text = res.body?.string().orEmpty()
+                val text = res.body.string()
                 if (!res.isSuccessful) throw IOException(Http.errorBody(res.code, text))
                 val root = JSONObject(text)
                 val channel = root.optJSONObject("results")?.optJSONArray("channels")?.optJSONObject(0)

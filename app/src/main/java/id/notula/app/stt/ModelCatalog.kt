@@ -51,7 +51,7 @@ object ModelCatalog {
             .get()
             .build()
         client.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty()
+            val body = res.body.string()
             if (!res.isSuccessful) error("HTTP ${res.code}")
             val data = JSONObject(body).optJSONArray("data") ?: return emptyList()
             val ids = ArrayList<String>()
@@ -73,7 +73,7 @@ object ModelCatalog {
             .get()
             .build()
         client.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty()
+            val body = res.body.string()
             if (!res.isSuccessful) error("HTTP ${res.code}")
             val arr = JSONObject(body).optJSONArray("models") ?: return emptyList()
             val out = ArrayList<ApiModel>()
@@ -106,7 +106,7 @@ object ModelCatalog {
             .get()
             .build()
         client.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty()
+            val body = res.body.string()
             if (!res.isSuccessful) error("HTTP ${res.code}")
             val root = JSONObject(body)
             val list = root.optJSONArray("stt") ?: root.optJSONArray("models") ?: return emptyList()

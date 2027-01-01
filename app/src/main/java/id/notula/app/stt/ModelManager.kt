@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.withContext
 import id.notula.app.core.History
 import id.notula.app.util.Hash
+import id.notula.app.util.StorageSpace
 import id.notula.app.service.DownloadService
 import java.util.concurrent.TimeUnit
 import id.notula.app.core.SessionGuard
@@ -129,9 +130,10 @@ object ModelManager {
                 have = 0L
             }
             val need = total - have
-            val spaceBase = target.parentFile ?: ctx.filesDir
-            if (need > 0 && spaceBase.usableSpace < need) {
-                error(UiText.notEnoughStorageMb(need / 1024 / 1024))
+            if (need > 0) {
+                val spaceBase = target.parentFile ?: ctx.filesDir
+                val free = StorageSpace.ensureAllocatable(ctx, spaceBase, need)
+                if (free < need) error(UiText.notEnoughStorageMb(need / 1024 / 1024))
             }
             checkCancelled()
             var finalizedInLoop = false
@@ -167,7 +169,7 @@ object ModelManager {
                             retry = true
                         } else {
                             if (!res.isSuccessful) error(UiText.httpDownloadFailed(res.code))
-                            val body = res.body ?: error(UiText.emptyResponse)
+                            val body = res.body
                             val append = have > 0 && res.code == 206
                             val start = if (append) have else 0L
                             if (append && !DownloadFiles.validContentRange(res.header("Content-Range"), have, total)) {
@@ -299,8 +301,8 @@ object ModelManager {
         if (_progress.value.active || _progress.value.cleaningUp) return
         val model = LocalModels.byId(id) ?: return
         ModelPaths.candidates(ctx).forEach { root ->
-            runCatching { File(root, model.file).delete() }
-            runCatching { File(root, model.file + ".part").delete() }
+            try { File(root, model.file).delete() } catch (_: Throwable) {}
+            try { File(root, model.file + ".part").delete() } catch (_: Throwable) {}
         }
         History.prefs.update {
             it.copy(verifiedModels = it.verifiedModels - id, corruptModels = it.corruptModels - id)

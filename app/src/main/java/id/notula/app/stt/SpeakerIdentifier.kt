@@ -117,7 +117,7 @@ class SpeakerIdentifier(context: Context) : Closeable {
     private fun freeLocked() {
         if (freed) return
         freed = true
-        runCatching { extractor?.release() }
+        try { extractor?.release() } catch (_: Throwable) {}
     }
 
     companion object {

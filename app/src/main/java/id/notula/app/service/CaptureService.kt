@@ -95,11 +95,7 @@ class CaptureService : Service() {
                 putExtra(EXTRA_CODE, projectionCode)
                 projectionData?.let { putExtra(EXTRA_DATA, it) }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(i)
-            } else {
-                context.startService(i)
-            }
+            context.startForegroundService(i)
         }
 
         fun stop(context: Context) {
@@ -311,10 +307,10 @@ class CaptureService : Service() {
                 SessionBus.fail(t.message ?: UiText.unexpectedError)
             } finally {
                 // Resources created after a cancellation during warm-up must also be closed.
-                runCatching { speakerRef?.close() }
-                runCatching { enhancer?.close() }
-                runCatching { denoiseHandle?.close() }
-                runCatching { engine?.close() }
+                try { speakerRef?.close() } catch (_: Throwable) {}
+                try { enhancer?.close() } catch (_: Throwable) {}
+                try { denoiseHandle?.close() } catch (_: Throwable) {}
+                try { engine?.close() } catch (_: Throwable) {}
                 // Stop is coordinated by a sibling, never by joining this job from itself.
                 if (running) scope.launch { shutdown(UiText.sessionFinished) }
             }
@@ -389,8 +385,8 @@ class CaptureService : Service() {
                     enhancer = enh
                     denoiseHandle = handle
                 } else {
-                    runCatching { enh?.close() }
-                    runCatching { handle.close() }
+                    try { enh?.close() } catch (_: Throwable) {}
+                    try { handle.close() } catch (_: Throwable) {}
                     SessionBus.setNote(UiText.denoiseUnavailable)
                 }
             }
@@ -683,11 +679,11 @@ class CaptureService : Service() {
             endOffset = audioNow()
             sound?.let { det ->
                 val offset = endOffset
-                runCatching {
+                try {
                     det.feed(pcm16, offset).forEach { (label, at) ->
                         SessionBus.addSound(label, at)
                     }
-                }
+                } catch (_: Throwable) {}
             }
             val segment = vad.push(pcm16)
             SessionBus.offerAmplitude(vad.level)
@@ -722,8 +718,8 @@ class CaptureService : Service() {
                     vad.flush()?.let { emit(it, (endOffset - it.size / 16L).coerceAtLeast(0L)) }
                 }
             } finally {
-            runCatching { record.stop() }
-            runCatching { record.release() }
+            try { record.stop() } catch (_: Throwable) {}
+            try { record.release() } catch (_: Throwable) {}
             synchronized(records) { records.remove(record) }
             }
         }
@@ -776,7 +772,7 @@ class CaptureService : Service() {
             }
             SessionBus.fail(message)
             handler.removeCallbacksAndMessages(null)
-            runCatching { recognizer.stopListening() }
+            try { recognizer.stopListening() } catch (_: Throwable) {}
             finalResult.complete(Unit)
             scope.launch { shutdown(message) }
         }
@@ -1053,7 +1049,7 @@ class CaptureService : Service() {
         // tahan coroutine tetap hidup sampai dihentikan
         while (running) delay(100)
         handler.removeCallbacksAndMessages(null)
-        runCatching { recognizer.stopListening() }
+        try { recognizer.stopListening() } catch (_: Throwable) {}
         if (acceptResults) {
             // During normal Stop, a delayed final callback is still owned by
             // this session (acceptResults remains true until pipeline drain).
@@ -1087,7 +1083,8 @@ class CaptureService : Service() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (!running) return
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        val mem = MemoryGuard.info(this)
+        if (mem.availMb < 200) {
             scope.launch {
                 SessionBus.fail(UiText.ramNeededStop)
                 shutdown("RAM menipis")
@@ -1127,7 +1124,7 @@ class CaptureService : Service() {
         android.util.Log.i("CaptureService", "Stopping session")
         timerJob?.cancel()
         memoryJob?.cancel()
-        synchronized(records) { records.toList() }.forEach { r -> runCatching { r.stop() } }
+        synchronized(records) { records.toList() }.forEach { r -> try { r.stop() } catch (_: Throwable) {} }
 
         val pipeline = pipelineJob
         if (pipeline != null && withTimeoutOrNull(90_000) { pipeline.join() } == null) {
@@ -1141,17 +1138,17 @@ class CaptureService : Service() {
         checkpointJob?.join()
         withContext(Dispatchers.Main) {
             mainHandler?.removeCallbacksAndMessages(null)
-            runCatching { speech?.destroy() }
+            try { speech?.destroy() } catch (_: Throwable) {}
             speech = null
             mainHandler = null
-            runCatching { projection?.stop() }
+            try { projection?.stop() } catch (_: Throwable) {}
             projection = null
         }
-        runCatching { speakerRef?.close() }; speakerRef = null
-        runCatching { enhancer?.close() }; enhancer = null
-        runCatching { denoiseHandle?.close() }; denoiseHandle = null
-        runCatching { engine?.close() }; engine = null
-        wakeLock?.let { runCatching { if (it.isHeld) it.release() } }
+        try { speakerRef?.close() } catch (_: Throwable) {}; speakerRef = null
+        try { enhancer?.close() } catch (_: Throwable) {}; enhancer = null
+        try { denoiseHandle?.close() } catch (_: Throwable) {}; denoiseHandle = null
+        try { engine?.close() } catch (_: Throwable) {}; engine = null
+        wakeLock?.let { try { if (it.isHeld) it.release() } catch (_: Throwable) {} }
         wakeLock = null
         try { persistSession() } catch (e: Exception) {
             SessionBus.fail(if (UiStrings.isEnglish) "Could not save transcript history" else "Gagal menyimpan riwayat transkrip")
@@ -1175,13 +1172,13 @@ class CaptureService : Service() {
     override fun onDestroy() {
         running = false
         acceptResults = false
-        runCatching { speech?.destroy() }
+        try { speech?.destroy() } catch (_: Throwable) {}
         // Hanya stop(): pelepasan AudioRecord tetap di recordLoop (finally) agar
         // tidak ada dua thread yang menutup objek yang sama.
         val open = synchronized(records) { records.toList() }
-        open.forEach { r -> runCatching { r.stop() } }
-        runCatching { projection?.stop() }
-        wakeLock?.let { runCatching { if (it.isHeld) it.release() } }
+        open.forEach { r -> try { r.stop() } catch (_: Throwable) {} }
+        try { projection?.stop() } catch (_: Throwable) {}
+        wakeLock?.let { try { if (it.isHeld) it.release() } catch (_: Throwable) {} }
         if (id.notula.app.core.SessionGuard.owns(ownerToken)) {
             if (SessionBus.status.value in setOf(CaptureStatus.RUNNING, CaptureStatus.STARTING, CaptureStatus.STOPPING))
                 SessionBus.fail(if (UiStrings.isEnglish) "Recording ended unexpectedly; saved checkpoints remain in History" else "Perekaman berhenti; riwayat terakhir tersimpan")
@@ -1200,19 +1197,17 @@ class CaptureService : Service() {
     // ---------------------------------------------------------------- notif
 
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(NotificationManager::class.java)
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                val ch = NotificationChannel(
-                    CHANNEL_ID,
-                    getString(R.string.channel_capture),
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply {
-                    setShowBadge(false)
-                    description = UiText.captureChannelDesc
-                }
-                nm.createNotificationChannel(ch)
+        val nm = getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            val ch = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.channel_capture),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                setShowBadge(false)
+                description = UiText.captureChannelDesc
             }
+            nm.createNotificationChannel(ch)
         }
     }
 

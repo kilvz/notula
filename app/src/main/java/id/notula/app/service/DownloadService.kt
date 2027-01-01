@@ -56,8 +56,7 @@ class DownloadService : Service() {
                 putExtra(EXTRA_KIND, KIND_WHISPER)
                 putExtra(EXTRA_ID, id)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i)
-            else context.startService(i)
+            context.startForegroundService(i)
         }
 
         fun startQwen(context: Context) {
@@ -65,8 +64,7 @@ class DownloadService : Service() {
                 action = ACTION_START
                 putExtra(EXTRA_KIND, KIND_QWEN)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i)
-            else context.startService(i)
+            context.startForegroundService(i)
         }
     }
 
@@ -219,19 +217,19 @@ class DownloadService : Service() {
             job = null
         }
         activeJob?.cancel()
-        runCatching {
+        try {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        }
-        runCatching { getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID) }
+        } catch (_: Throwable) {}
+        try { getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID) } catch (_: Throwable) {}
         stopSelf()
     }
 
     private fun startForegroundCompat(notification: Notification) {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-        runCatching {
+        try {
             ServiceCompat.startForeground(this, NOTIF_ID, notification, type)
-        }
+        } catch (_: Throwable) {}
     }
 
     private fun updateNotification(
@@ -288,20 +286,18 @@ class DownloadService : Service() {
     }
 
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(NotificationManager::class.java)
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                nm.createNotificationChannel(
-                    NotificationChannel(
-                        CHANNEL_ID,
-                        UiText.downloadNotifTitle,
-                        NotificationManager.IMPORTANCE_LOW
-                    ).apply {
-                        description = UiText.downloadChannelDesc
-                        setShowBadge(false)
-                    }
-                )
-            }
+        val nm = getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID,
+                    UiText.downloadNotifTitle,
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = UiText.downloadChannelDesc
+                    setShowBadge(false)
+                }
+            )
         }
     }
 

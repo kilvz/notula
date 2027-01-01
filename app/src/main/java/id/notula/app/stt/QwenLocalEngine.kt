@@ -134,8 +134,8 @@ class QwenLocalEngine(
     private fun freeLocked() {
         if (freed) return
         freed = true
-        runCatching { recognizer?.release() }
+        try { recognizer?.release() } catch (_: Throwable) {}
         recognizer = null
-        runCatching { keepAlive?.close() }
+        try { keepAlive?.close() } catch (_: Throwable) {}
     }
 }

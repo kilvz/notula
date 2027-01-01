@@ -102,7 +102,7 @@ class SpeechEnhancer(modelId: String, paths: List<String>) : Closeable {
     private fun freeLocked() {
         if (freed) return
         freed = true
-        runCatching { denoiser?.release() }
+        try { denoiser?.release() } catch (_: Throwable) {}
         denoiser = null
     }
 }

@@ -1,13 +1,14 @@
 package id.notula.app.ui
 
 import id.notula.app.core.UiText
+import android.content.ClipData
 import android.content.Intent
 import android.os.Build
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import android.provider.Settings as AndroidSettings
-import android.net.Uri
+import androidx.core.net.toUri
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -69,11 +70,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -146,7 +146,8 @@ fun SettingsScreen(
     var enginesExpanded by remember { mutableStateOf(false) }
     var diagRev by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val diagReport = remember(diagRev) { Diagnostics.collect(ctx) }
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
     val speakerProgress by SpeakerModel.progress.collectAsStateWithLifecycle()
     val denoiseProgress by DenoiseModel.progress.collectAsStateWithLifecycle()
     val captureStatus by SessionBus.status.collectAsStateWithLifecycle()
@@ -158,7 +159,7 @@ fun SettingsScreen(
     LaunchedEffect(scrollRequest) {
         // 0 header, 1 mesin, 2 konfigurasi mesin, 3 kartu Bahasa audio
         if (scrollRequest > 0) {
-            runCatching { listState.animateScrollToItem(3) }
+            try { listState.animateScrollToItem(3) } catch (_: Throwable) {}
         }
     }
 
@@ -274,15 +275,10 @@ fun SettingsScreen(
                         Spacer(Modifier.height(10.dp))
                     }
                     if (engine.needsKey) {
-                        OutlinedTextField(
+                        ApiKeyField(
                             value = prefs.keyOf(engine),
                             onValueChange = { v -> History.prefs.setKey(engine, v) },
-                            label = { Text("API key", fontSize = 12.sp) },
-                            placeholder = { Text(engine.keyHint, fontSize = 12.sp) },
-                            leadingIcon = { Icon(Icons.Rounded.Key, null, tint = TextLow, modifier = Modifier.size(18.dp)) },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth()
+                            hint = engine.keyHint
                         )
                         Spacer(Modifier.height(10.dp))
                     }
@@ -313,9 +309,9 @@ fun SettingsScreen(
                         Spacer(Modifier.height(10.dp))
                         Row(
                             Modifier.clickable {
-                                runCatching {
-                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(engine.docsUrl)))
-                                }
+                                try {
+                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, engine.docsUrl.toUri()))
+                                } catch (_: Throwable) {}
                             },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -641,14 +637,14 @@ fun SettingsScreen(
                     title = UiStrings.s289,
                     granted = overlayOk,
                     onAction = {
-                        runCatching {
+                        try {
                             ctx.startActivity(
                                 Intent(
                                     AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:" + ctx.packageName)
+                                    ("package:" + ctx.packageName).toUri()
                                 )
                             )
-                        }
+                        } catch (_: Throwable) {}
                     }
                 )
                 if (!id.notula.app.BuildConfig.PLAY_BUILD) {
@@ -656,13 +652,24 @@ fun SettingsScreen(
                     title = UiStrings.s221,
                     granted = storageOk,
                     onAction = {
-                        runCatching {
-                            ctx.startActivity(
-                                Intent(
-                                    AndroidSettings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                    Uri.parse("package:" + ctx.packageName)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            try {
+                                ctx.startActivity(
+                                    Intent(
+                                        AndroidSettings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                        ("package:" + ctx.packageName).toUri()
+                                    )
                                 )
-                            )
+                            } catch (_: Throwable) {}
+                        } else {
+                            try {
+                                ctx.startActivity(
+                                    Intent(
+                                        AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        ("package:" + ctx.packageName).toUri()
+                                    )
+                                )
+                            } catch (_: Throwable) {}
                         }
                     }
                 )
@@ -1074,13 +1081,13 @@ fun SettingsScreen(
                     label = UiStrings.s127,
                     value = prefs.letterSpacing,
                     range = -0.5f..2.5f,
-                    valueText = String.format("%.1f", prefs.letterSpacing)
+                    valueText = String.format(java.util.Locale.US, "%.1f", prefs.letterSpacing)
                 ) { v -> History.prefs.update { it.copy(letterSpacing = v) } }
                 SliderRow(
                     label = UiStrings.s305,
                     value = prefs.lineHeight,
                     range = 1.0f..2.0f,
-                    valueText = String.format("%.2f", prefs.lineHeight)
+                    valueText = String.format(java.util.Locale.US, "%.2f", prefs.lineHeight)
                 ) { v -> History.prefs.update { it.copy(lineHeight = v) } }
                 Spacer(Modifier.height(4.dp))
                 ToggleRow(
@@ -1141,7 +1148,11 @@ fun SettingsScreen(
                             .background(Violet.copy(alpha = 0.14f))
                             .border(1.dp, Violet.copy(alpha = 0.4f), RoundedCornerShape(11.dp))
                             .clickable {
-                                clipboard.setText(AnnotatedString(diagReport.asText()))
+                                clipboardScope.launch {
+                                    clipboard.setClipEntry(
+                                        ClipEntry(ClipData.newPlainText("diagnostics", diagReport.asText()))
+                                    )
+                                }
                             }
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     )
@@ -1204,11 +1215,11 @@ fun SettingsScreen(
                     color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier
                         .clickable {
-                            runCatching {
+                            try {
                                 ctx.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kilvz/notula/stargazers"))
+                                    Intent(Intent.ACTION_VIEW, "https://github.com/kilvz/notula/stargazers".toUri())
                                 )
-                            }
+                            } catch (_: Throwable) {}
                         }
                         .padding(vertical = 4.dp)
                 )
@@ -1218,11 +1229,11 @@ fun SettingsScreen(
                     color = TextLow, fontSize = 11.sp,
                     modifier = Modifier
                         .clickable {
-                            runCatching {
+                            try {
                                 ctx.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/kilvz/notula/issues"))
+                                    Intent(Intent.ACTION_VIEW, "https://github.com/kilvz/notula/issues".toUri())
                                 )
-                            }
+                            } catch (_: Throwable) {}
                         }
                         .padding(vertical = 4.dp)
                 )
@@ -1306,9 +1317,9 @@ fun SettingsScreen(
                             .clickable {
                                 val url = info.apkUrl ?: info.pageUrl
                                 if (!url.isNullOrBlank()) {
-                                    runCatching {
-                                        ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
-                                    }
+                                    try {
+                                        ctx.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                                    } catch (_: Throwable) {}
                                 }
                             }
                             .padding(12.dp),

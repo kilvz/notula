@@ -25,7 +25,7 @@ jobs:
       - name: Install SDK components
         run: |
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;27.3.13750724" "cmake;3.22.1"
+          sdkmanager "platforms;android-37.2" "build-tools;37.0.0" "ndk;27.3.13750724" "cmake;3.22.1"
       - uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4
       - name: Test release validators
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
@@ -59,7 +59,7 @@ jobs:
           python3 scripts/verify_artifacts.py --report validation/integrity.json \
             --play-manifest "$PLAY_MANIFEST" --github-manifest "$GITHUB_MANIFEST" \
             "${APK[@]}" "${AAB[@]}"
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "${APK[0]}"
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "${APK[0]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -94,7 +94,7 @@ jobs:
         shell: bash
         run: |
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;27.3.13750724" "cmake;3.22.1" \
+          sdkmanager "platforms;android-37.2" "build-tools;37.0.0" "ndk;27.3.13750724" "cmake;3.22.1" \
             "emulator" "system-images;android-35;google_apis;x86_64"
       - uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4
       - name: Enable emulator acceleration
@@ -181,7 +181,7 @@ jobs:
           path: builds
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
-          packages: 'build-tools;35.0.0'
+          packages: 'build-tools;37.0.0'
       - name: Verify tag, package, version and single APK before signing
         shell: bash
         run: |
@@ -190,7 +190,7 @@ jobs:
           test "$APK_COUNT" -eq 1
           APK=$(find builds -type f -name '*.apk' -print -quit)
           python3 scripts/verify_release.py --root . --tag "$GITHUB_REF_NAME" \
-            --apk "$APK" --aapt "$ANDROID_HOME/build-tools/35.0.0/aapt"
+            --apk "$APK" --aapt "$ANDROID_HOME/build-tools/37.0.0/aapt"
       - name: Sign and verify GitHub APK
         env:
           CI_KEYSTORE_B64: ${{ secrets.CI_KEYSTORE_B64 }}
@@ -210,7 +210,7 @@ jobs:
           APK=$(find builds -type f -name '*.apk' -print -quit)
           test -n "$APK"
           mkdir -p release
-          SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          SIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           "$SIGNER" sign --ks "$KEYSTORE" --ks-pass env:CI_KEYSTORE_PASSWORD \
             --key-pass env:CI_KEY_PASSWORD --ks-key-alias "$CI_KEY_ALIAS" \
             --out "release/Notula-${GITHUB_REF_NAME}.apk" "$APK"
