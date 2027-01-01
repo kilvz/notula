@@ -188,7 +188,7 @@ class SessionStoreTest {
                 assertTrue(result.databaseCleared)
                 assertFalse(result.legacyRemoved)
                 assertFalse(result.complete)
-                assertEquals(SessionStore.LegacyIssue.CLEANUP_FAILED, store.legacyIssue.value)
+                assertEquals(SessionStore.LegacyIssue.CLEANUP_FAILED_DISCARDED, store.legacyIssue.value)
                 assertTrue(legacy.exists())
                 // Repairing/replacing the file later must not resurrect an import.
                 legacy.writeText(legacyJson())
@@ -197,13 +197,71 @@ class SessionStoreTest {
                 reopened.load()
                 assertTrue(reopened.sessions.value.isEmpty())
                 assertTrue(legacy.exists())
-                assertEquals(SessionStore.LegacyIssue.CLEANUP_FAILED, reopened.legacyIssue.value)
+                assertEquals(SessionStore.LegacyIssue.CLEANUP_FAILED_DISCARDED, reopened.legacyIssue.value)
             }
             SessionStore(context, name, legacy).use { fixed ->
                 fixed.load()
                 assertTrue(fixed.sessions.value.isEmpty())
                 assertFalse(legacy.exists())
                 assertNull(fixed.legacyIssue.value)
+            }
+        }
+    }
+
+    @Test fun malformedLegacyRepairedAfterFailedClearAllIsNotResurrected() = runBlocking {
+        isolated { name, legacy ->
+            fun validOldJson() = JSONArray().put(JSONObject().put("id", "old").put("startedAt", 1)
+                .put("endedAt", 10).put("lines", JSONArray().put(JSONObject().put("id", 3)
+                    .put("text", "resurrected").put("timeMs", 5).put("offsetMs", 4)
+                    .put("engine", "test")))).toString()
+            legacy.writeText("not valid json")
+            SessionStore(context, name, legacy, deleteLegacy = { false }).use { store ->
+                store.load()
+                assertEquals(SessionStore.LegacyIssue.MALFORMED, store.legacyIssue.value)
+                store.save(Session("new", 0, 10, listOf(
+                    TranscriptLine(1, "new", 10, 0, null, "test")
+                )))
+                val result = store.clearAll()
+                assertTrue(result.databaseCleared)
+                assertFalse(result.legacyRemoved)
+                assertFalse(result.complete)
+                assertEquals(SessionStore.LegacyIssue.CLEANUP_FAILED_DISCARDED, store.legacyIssue.value)
+                assertTrue(store.sessions.value.isEmpty())
+                // User/another tool repairs the retained file into valid old JSON.
+                legacy.writeText(validOldJson())
+            }
+            SessionStore(context, name, legacy, deleteLegacy = { false }).use { reopened ->
+                reopened.load()
+                assertTrue(reopened.sessions.value.isEmpty())
+                assertEquals(SessionStore.LegacyIssue.CLEANUP_FAILED_DISCARDED, reopened.legacyIssue.value)
+                assertTrue(legacy.exists())
+            }
+            SessionStore(context, name, legacy).use { fixed ->
+                fixed.load()
+                assertTrue(fixed.sessions.value.isEmpty())
+                assertFalse(legacy.exists())
+                assertNull(fixed.legacyIssue.value)
+            }
+        }
+    }
+
+    @Test fun clearAllWhileActiveIsBlockedAndDeletesNothing() = runBlocking {
+        isolated { name, legacy ->
+            val input = JSONArray().put(JSONObject().put("id", "old").put("startedAt", 1)
+                .put("endedAt", 10).put("lines", JSONArray())).toString()
+            legacy.writeText(input)
+            SessionStore(context, name, legacy).use { store ->
+                store.load()
+                val activeLine = TranscriptLine(1, "active", 10, 0, null, "test")
+                store.beginSession("active", "writer")
+                store.save(Session("active", 20, 30, listOf(activeLine)), "writer")
+                val before = store.sessions.value
+                val result = store.clearAll()
+                assertTrue(result.blockedByActiveSession)
+                assertFalse(result.databaseCleared)
+                assertFalse(result.legacyRemoved)
+                assertEquals(before, store.sessions.value)
+                store.endSession("active", "writer")
             }
         }
     }

@@ -315,7 +315,11 @@ object LocalModels {
 
     fun fileFor(ctx: Context, id: String): java.io.File? {
         val model = byId(id) ?: return null
-        // baca dari lokasi lama bila ada, jika tidak arahkan ke lokasi tulis aktif
-        return ModelPaths.find(ctx, model.file) ?: ModelPaths.target(ctx, model.file)
+        val candidates = ModelPaths.candidates(ctx).map { java.io.File(it, model.file) }
+        // Prefer a complete installation in any candidate root over a partial
+        // file that might shadow it in public storage.
+        return candidates.firstOrNull { isComplete(it, id) }
+            ?: candidates.firstOrNull { it.exists() }
+            ?: ModelPaths.target(ctx, model.file)
     }
 }

@@ -87,7 +87,10 @@ and does not share your data for marketing.</p>
   Deleting a profile removes that reusable profile and its name mapping, but it
   does not remove existing speaker labels or encrypted voice representations already
   saved in transcripts. Delete the session in History to remove those saved
-  representations.</li>
+  representations. Profile changes are written to encrypted storage before the UI
+  reports success; if Keystore or storage fails, the app reports the failure and
+  preserves the previous stored state (or offers explicit retry/confirmed deletion
+  for an unreadable legacy file).</li>
   <li>Models: delete models in Settings → Local model.</li>
   <li>Uninstalling deletes app-private data. Optional shared model files from the GitHub build can remain; remove them manually or delete models in Settings before uninstalling.</li>
 </ul>

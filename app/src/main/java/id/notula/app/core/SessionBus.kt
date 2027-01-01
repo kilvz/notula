@@ -43,6 +43,10 @@ object SessionBus {
     private val _startedAt = MutableStateFlow<Long?>(null)
     val startedAt: StateFlow<Long?> = _startedAt.asStateFlow()
 
+    /** Session id backing the current/last live or imported transcript. */
+    private val _historySessionId = MutableStateFlow<String?>(null)
+    val historySessionId: StateFlow<String?> = _historySessionId.asStateFlow()
+
     private val _interim = MutableStateFlow("")
     val interim: StateFlow<String> = _interim.asStateFlow()
 
@@ -62,7 +66,10 @@ object SessionBus {
         _startedAt.value = System.currentTimeMillis()
         _elapsedMs.value = 0
         _engineLabel.value = engineLabel
+        _historySessionId.value = null
     }
+
+    fun setHistorySessionId(id: String?) { _historySessionId.value = id }
 
     @Synchronized
     fun running(status: String = UiStrings.s169) {

@@ -329,6 +329,9 @@ private fun SessionDetail(
                     scope.launch {
                         val updated = runCatching { SpeakerActions.applySession(session, line, name) }.getOrNull()
                         if (updated != null) onUpdated(updated)
+                        else android.widget.Toast.makeText(
+                            ctx, UiText.speakerRenameFailed, android.widget.Toast.LENGTH_SHORT
+                        ).show()
                     }
                 }
             }

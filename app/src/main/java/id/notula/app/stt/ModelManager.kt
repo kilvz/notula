@@ -51,6 +51,7 @@ object ModelManager {
     private val lock = Mutex()
     private val activeCall = AtomicReference<Call?>(null)
     @Volatile private var cancelReason: String? = null
+    @Volatile private var writerActive = false
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -88,6 +89,7 @@ object ModelManager {
         }
         val part = File(target.absolutePath + ".part")
         val total = if (model.bytes > 0) model.bytes else model.sizeMb.toLong() * 1024 * 1024
+        writerActive = true
         _progress.value = Progress(active = true, modelId = id, total = total, manual = manual)
         return try {
             fun checkCancelled() {
@@ -103,8 +105,10 @@ object ModelManager {
                 have = 0L
             }
             if (have == total && total > 0) {
+                checkCancelled()
                 val h = Hash.sha256(part)
                 if (model.sha256.isNotBlank() && h?.equals(model.sha256, ignoreCase = true) == true) {
+                    checkCancelled()
                     check(DownloadFiles.atomicFinalize(part, target)) { UiText.saveModelFailed }
                     History.prefs.update {
                         it.copy(verifiedModels = it.verifiedModels + id, corruptModels = it.corruptModels - id)
@@ -146,6 +150,7 @@ object ModelManager {
                 val call = client.newCall(builder.build())
                 activeCall.set(call)
                 try {
+                    checkCancelled()
                     call.execute().use { res ->
                         if (res.code == 416 && have > 0 && !retriedWithoutRange) {
                             retriedWithoutRange = true
@@ -188,6 +193,7 @@ object ModelManager {
                 break
             }
             if (!finalizedInLoop) {
+                checkCancelled()
                 if (part.length() != total) error(UiText.modelFileIncomplete)
                 val hash = Hash.sha256(part)
                 val corrupt = model.sha256.isNotBlank() && hash?.equals(model.sha256, ignoreCase = true) != true
@@ -198,6 +204,7 @@ object ModelManager {
                     }
                     error(UiText.checksumMismatch)
                 }
+                checkCancelled()
                 check(DownloadFiles.atomicFinalize(part, target)) { UiText.saveModelFailed }
             }
             History.prefs.update {
@@ -212,19 +219,20 @@ object ModelManager {
             false
         } finally {
             activeCall.set(null)
+            writerActive = false
+            if (_progress.value.cleaningUp) {
+                _progress.value = _progress.value.copy(cleaningUp = false)
+            }
         }
     }
 
-    /** true bila ada unduhan terputus yang bisa dilanjutkan. */
+    /** Pure read-only query: true bila ada unduhan terputus yang bisa dilanjutkan. */
     fun hasPartial(ctx: Context, id: String): Boolean {
-        val target = LocalModels.fileFor(ctx, id) ?: return false
-        if (History.prefs.prefs.corruptModels.contains(id)) {
-            target.delete()
-            File(target.absolutePath + ".part").delete()
-            History.prefs.update { it.copy(corruptModels = it.corruptModels - id) }
-        }
-        val part = File(target.absolutePath + ".part")
-        return part.exists() && part.length() > 0 && !isInstalled(ctx, id)
+        val model = LocalModels.byId(id) ?: return false
+        return ModelPaths.candidates(ctx).any { root ->
+            val part = File(root, model.file + ".part")
+            part.isFile && part.length() > 0
+        } && !isInstalled(ctx, id)
     }
 
     fun partialBytes(ctx: Context, id: String): Long {
@@ -264,14 +272,15 @@ object ModelManager {
     }
 
     fun cancel(error: String = UiText.cancelled) {
+        val wasActive = writerActive || _progress.value.active || _progress.value.cleaningUp
+        if (!wasActive) return
         cancelled = true
         cancelReason = error
         activeCall.getAndSet(null)?.cancel()
-        val wasActive = _progress.value.active
         _progress.value = _progress.value.copy(
             active = false,
             error = error,
-            cleaningUp = wasActive
+            cleaningUp = true
         )
         job?.cancel()
     }

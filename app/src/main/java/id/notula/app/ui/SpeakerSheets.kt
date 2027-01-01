@@ -176,6 +176,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val profiles by History.voices.profiles.collectAsStateWithLifecycle()
+    val voiceIssue by History.voices.issue.collectAsStateWithLifecycle()
     val progress by SpeakerModel.progress.collectAsStateWithLifecycle()
     val sessionStatus by SessionBus.status.collectAsStateWithLifecycle()
     val fileBusy by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
@@ -192,6 +193,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var rev by remember { mutableIntStateOf(0) }
     var pendingDelete by remember { mutableStateOf<VoiceProfile?>(null) }
+    var confirmDiscardProfiles by remember { mutableStateOf(false) }
 
     androidx.compose.runtime.LaunchedEffect(progress.done) {
         if (progress.done) {
@@ -440,6 +442,55 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                 }
             }
 
+            voiceIssue?.let { issue ->
+                Spacer(Modifier.height(12.dp))
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Coral.copy(alpha = 0.10f))
+                        .border(1.dp, Coral.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                        .padding(12.dp)
+                ) {
+                    Text(UiText.voiceProfilesRecoveryTitle, color = Coral, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        when (issue) {
+                            VoiceStore.Issue.LEGACY_MIGRATION_FAILED -> UiText.voiceProfilesLegacyFailed
+                            VoiceStore.Issue.DECRYPT_FAILED -> UiText.voiceProfilesDecryptFailed
+                            VoiceStore.Issue.WRITE_FAILED -> UiText.voiceProfilesWriteFailed
+                        },
+                        color = TextMid, fontSize = 11.sp, lineHeight = 16.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            UiText.voiceProfilesRetry,
+                            color = VioletSoft, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Violet.copy(alpha = 0.16f))
+                                .clickable {
+                                    scope.launch {
+                                        val ok = runCatching { History.voices.retryRecovery() }.getOrDefault(false)
+                                        if (!ok) Toast.makeText(ctx, UiText.voiceProfilesWriteFailed, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                        Text(
+                            UiText.voiceProfilesDeleteStored,
+                            color = Coral, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Coral.copy(alpha = 0.12f))
+                                .clickable { confirmDiscardProfiles = true }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
             Spacer(Modifier.height(16.dp))
             Text(
                 UiText.savedProfiles(profiles.size),
@@ -483,13 +534,36 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                 TextButton(onClick = {
                     pendingDelete = null
                     scope.launch {
-                        runCatching { History.voices.delete(profile.id) }
-                        rev++
+                        val ok = runCatching { History.voices.delete(profile.id) }.getOrDefault(false)
+                        if (ok) rev++
+                        else Toast.makeText(ctx, UiText.voiceProfileDeleteFailed, Toast.LENGTH_LONG).show()
                     }
                 }) { Text(UiStrings.s099, color = Coral) }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDelete = null }) { Text(UiStrings.s029) }
+            },
+            containerColor = Surface1
+        )
+    }
+
+    if (confirmDiscardProfiles) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscardProfiles = false },
+            title = { Text(UiText.voiceProfilesDeleteStored) },
+            text = { Text(UiText.voiceProfilesDeleteStoredConfirm, color = TextMid, fontSize = 12.sp, lineHeight = 18.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDiscardProfiles = false
+                    scope.launch {
+                        val ok = runCatching { History.voices.discardStoredProfiles() }.getOrDefault(false)
+                        if (!ok) Toast.makeText(ctx, UiText.voiceProfileDeleteFailed, Toast.LENGTH_LONG).show()
+                        else rev++
+                    }
+                }) { Text(UiStrings.s099, color = Coral) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscardProfiles = false }) { Text(UiStrings.s029) }
             },
             containerColor = Surface1
         )

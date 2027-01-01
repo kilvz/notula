@@ -162,7 +162,7 @@ If Notula helps you — following conversations, calls, classes, or videos throu
 - ML Kit offline is the default; Google/Automatic only after the user explicitly selects it. Upgrading from an older version resets saved legacy translation and speaker-matching choices once to ML Kit/off; users can opt back in deliberately and those new choices persist.
 - App-audio filtering uses Android UIDs, with no Accessibility service. An empty selection blocks capture; packages sharing a UID are captured together.
 - Custom servers require HTTPS; API keys and speaker embeddings are encrypted with Android Keystore. Imported custom model files are user-trusted and are not catalog-verified.
-- History uses transactional SQLite checkpoints; legacy JSON is imported atomically and malformed legacy files are preserved without blocking new saves. Active sessions are read-only until final save.
+- History uses transactional SQLite checkpoints; legacy JSON is imported atomically and malformed legacy files are preserved without blocking new saves. Active sessions are read-only until final save. Explicit delete-all records its discard decision transactionally with the SQLite delete and reports partial legacy-file cleanup honestly.
 - Cloud backup is disabled and backup/transfer exclusion rules are declared; some OEM phone-to-phone migration tools may still copy app data.
 - Play builds use private model storage and omit broad storage/package permissions. GitHub builds keep optional public model storage.
 - Test and release checklist: [hardening-validation.md](docs/hardening-validation.md).

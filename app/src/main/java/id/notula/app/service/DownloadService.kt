@@ -69,6 +69,7 @@ class DownloadService : Service() {
     private var job: Job? = null
     private var kind = KIND_WHISPER
     private var modelId = ""
+    private var generation = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -80,28 +81,33 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL) {
-            ModelManager.cancel()
-            QwenManager.cancel()
+            generation++
+            if (kind == KIND_QWEN) QwenManager.cancel() else ModelManager.cancel()
             stopDownloadUi()
             return START_NOT_STICKY
         }
-        if (job?.isActive == true) return START_REDELIVER_INTENT
+        if (job?.isActive == true) return START_NOT_STICKY
         kind = intent?.getStringExtra(EXTRA_KIND) ?: KIND_WHISPER
         modelId = intent?.getStringExtra(EXTRA_ID) ?: ""
+        val myGeneration = ++generation
+        val myStartId = startId
+        val myKind = kind
+        val myModelId = modelId
 
         startForegroundCompat(buildNotification(0f, UiText.preparingDownload, true))
 
         job = scope.launch {
             val ticker = launch {
                 while (isActive) {
+                    if (myGeneration != generation) break
                     val q = QwenManager.progress.value
                     val m = ModelManager.progress.value
-                    val fraction = if (kind == KIND_QWEN) q.fraction else m.fraction
-                    val downloaded = if (kind == KIND_QWEN) q.downloaded else m.downloaded
-                    val total = if (kind == KIND_QWEN) q.total else m.total
-                    val current = if (kind == KIND_QWEN) q.currentFile else ""
+                    val fraction = if (myKind == KIND_QWEN) q.fraction else m.fraction
+                    val downloaded = if (myKind == KIND_QWEN) q.downloaded else m.downloaded
+                    val total = if (myKind == KIND_QWEN) q.total else m.total
+                    val current = if (myKind == KIND_QWEN) q.currentFile else ""
                     val label = if (current.isNotBlank()) current
-                    else if (kind == KIND_QWEN) "Qwen3-ASR" else modelId
+                    else if (myKind == KIND_QWEN) "Qwen3-ASR" else myModelId
                     val text = if (total > 0)
                         "${downloaded / 1024 / 1024} / ${total / 1024 / 1024} MB · $label"
                     else label
@@ -111,22 +117,26 @@ class DownloadService : Service() {
             }
 
             val ok = runCatching {
-                if (kind == KIND_QWEN) QwenManager.downloadNow(this@DownloadService)
-                else ModelManager.downloadNow(this@DownloadService, modelId)
+                if (myKind == KIND_QWEN) QwenManager.downloadNow(this@DownloadService)
+                else ModelManager.downloadNow(this@DownloadService, myModelId)
             }.getOrDefault(false)
 
             ticker.cancel()
+            if (myGeneration != generation) return@launch
             if (ok) {
                 updateNotification(1f, UiText.downloadDone, false, done = true)
-                delay(1800)
             } else {
-                val err = if (kind == KIND_QWEN) QwenManager.progress.value.error
+                val err = if (myKind == KIND_QWEN) QwenManager.progress.value.error
                 else ModelManager.progress.value.error
                 updateNotification(0f, err ?: UiText.downloadFailedTap, false, done = true)
-                delay(3000)
             }
+            // Work is finished; allow an immediate next download while the
+            // terminal notification is briefly visible.
+            job = null
+            delay(if (ok) 1800 else 3000)
+            if (myGeneration != generation) return@launch
             ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopSelfResult(myStartId)
         }
         return START_REDELIVER_INTENT
     }
@@ -138,11 +148,13 @@ class DownloadService : Service() {
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
         val reason = UiText.downloadTimedOut
+        generation++
         if (kind == KIND_QWEN) QwenManager.cancel(reason) else ModelManager.cancel(reason)
-        stopDownloadUi()
+        stopDownloadUi(incrementGeneration = false)
     }
 
-    private fun stopDownloadUi() {
+    private fun stopDownloadUi(incrementGeneration: Boolean = true) {
+        if (incrementGeneration) generation++
         job?.cancel()
         job = null
         runCatching {
@@ -219,6 +231,13 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
+        generation++
+        if (job?.isActive == true) {
+            if (kind == KIND_QWEN) QwenManager.cancel(UiText.downloadInterrupted)
+            else ModelManager.cancel(UiText.downloadInterrupted)
+            job?.cancel()
+        }
+        job = null
         scope.cancel()
         super.onDestroy()
     }

@@ -200,6 +200,7 @@ class CaptureService : Service() {
         }
 
         SessionBus.start(engineTitle(prefs), fallbackNote)
+        SessionBus.setHistorySessionId(sessionId)
 
         if (needsMic && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -741,10 +742,13 @@ class CaptureService : Service() {
         speech = recognizer
         android.util.Log.i("CaptureService", "AndroidSTT onDevice=$onDevice")
 
-        var langCode = id.notula.app.core.LangCodes.cloudCode(prefs.language)
-        var locale = if (langCode == null) Locale.getDefault() else Locale.forLanguageTag(langCode)
+        var currentLocale = id.notula.app.core.LangCodes.androidLocale(prefs.language) ?: Locale.getDefault()
         var retriedWithDefaultLocale = false
-        var recoverableFailures = 0
+        var consecutiveFailures = 0
+        var listeningStarted = false
+        var translationPending = false
+        var attemptToken = 0
+        var watchdog: Runnable? = null
 
         fun recognitionIntent(target: Locale) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -770,29 +774,52 @@ class CaptureService : Service() {
             scope.launch { shutdown(message) }
         }
 
-        fun listen() {
-            if (!running) return
-            runCatching { recognizer.startListening(recognitionIntent(locale)) }
+        fun armWatchdog(delayMs: Long = 20_000L) {
+            watchdog?.let { handler.removeCallbacks(it) }
+            val token = attemptToken
+            val task = Runnable {
+                if (running && token == attemptToken && (listeningStarted || translationPending)) {
+                    failAndStop(UiText.androidSpeechTimeout)
+                }
+            }
+            watchdog = task
+            handler.postDelayed(task, delayMs)
         }
 
-        @android.annotation.TargetApi(Build.VERSION_CODES.TIRAMISU)
-        fun statusFor(tag: String, support: android.speech.RecognitionSupport): id.notula.app.core.AndroidSpeechSupport.Status =
-            id.notula.app.core.AndroidSpeechSupport.classify(
-                tag,
-                support.installedOnDeviceLanguages.toList(),
-                support.pendingOnDeviceLanguages.toList(),
-                support.supportedOnDeviceLanguages.toList()
-            )
+        var listenRef: (() -> Unit)? = null
+        fun scheduleListen(delayMs: Long = 350L) {
+            if (!running) return
+            watchdog?.let { handler.removeCallbacks(it) }
+            handler.postDelayed({ listenRef?.invoke() }, delayMs)
+        }
 
-        // API 33+ can distinguish installed/download-needed/unsupported before
-        // recording starts; older APIs rely on the bounded runtime errors below.
-        if (Build.VERSION.SDK_INT >= 33) {
-            val intent = recognitionIntent(locale)
-            val support = withTimeoutOrNull(4_000) {
+        fun listen() {
+            if (!running) return
+            listeningStarted = false
+            attemptToken++
+            val started = runCatching { recognizer.startListening(recognitionIntent(currentLocale)) }.isSuccess
+            if (!started) {
+                consecutiveFailures++
+                if (consecutiveFailures >= 5) {
+                    failAndStop(UiText.androidSpeechTimeout)
+                } else {
+                    SessionBus.status(UiText.androidSpeechTimeout)
+                    scheduleListen(800L)
+                }
+                return
+            }
+            listeningStarted = true
+            armWatchdog()
+        }
+        listenRef = { listen() }
+
+        suspend fun querySupport(target: Locale): android.speech.RecognitionSupport? {
+            if (Build.VERSION.SDK_INT < 33) return null
+            return withTimeoutOrNull(4_000) {
                 kotlinx.coroutines.suspendCancellableCoroutine<android.speech.RecognitionSupport?> { cont ->
                     runCatching {
                         recognizer.checkRecognitionSupport(
-                            intent,
+                            recognitionIntent(target),
                             androidx.core.content.ContextCompat.getMainExecutor(this@CaptureService),
                             object : android.speech.RecognitionSupportCallback {
                                 override fun onError(error: Int) {
@@ -807,24 +834,56 @@ class CaptureService : Service() {
                     }.onFailure { if (cont.isActive) cont.resume(null) }
                 }
             }
+        }
+
+        @androidx.annotation.RequiresApi(Build.VERSION_CODES.TIRAMISU)
+        fun statusFor(target: Locale, support: android.speech.RecognitionSupport): id.notula.app.core.AndroidSpeechSupport.Status =
+            id.notula.app.core.AndroidSpeechSupport.classify(
+                target.toLanguageTag(),
+                support.installedOnDeviceLanguages.toList(),
+                support.pendingOnDeviceLanguages.toList(),
+                support.supportedOnDeviceLanguages.toList()
+            )
+
+        // API 33+ can distinguish installed/download-needed/unsupported before
+        // recording starts; older APIs rely on the bounded runtime errors below.
+        if (Build.VERSION.SDK_INT >= 33) {
+            val support = querySupport(currentLocale)
+            if (!running) {
+                finalResult.complete(Unit)
+                return@withContext
+            }
             if (support != null) {
-                var status = statusFor(locale.toLanguageTag(), support)
+                var status = statusFor(currentLocale, support)
                 if (status == id.notula.app.core.AndroidSpeechSupport.Status.UNSUPPORTED) {
                     val defaultLocale = Locale.getDefault()
-                    if (defaultLocale.toLanguageTag() != locale.toLanguageTag() &&
-                        statusFor(defaultLocale.toLanguageTag(), support) !=
-                        id.notula.app.core.AndroidSpeechSupport.Status.UNSUPPORTED
+                    if (!retriedWithDefaultLocale &&
+                        defaultLocale.toLanguageTag() != currentLocale.toLanguageTag()
                     ) {
-                        retriedWithDefaultLocale = true
-                        locale = defaultLocale
-                        SessionBus.status(UiText.langUnsupportedFallback)
-                        status = statusFor(locale.toLanguageTag(), support)
+                        val defaultSupport = querySupport(defaultLocale)
+                        if (!running) {
+                            finalResult.complete(Unit)
+                            return@withContext
+                        }
+                        val defaultStatus = defaultSupport?.let { statusFor(defaultLocale, it) }
+                            ?: id.notula.app.core.AndroidSpeechSupport.Status.UNKNOWN
+                        if (defaultStatus != id.notula.app.core.AndroidSpeechSupport.Status.UNSUPPORTED) {
+                            retriedWithDefaultLocale = true
+                            currentLocale = defaultLocale
+                            SessionBus.status(UiText.langUnsupportedFallback)
+                            status = defaultStatus
+                        }
                     }
                 }
                 when (status) {
                     id.notula.app.core.AndroidSpeechSupport.Status.NEEDS_DOWNLOAD -> {
-                        runCatching { recognizer.triggerModelDownload(recognitionIntent(locale)) }
-                        failAndStop(UiText.androidLanguageDownloadStarted)
+                        val started = runCatching {
+                            recognizer.triggerModelDownload(recognitionIntent(currentLocale))
+                        }.isSuccess
+                        failAndStop(
+                            if (started) UiText.androidLanguageDownloadStarted
+                            else UiText.androidLanguageUnavailable
+                        )
                         return@withContext
                     }
                     id.notula.app.core.AndroidSpeechSupport.Status.UNSUPPORTED -> {
@@ -835,12 +894,17 @@ class CaptureService : Service() {
                 }
             }
         }
+        if (!running) {
+            finalResult.complete(Unit)
+            return@withContext
+        }
 
         recognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: android.os.Bundle?) {
                 if (!running) return
-                recoverableFailures = 0
+                listeningStarted = true
                 SessionBus.running(UiStrings.s169)
+                armWatchdog()
             }
 
             override fun onRmsChanged(rmsdB: Float) {
@@ -856,39 +920,49 @@ class CaptureService : Service() {
             }
 
             override fun onError(error: Int) {
-                if (!running) { finalResult.complete(Unit); return }
-                when (error) {
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                        val msg = UiText.micDenied
-                        SessionBus.fail(msg)
-                        scope.launch { shutdown(msg) }
+                if (!running || !acceptResults) { finalResult.complete(Unit); return }
+                watchdog?.let { handler.removeCallbacks(it) }
+                listeningStarted = false
+                fun transientFailure(message: String, delayMs: Long) {
+                    consecutiveFailures++
+                    if (consecutiveFailures >= 5) {
+                        failAndStop(message)
                         return
                     }
-                    SpeechRecognizer.ERROR_CLIENT ->
-                        SessionBus.status(UiText.recognizerLost)
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
-                        SessionBus.status(UiText.networkProblem)
-                        if (onDevice) {
-                            handler.postDelayed({ listen() }, 1000)
-                            return
-                        }
+                    SessionBus.status(message)
+                    scheduleListen(delayMs)
+                }
+                when (error) {
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                        failAndStop(UiText.micDenied)
+                        return
                     }
-                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
                         SessionBus.running(UiStrings.s169)
+                        scheduleListen(450L)
+                        return
+                    }
+                    SpeechRecognizer.ERROR_CLIENT -> {
+                        transientFailure(UiText.recognizerLost, 600L)
+                        return
+                    }
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
+                        transientFailure(UiText.networkProblem, 1000L)
+                        return
+                    }
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
-                        SessionBus.status(UiText.busyWaiting)
-                        handler.postDelayed({ listen() }, 1200)
+                        transientFailure(UiText.busyWaiting, 1000L)
                         return
                     }
                     SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> {
                         val defaultLocale = Locale.getDefault()
                         if (!retriedWithDefaultLocale &&
-                            defaultLocale.toLanguageTag() != locale.toLanguageTag()
+                            defaultLocale.toLanguageTag() != currentLocale.toLanguageTag()
                         ) {
                             retriedWithDefaultLocale = true
-                            locale = defaultLocale
+                            currentLocale = defaultLocale
                             SessionBus.status(UiText.langUnsupportedFallback)
-                            handler.postDelayed({ listen() }, 600)
+                            scheduleListen(600L)
                         } else {
                             failAndStop(UiText.androidLanguageUnsupported)
                         }
@@ -896,7 +970,7 @@ class CaptureService : Service() {
                     }
                     SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
                         val started = Build.VERSION.SDK_INT >= 33 && runCatching {
-                            recognizer.triggerModelDownload(recognitionIntent(locale))
+                            recognizer.triggerModelDownload(recognitionIntent(currentLocale))
                         }.isSuccess
                         failAndStop(
                             if (started) UiText.androidLanguageDownloadStarted
@@ -905,28 +979,43 @@ class CaptureService : Service() {
                         return
                     }
                     else -> {
-                        recoverableFailures++
-                        if (recoverableFailures >= 5) {
-                            failAndStop(UiText.recognizeFailed(error))
-                            return
-                        }
-                        SessionBus.status(UiText.recognizeFailed(error))
+                        transientFailure(UiText.recognizeFailed(error), 1000L)
+                        return
                     }
                 }
-                handler.postDelayed({ listen() }, 450)
             }
 
             override fun onResults(results: android.os.Bundle?) {
-                if (!acceptResults) return
-                recoverableFailures = 0
+                if (!acceptResults || !running) {
+                    finalResult.complete(Unit)
+                    return
+                }
+                watchdog?.let { handler.removeCallbacks(it) }
+                listeningStarted = false
+                attemptToken++
+                consecutiveFailures = 0
                 val text = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty()
-                if (text.isNotBlank()) {
-                    SessionBus.addLine(text, SourceApp("", UiText.microphone), "Android on-device", audioOffsetMs = utteranceOffset)
-                }
                 SessionBus.setInterim("")
-                if (running) handler.postDelayed({ listen() }, 250) else finalResult.complete(Unit)
+                translationPending = true
+                scope.launch {
+                    val out = if (text.isNotBlank()) {
+                        withTimeoutOrNull(10_000) {
+                            runCatching { Translator.process(text, prefs) }.getOrNull()
+                        } ?: text
+                    } else ""
+                    if (acceptResults && running && out.isNotBlank()) {
+                        SessionBus.addLine(
+                            out, SourceApp("", UiText.microphone), "Android on-device",
+                            audioOffsetMs = utteranceOffset
+                        )
+                    }
+                    withContext(Dispatchers.Main) {
+                        translationPending = false
+                        if (running) scheduleListen(250L) else finalResult.complete(Unit)
+                    }
+                }
             }
 
             override fun onPartialResults(partialResults: android.os.Bundle?) {
@@ -935,6 +1024,7 @@ class CaptureService : Service() {
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty()
                 SessionBus.setInterim(text)
+                armWatchdog()
             }
 
             override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
@@ -946,8 +1036,10 @@ class CaptureService : Service() {
         while (running) delay(100)
         handler.removeCallbacksAndMessages(null)
         runCatching { recognizer.stopListening() }
-        if (withTimeoutOrNull(3_000) { finalResult.await() } == null && acceptResults) {
-            SessionBus.fail(if (UiStrings.isEnglish) "Final Android speech result timed out" else "Hasil ucapan terakhir habis waktu")
+        if (acceptResults && (listeningStarted || translationPending)) {
+            if (withTimeoutOrNull(3_000) { finalResult.await() } == null) {
+                SessionBus.fail(if (UiStrings.isEnglish) "Final Android speech result timed out" else "Hasil ucapan terakhir habis waktu")
+            }
         }
     }
 

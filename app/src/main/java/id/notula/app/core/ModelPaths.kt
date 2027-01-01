@@ -2,7 +2,14 @@ package id.notula.app.core
 
 import android.content.Context
 import android.os.Environment
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Lokasi penyimpanan model.
@@ -18,6 +25,7 @@ import java.io.File
 object ModelPaths {
 
     private const val PUBLIC_DIR = "Notula/models"
+    private val migrationLock = Mutex()
 
     fun publicRoot(): File = File(Environment.getExternalStorageDirectory(), PUBLIC_DIR)
 
@@ -57,24 +65,61 @@ object ModelPaths {
 
     /**
      * Salin model dari penyimpanan internal ke folder publik (satu kali, saat
-     * pengguna memberi izin). Berjalan di IO; berkas yang sudah ada dilewati.
+     * pengguna memberi izin). Skips live `.part`/temp files, copies each file to
+     * a temporary sibling, verifies length, then atomically renames. Aborts if
+     * a transcription session starts during the copy.
      */
-    fun migrateToPublic(context: Context) {
-        if (!isPublicActive()) return
+    suspend fun migrateToPublic(context: Context) = migrationLock.withLock {
+        if (!isPublicActive() || SessionGuard.isBusy()) return@withLock
         val src = internalRoot(context)
-        if (!src.exists()) return
+        if (!src.exists()) return@withLock
         val dst = publicRoot()
-        runCatching {
-            src.walkTopDown().forEach { file ->
-                if (file.isFile) {
-                    val rel = file.relativeTo(src).path
-                    val out = File(dst, rel)
-                    if (!out.exists() || out.length() != file.length()) {
-                        out.parentFile?.mkdirs()
-                        file.copyTo(out, overwrite = true)
+        withContext(Dispatchers.IO) {
+            val files = src.walkTopDown().filter { it.isFile }.toList()
+            val verifiedMarker = File(src, ".verified")
+            for (file in files) {
+                if (SessionGuard.isBusy()) return@withContext
+                val rel = file.relativeTo(src).path
+                val name = file.name
+                if (name == ".verified" || name.endsWith(".part") || name.endsWith(".tmp") ||
+                    name.contains(".migrating")
+                ) continue
+                val out = File(dst, rel)
+                if (out.isFile && out.length() == file.length()) continue
+                out.parentFile?.mkdirs()
+                val tmp = File(out.absolutePath + ".migrating-${System.nanoTime()}")
+                try {
+                    file.inputStream().use { input ->
+                        tmp.outputStream().use { output -> input.copyTo(output) }
                     }
+                    if (tmp.length() != file.length()) {
+                        tmp.delete()
+                        continue
+                    }
+                    atomicMove(tmp, out)
+                } catch (_: Throwable) {
+                    tmp.delete()
                 }
             }
+            if (!SessionGuard.isBusy() && verifiedMarker.isFile) {
+                val out = File(dst, ".verified")
+                val tmp = File(out.absolutePath + ".migrating-${System.nanoTime()}")
+                runCatching {
+                    verifiedMarker.inputStream().use { input ->
+                        tmp.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    atomicMove(tmp, out)
+                }.onFailure { tmp.delete() }
+            }
+        }
+    }
+
+    private fun atomicMove(source: File, target: File) {
+        try {
+            Files.move(source.toPath(), target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
     }
 }

@@ -81,14 +81,18 @@ import id.notula.app.ui.theme.TextMid
 import id.notula.app.ui.theme.Violet
 import id.notula.app.ui.theme.VioletSoft
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import java.io.File
 import id.notula.app.core.UiStrings
 
 private const val TAB_LIVE = 0
 private const val TAB_HISTORY = 1
 private const val TAB_SETTINGS = 2
+private const val MAX_CUSTOM_MODEL_BYTES = 2_000_000_000L
+private const val GGML_FILE_MAGIC = 0x67676d6c
 
 @Composable
 fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
@@ -163,6 +167,7 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
         when (History.store.legacyIssue.value) {
             id.notula.app.core.SessionStore.LegacyIssue.MALFORMED -> toast(UiText.legacyHistoryMalformed)
             id.notula.app.core.SessionStore.LegacyIssue.CLEANUP_FAILED -> toast(UiText.legacyHistoryCleanup)
+            id.notula.app.core.SessionStore.LegacyIssue.CLEANUP_FAILED_DISCARDED -> toast(UiText.legacyHistoryCleanupDiscarded)
             null -> Unit
         }
         if (prefs.onboardingDone && !id.notula.app.BuildConfig.PLAY_BUILD) {
@@ -384,19 +389,68 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
+            var error: String? = null
             val ok = withContext(Dispatchers.IO) {
-                runCatching {
-                    val dir = File(ctx.filesDir, "models").apply { mkdirs() }
-                    val target = File(dir, "custom-${System.currentTimeMillis()}.bin")
-                    ctx.contentResolver.openInputStream(uri)?.use { input ->
-                        target.outputStream().use { out -> input.copyTo(out) }
+                val dir = File(ctx.filesDir, "models").apply { mkdirs() }
+                val stamp = System.currentTimeMillis()
+                val target = File(dir, "custom-$stamp.bin")
+                val temp = File(dir, "custom-$stamp.tmp")
+                try {
+                    val input = ctx.contentResolver.openInputStream(uri)
+                        ?: error(UiText.customModelInvalid)
+                    input.use { source ->
+                        temp.outputStream().use { out ->
+                            val buf = ByteArray(1 shl 20)
+                            var total = 0L
+                            while (true) {
+                                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                val read = source.read(buf)
+                                if (read < 0) break
+                                total += read
+                                if (total > MAX_CUSTOM_MODEL_BYTES) error(UiText.customModelTooLarge)
+                                out.write(buf, 0, read)
+                            }
+                        }
                     }
-                    if (target.length() < 1_000_000) error(UiStrings.s045)
-                    History.prefs.update { it.copy(customModelPath = target.absolutePath, localModelId = "custom", autoModel = false, engine = Engine.LOCAL) }
+                    if (temp.length() <= 5_000_000L) error(UiText.customModelTooSmall)
+                    val magic = temp.inputStream().use { input ->
+                        val bytes = ByteArray(4)
+                        if (input.read(bytes) != 4) null
+                        else (bytes[0].toInt() and 0xFF) or
+                            ((bytes[1].toInt() and 0xFF) shl 8) or
+                            ((bytes[2].toInt() and 0xFF) shl 16) or
+                            ((bytes[3].toInt() and 0xFF) shl 24)
+                    }
+                    if (magic != GGML_FILE_MAGIC) error(UiText.customModelInvalid)
+                    try {
+                        java.nio.file.Files.move(
+                            temp.toPath(), target.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE
+                        )
+                    } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                        java.nio.file.Files.move(
+                            temp.toPath(), target.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                        )
+                    }
+                    History.prefs.update {
+                        it.copy(
+                            customModelPath = target.absolutePath,
+                            localModelId = "custom",
+                            autoModel = false,
+                            engine = Engine.LOCAL
+                        )
+                    }
                     true
-                }.getOrElse { false }
+                } catch (t: Throwable) {
+                    temp.delete()
+                    error = (t as? kotlinx.coroutines.CancellationException)?.let { throw it }
+                        ?: t.message ?: UiText.customModelInvalid
+                    false
+                }
             }
-            toast(if (ok) UiStrings.s195 else UiStrings.s087)
+            toast(if (ok) UiStrings.s195 else error ?: UiStrings.s087)
         }
     }
 

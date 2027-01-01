@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import id.notula.app.core.KeystoreCrypto
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -33,19 +36,87 @@ data class VoiceProfile(
  * Dipakai untuk mencocokkan segmen baru dan untuk "belajar" saat pengguna
  * mengganti nama pembicara pada transkrip.
  */
-class VoiceStore(private val context: Context) {
+class VoiceStore(
+    private val context: Context,
+    private val file: File = File(context.filesDir, "voice_profiles.json"),
+    private val sealText: (String) -> String = { KeystoreCrypto.seal(it) },
+    private val writeAtomic: (android.util.AtomicFile, ByteArray) -> Boolean = defaultWrite
+) {
+    enum class Issue { LEGACY_MIGRATION_FAILED, DECRYPT_FAILED, WRITE_FAILED }
+    data class SaveOutcome(val profile: VoiceProfile?, val failed: Boolean)
 
-    private val file = File(context.filesDir, "voice_profiles.json")
     private val atomic = android.util.AtomicFile(file)
+    private val lock = Mutex()
 
     private val _profiles = MutableStateFlow<List<VoiceProfile>>(emptyList())
     val profiles: StateFlow<List<VoiceProfile>> = _profiles.asStateFlow()
+    private val _issue = MutableStateFlow<Issue?>(null)
+    val issue: StateFlow<Issue?> = _issue.asStateFlow()
 
     suspend fun load() = withContext(Dispatchers.IO) {
-        if (!file.exists()) return@withContext
-        runCatching {
-            val stored = atomic.readFully().toString(Charsets.UTF_8)
-            val arr = JSONArray(if (stored.startsWith("enc:v1:")) id.notula.app.core.KeystoreCrypto.unseal(stored) else stored)
+        lock.withLock { loadLocked() }
+    }
+
+    private fun loadLocked() {
+        if (!file.exists()) {
+            _issue.value = null
+            return
+        }
+        val stored = runCatching { atomic.readFully().toString(Charsets.UTF_8) }.getOrNull()
+        if (stored == null) {
+            _issue.value = Issue.DECRYPT_FAILED
+            return
+        }
+        val decoded = decodeStored(stored)
+        if (decoded == null) {
+            _issue.value = Issue.DECRYPT_FAILED
+            return
+        }
+        val (list, encrypted) = decoded
+        if (encrypted) {
+            _profiles.value = list
+            _issue.value = null
+            return
+        }
+        // Persist an encrypted snapshot first; only then accept the migration.
+        if (persistSnapshotLocked(list)) {
+            _profiles.value = list
+            _issue.value = null
+        } else {
+            _profiles.value = list
+            _issue.value = Issue.LEGACY_MIGRATION_FAILED
+        }
+    }
+
+    /** Retry loading/encrypting retained profiles after a key/storage failure. */
+    suspend fun retryRecovery(): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            loadLocked()
+            _issue.value == null
+        }
+    }
+
+    /** Explicitly delete stored voice-profile data (used for unrecoverable files). */
+    suspend fun discardStoredProfiles(): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            runCatching { atomic.delete() }
+            if (file.exists()) {
+                _issue.value = Issue.WRITE_FAILED
+                false
+            } else {
+                _profiles.value = emptyList()
+                ClusterNames.clear()
+                _issue.value = null
+                true
+            }
+        }
+    }
+
+    private fun decodeStored(stored: String): Pair<List<VoiceProfile>, Boolean>? {
+        return try {
+            val encrypted = stored.startsWith("enc:v1:")
+            val json = if (encrypted) KeystoreCrypto.unseal(stored) else stored
+            val arr = JSONArray(json)
             val list = ArrayList<VoiceProfile>(arr.length())
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
@@ -59,8 +130,10 @@ class VoiceStore(private val context: Context) {
                     emb = emb
                 )
             }
-            _profiles.value = list
-            if (!stored.startsWith("enc:v1:")) persist()
+            list to encrypted
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            null
         }
     }
 
@@ -75,7 +148,6 @@ class VoiceStore(private val context: Context) {
             .map { it to cosine(emb, it.emb) }
             .filter { (profile, _) ->
                 val pg = profile.gender.uppercase()
-                // jangan cocokkan profil pria dengan suara yang jelas wanita (dan sebaliknya)
                 g == null || pg !in listOf("M", "W") || pg == g
             }
             .filter { it.second >= threshold }
@@ -90,20 +162,27 @@ class VoiceStore(private val context: Context) {
     fun byName(name: String): VoiceProfile? =
         _profiles.value.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
 
-    /**
-     * Tambahkan sampel ke profil dengan nama tersebut (atau buat baru).
-     * Embedding dirata-rata lalu dinormalisasi agar makin lama makin stabil.
-     * @return profil hasil.
-     */
     suspend fun enroll(
         name: String,
         gender: String,
         emb: FloatArray
     ): VoiceProfile? = withContext(Dispatchers.IO) {
+        lock.withLock {
+            enrollLocked(name, gender, emb, existingProfile = null).profile
+        }
+    }
+
+    private fun enrollLocked(
+        name: String,
+        gender: String,
+        emb: FloatArray,
+        existingProfile: VoiceProfile?
+    ): SaveOutcome {
         val clean = name.trim().take(40)
-        if (clean.isBlank() || emb.isEmpty()) return@withContext null
+        if (clean.isBlank() || emb.isEmpty()) return SaveOutcome(null, false)
+        val list = _profiles.value
+        val existing = existingProfile ?: list.firstOrNull { it.name.equals(clean, ignoreCase = true) }
         val g = gender.take(1).uppercase().let { if (it in listOf("W", "M")) it else "?" }
-        val existing = byName(clean)
         val updated = if (existing != null && emb.size == existing.emb.size) {
             val n = (existing.samples + 1).coerceAtMost(12)
             val merged = FloatArray(existing.emb.size)
@@ -118,7 +197,6 @@ class VoiceStore(private val context: Context) {
                 emb = normalize(merged)
             )
         } else if (existing != null) {
-            // dimensi embedding berubah (model diganti): mulai centroid baru, jangan crash
             existing.copy(
                 name = clean,
                 gender = if (g != "?") g else existing.gender,
@@ -134,39 +212,40 @@ class VoiceStore(private val context: Context) {
                 emb = normalize(emb.copyOf())
             )
         }
-        val list = _profiles.value.filterNot { it.id == updated.id } + updated
-        _profiles.value = list
-        persist()
-        updated
+        val newList = list.filterNot { it.id == updated.id } + updated
+        if (!persistSnapshotLocked(newList)) {
+            _issue.value = Issue.WRITE_FAILED
+            return SaveOutcome(null, true)
+        }
+        if (_issue.value == Issue.WRITE_FAILED) _issue.value = null
+        _profiles.value = newList
+        return SaveOutcome(updated, false)
     }
 
-    /**
-     * Simpan nama dari transkrip: perbarui profil yang sudah dikenali (id),
-     * atau daftarkan sampel baru. Menghindari profil ganda saat mengganti nama.
-     */
-    suspend fun save(
+    /** Explicitly distinguishes failed persistence from a no-profile result. */
+    suspend fun saveOutcome(
         profileId: String?,
         name: String,
         gender: String,
         emb: FloatArray?
-    ): VoiceProfile? {
-        val clean = name.trim().take(40)
-        if (clean.isBlank()) return null
-        val existing = profileId?.let { id -> _profiles.value.firstOrNull { it.id == id } }
-        val nameOwner = byName(clean)
-        if (existing != null && nameOwner != null && nameOwner.id != existing.id) {
-            // Nama yang dipilih sudah dipakai profil LAIN: gabungkan sampel ini ke
-            // profil pemilik nama, jangan buat profil duplikat dan jangan ubah profil lama.
-            return emb?.let { enroll(clean, gender, it) } ?: nameOwner
-        }
-        if (existing != null) {
-            return withContext(Dispatchers.IO) {
+    ): SaveOutcome = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val clean = name.trim().take(40)
+            if (clean.isBlank()) return@withLock SaveOutcome(null, false)
+            val list = _profiles.value
+            val existing = profileId?.let { id -> list.firstOrNull { it.id == id } }
+            val nameOwner = list.firstOrNull { it.name.equals(clean, ignoreCase = true) }
+            if (existing != null && nameOwner != null && nameOwner.id != existing.id) {
+                if (emb != null) return@withLock enrollLocked(clean, gender, emb, existingProfile = null)
+                return@withLock SaveOutcome(nameOwner, false)
+            }
+            if (existing != null) {
                 val sameDim = emb != null && emb.size == existing.emb.size
                 val merged = when {
                     sameDim -> {
                         val w = existing.samples.coerceAtMost(12).toFloat()
                         val avg = FloatArray(existing.emb.size) { i ->
-                            (existing.emb[i] * w + emb[i]) / (w + 1f)
+                            (existing.emb[i] * w + emb!![i]) / (w + 1f)
                         }
                         normalize(avg)
                     }
@@ -184,61 +263,99 @@ class VoiceStore(private val context: Context) {
                     },
                     emb = merged
                 )
-                _profiles.value = _profiles.value.map { if (it.id == updated.id) updated else it }
-                persist()
-                updated
+                val newList = list.map { if (it.id == updated.id) updated else it }
+                if (!persistSnapshotLocked(newList)) {
+                    _issue.value = Issue.WRITE_FAILED
+                    return@withLock SaveOutcome(null, true)
+                }
+                if (_issue.value == Issue.WRITE_FAILED) _issue.value = null
+                _profiles.value = newList
+                return@withLock SaveOutcome(updated, false)
             }
+            if (emb != null) enrollLocked(clean, gender, emb, existingProfile = null)
+            else SaveOutcome(null, false)
         }
-        return emb?.let { enroll(clean, gender, it) }
-            ?: withContext(Dispatchers.IO) {
-                // tanpa sampel: cukup buat profil nama (tidak bisa dicocokkan)
-                enroll(clean, gender, FloatArray(0))
-            }
     }
 
-    suspend fun rename(id: String, name: String) = withContext(Dispatchers.IO) {
-        val clean = name.trim().take(40)
-        if (clean.isBlank()) return@withContext
-        val source = _profiles.value.firstOrNull { it.id == id } ?: return@withContext
-        val target = byName(clean)
-        if (target != null && target.id != id) {
-            // gabungkan centroid sumber ke profil pemilik nama, lalu hapus sumber
-            val mergedEmb = if (target.emb.size == source.emb.size) {
-                val wT = target.samples.coerceAtMost(12).toFloat()
-                val wS = source.samples.coerceAtMost(12).toFloat()
-                normalize(FloatArray(target.emb.size) { i ->
-                    (target.emb[i] * wT + source.emb[i] * wS) / (wT + wS)
-                })
-            } else target.emb
-            val merged = target.copy(
-                gender = if (target.gender == "?" && source.gender != "?") source.gender else target.gender,
-                samples = (target.samples + source.samples).coerceAtMost(12),
-                emb = mergedEmb
-            )
-            _profiles.value = _profiles.value.filterNot { it.id == id }
-                .map { if (it.id == merged.id) merged else it }
+    suspend fun save(
+        profileId: String?,
+        name: String,
+        gender: String,
+        emb: FloatArray?
+    ): VoiceProfile? = saveOutcome(profileId, name, gender, emb).profile
+
+    suspend fun rename(id: String, name: String): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val clean = name.trim().take(40)
+            if (clean.isBlank()) return@withLock false
+            val list = _profiles.value
+            val source = list.firstOrNull { it.id == id } ?: return@withLock false
+            val target = list.firstOrNull { it.name.equals(clean, ignoreCase = true) }
+            var removedId: String? = null
+            val newList: List<VoiceProfile> = if (target != null && target.id != id) {
+                val mergedEmb = if (target.emb.size == source.emb.size) {
+                    val wT = target.samples.coerceAtMost(12).toFloat()
+                    val wS = source.samples.coerceAtMost(12).toFloat()
+                    normalize(FloatArray(target.emb.size) { i ->
+                        (target.emb[i] * wT + source.emb[i] * wS) / (wT + wS)
+                    })
+                } else target.emb
+                val merged = target.copy(
+                    gender = if (target.gender == "?" && source.gender != "?") source.gender else target.gender,
+                    samples = (target.samples + source.samples).coerceAtMost(12),
+                    emb = mergedEmb
+                )
+                removedId = id
+                list.filterNot { it.id == id }.map { if (it.id == merged.id) merged else it }
+            } else {
+                list.map { if (it.id == id) it.copy(name = clean) else it }
+            }
+            if (!persistSnapshotLocked(newList)) {
+                _issue.value = Issue.WRITE_FAILED
+                return@withLock false
+            }
+            if (_issue.value == Issue.WRITE_FAILED) _issue.value = null
+            _profiles.value = newList
+            removedId?.let { ClusterNames.remove(it) }
+            true
+        }
+    }
+
+    suspend fun delete(id: String): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val list = _profiles.value
+            if (list.none { it.id == id }) return@withLock true
+            val newList = list.filterNot { it.id == id }
+            if (!persistSnapshotLocked(newList)) {
+                _issue.value = Issue.WRITE_FAILED
+                return@withLock false
+            }
+            if (_issue.value == Issue.WRITE_FAILED) _issue.value = null
+            _profiles.value = newList
             ClusterNames.remove(id)
-        } else {
-            _profiles.value = _profiles.value.map { if (it.id == id) it.copy(name = clean) else it }
+            true
         }
-        persist()
     }
 
-    suspend fun delete(id: String) = withContext(Dispatchers.IO) {
-        _profiles.value = _profiles.value.filterNot { it.id == id }
-        ClusterNames.remove(id)
-        persist()
+    suspend fun clear(): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            runCatching { atomic.delete() }
+            if (file.exists()) {
+                _issue.value = Issue.WRITE_FAILED
+                false
+            } else {
+                _profiles.value = emptyList()
+                ClusterNames.clear()
+                _issue.value = null
+                true
+            }
+        }
     }
 
-    suspend fun clear() = withContext(Dispatchers.IO) {
-        _profiles.value = emptyList()
-        atomic.delete()
-    }
-
-    private fun persist() {
-        runCatching {
+    private fun persistSnapshotLocked(list: List<VoiceProfile>): Boolean {
+        return try {
             val arr = JSONArray()
-            _profiles.value.forEach { p ->
+            list.forEach { p ->
                 arr.put(
                     JSONObject()
                         .put("id", p.id)
@@ -248,19 +365,31 @@ class VoiceStore(private val context: Context) {
                         .put("emb", encodeEmb(p.emb))
                 )
             }
-            val encrypted = id.notula.app.core.KeystoreCrypto.seal(arr.toString())
-            val stream = atomic.startWrite()
-            try {
-                stream.write(encrypted.toByteArray(Charsets.UTF_8))
-                atomic.finishWrite(stream)
-            } catch (e: Throwable) {
-                atomic.failWrite(stream)
-                throw e
-            }
+            val encrypted = sealText(arr.toString())
+            check(encrypted.startsWith("enc:v1:")) { "Encrypted profile snapshot required" }
+            writeAtomic(atomic, encrypted.toByteArray(Charsets.UTF_8))
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            false
         }
     }
 
     companion object {
+        private val defaultWrite: (android.util.AtomicFile, ByteArray) -> Boolean = { file, bytes ->
+            try {
+                val stream = file.startWrite()
+                try {
+                    stream.write(bytes)
+                    file.finishWrite(stream)
+                    true
+                } catch (t: Throwable) {
+                    file.failWrite(stream)
+                    false
+                }
+            } catch (t: Throwable) {
+                false
+            }
+        }
         const val MATCH_THRESHOLD = 0.55f
         private const val SAME_LINE_THRESHOLD = 0.48f
 

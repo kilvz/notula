@@ -1,5 +1,7 @@
 package id.notula.app.core
 
+import java.util.Locale
+
 /**
  * Normalisasi pilihan bahasa aplikasi ke format yang diminta masing-masing
  * mesin:
@@ -89,5 +91,21 @@ object LangCodes {
             "jv", "su" -> null
             else -> c
         }
+    }
+
+    /** BCP-47 locale for Android SpeechRecognizer, including Javanese/Sundanese. */
+    fun androidLocale(raw: String?): Locale? {
+        val c = whisperCode(raw) ?: return null
+        val tag = when (c) {
+            "id" -> "id-ID"
+            "en" -> "en-US"
+            "ms" -> "ms-MY"
+            "fil" -> "fil-PH"
+            "jv" -> "jv-ID"
+            "su" -> "su-ID"
+            "zh" -> "zh-CN"
+            else -> c
+        }
+        return Locale.forLanguageTag(tag)
     }
 }

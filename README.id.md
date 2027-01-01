@@ -173,7 +173,7 @@ Jika Notula membantu Anda — mengikuti percakapan, panggilan, kelas, atau video
 - ML Kit offline adalah default; Google/Otomatis hanya setelah pilihan pengguna. Saat upgrade dari versi lama, pilihan terjemahan dan pencocokan pembicara yang tersimpan direset sekali ke ML Kit/off; pengguna bisa memilih lagi secara sengaja dan pilihan baru itu bertahan.
 - Filter audio berdasarkan UID, tanpa layanan Aksesibilitas. Daftar kosong menghentikan capture aplikasi; paket yang berbagi UID terekam bersama.
 - Server kustom wajib HTTPS; API key dan embedding suara dienkripsi dengan Android Keystore. Berkas model kustom yang diimpor adalah tepercaya pengguna dan tidak diverifikasi katalog.
-- Riwayat disimpan secara transaksional dengan checkpoint SQLite; JSON lama diimpor secara atomik dan berkas lama yang rusak dipertahankan tanpa menghalangi penyimpanan baru. Sesi yang sedang aktif bersifat baca-saja sampai penyimpanan akhir.
+- Riwayat disimpan secara transaksional dengan checkpoint SQLite; JSON lama diimpor secara atomik dan berkas lama yang rusak dipertahankan tanpa menghalangi penyimpanan baru. Sesi yang sedang aktif bersifat baca-saja sampai penyimpanan akhir. Hapus semua riwayat mencatat keputusan discard dalam transaksi yang sama dengan penghapusan SQLite dan melaporkan kegagalan pembersihan berkas lama secara jujur.
 - Backup cloud dinonaktifkan dan aturan pengecualian backup/transfer dideklarasikan; sebagian alat migrasi OEM tetap mungkin menyalin data aplikasi.
 - Build Play menggunakan penyimpanan privat dan tidak meminta akses semua berkas/aplikasi. Build GitHub tetap menyediakan penyimpanan model publik opsional.
 - Checklist uji dan rilis: [hardening-validation.md](docs/hardening-validation.md).

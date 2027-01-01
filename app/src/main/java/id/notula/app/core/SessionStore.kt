@@ -25,7 +25,7 @@ class SessionStore(
     private val legacy: File = File(context.filesDir, "sessions.json"),
     private val deleteLegacy: (File) -> Boolean = { it.delete() }
 ) : java.io.Closeable {
-    enum class LegacyIssue { MALFORMED, CLEANUP_FAILED }
+    enum class LegacyIssue { MALFORMED, CLEANUP_FAILED, CLEANUP_FAILED_DISCARDED }
 
     private val mutex = Mutex()
     private val activeLock = Any()
@@ -181,18 +181,21 @@ class SessionStore(
                 return@withLock ClearResult(false, false, blockedByActiveSession = true)
             }
             val database = db.writableDatabase
-            database.delete("sessions", null, null)
+            // Delete rows and record the irreversible discard decision in one
+            // SQLite transaction. A crash can leave either both or neither, so
+            // a repaired legacy file can never resurrect deleted history.
+            database.transaction {
+                delete("sessions", null, null)
+                delete("metadata", "name=?", arrayOf(MARKER_IMPORTED))
+                execSQL("INSERT OR REPLACE INTO metadata(name) VALUES(?)", arrayOf(MARKER_DISCARDED))
+            }
             _sessions.value = emptyList()
             if (!legacy.exists()) {
                 _legacyIssue.value = null
                 return@withLock ClearResult(true, true)
             }
-            // Explicit deletion overrides recovery preservation. Record the
-            // discard decision before attempting deletion so a failed unlink
-            // cannot resurrect or import the file later even if repaired.
-            setMarker(database, MARKER_DISCARDED)
             val deleted = runCatching { deleteLegacy(legacy) }.getOrDefault(false) || !legacy.exists()
-            _legacyIssue.value = if (deleted) null else LegacyIssue.CLEANUP_FAILED
+            _legacyIssue.value = if (deleted) null else LegacyIssue.CLEANUP_FAILED_DISCARDED
             ClearResult(databaseCleared = true, legacyRemoved = deleted)
         }
     }
@@ -209,9 +212,12 @@ class SessionStore(
                 return@withLock true
             }
             val database = db.writableDatabase
-            setMarker(database, MARKER_DISCARDED)
+            database.transaction {
+                delete("metadata", "name=?", arrayOf(MARKER_IMPORTED))
+                execSQL("INSERT OR REPLACE INTO metadata(name) VALUES(?)", arrayOf(MARKER_DISCARDED))
+            }
             val deleted = runCatching { deleteLegacy(legacy) }.getOrDefault(false) || !legacy.exists()
-            _legacyIssue.value = if (deleted) null else LegacyIssue.CLEANUP_FAILED
+            _legacyIssue.value = if (deleted) null else LegacyIssue.CLEANUP_FAILED_DISCARDED
             deleted
         }
     }
@@ -220,13 +226,13 @@ class SessionStore(
      * Apply an edit against the latest stored session rather than a stale UI
      * snapshot. Returns null when the session is missing or currently active.
      */
-    suspend fun updateSession(id: String, transform: suspend (Session) -> Session): Session? =
+    suspend fun updateSession(id: String, transform: suspend (Session) -> Session?): Session? =
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 ensureLoaded()
                 if (synchronized(activeLock) { activeWriters.containsKey(id) }) return@withLock null
                 val previous = _sessions.value.firstOrNull { it.id == id } ?: return@withLock null
-                val updated = transform(previous)
+                val updated = transform(previous) ?: return@withLock null
                 require(updated.id == id) { "Session id cannot change" }
                 db.writableDatabase.transaction {
                     writeSession(this, updated, previous)
@@ -287,7 +293,11 @@ class SessionStore(
             }
         }
         val deleted = runCatching { deleteLegacy(legacy) }.getOrDefault(false) || !legacy.exists()
-        _legacyIssue.value = if (deleted) null else LegacyIssue.CLEANUP_FAILED
+        _legacyIssue.value = when {
+            deleted -> null
+            discarded -> LegacyIssue.CLEANUP_FAILED_DISCARDED
+            else -> LegacyIssue.CLEANUP_FAILED
+        }
     }
 
     private fun hasMarker(database: SQLiteDatabase, name: String): Boolean =

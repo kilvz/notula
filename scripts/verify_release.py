@@ -11,7 +11,8 @@ import sys
 from pathlib import Path
 
 EXPECTED_PACKAGE = "id.notula.app"
-TAG_RE = re.compile(r"^v(\d+(?:\.\d+)*)$")
+TAG_RE = re.compile(r"^v(0|[1-9]\d*)(?:\.(0|[1-9]\d*))*$")
+MAX_VERSION_COMPONENT = 2_147_483_647
 BADGING_RE = re.compile(
     r"package:\s+name='([^']+)'\s+versionCode='(\d+)'\s+versionName='([^']*)'"
 )
@@ -21,7 +22,11 @@ def version_tuple(tag):
     match = TAG_RE.match(tag)
     if not match:
         return None
-    return tuple(int(part) for part in match.group(1).split("."))
+    parts = tag[1:].split(".")
+    values = tuple(int(part) for part in parts)
+    if any(value > MAX_VERSION_COMPONENT for value in values):
+        return None
+    return values
 
 
 def parse_badging(text):
@@ -50,27 +55,46 @@ def badging_via_aapt(apk, aapt):
     )
 
 
+def baseline_version_code(tags, tag, loader):
+    """Return highest versionCode among all other numeric tags; fail if any is higher."""
+    current = version_tuple(tag)
+    if current is None:
+        return None
+    others = []
+    for item in tags:
+        if item == tag:
+            continue
+        parsed = version_tuple(item)
+        if parsed is None:
+            continue
+        if parsed > current:
+            raise ValueError(f"tag {tag!r} is lower than existing release tag {item!r}")
+        others.append(item)
+    if not others:
+        return None
+    codes = []
+    for other in others:
+        try:
+            code = loader(other)
+        except Exception as exc:
+            raise ValueError(f"cannot read versionCode from existing tag {other!r}: {exc}")
+        codes.append(code)
+    return max(codes)
+
+
 def previous_version_code(root, tag, gradle_rel):
     tags = subprocess.check_output(
         ["git", "-C", str(root), "tag", "--list", "v*"], text=True
     ).splitlines()
-    current = version_tuple(tag)
-    candidates = []
-    for item in tags:
-        parsed = version_tuple(item)
-        if parsed is not None and current is not None and parsed < current:
-            candidates.append((parsed, item))
-    if not candidates:
-        return None
-    _, prev_tag = max(candidates)
-    try:
+
+    def load(previous_tag):
         source = subprocess.check_output(
-            ["git", "-C", str(root), "show", f"{prev_tag}:{gradle_rel}"],
+            ["git", "-C", str(root), "show", f"{previous_tag}:{gradle_rel}"],
             text=True, stderr=subprocess.STDOUT,
         )
-    except subprocess.CalledProcessError:
-        return None
-    return parse_gradle(source)["versionCode"]
+        return parse_gradle(source)["versionCode"]
+
+    return baseline_version_code(tags, tag, load)
 
 
 def validate(tag, badging, gradle, previous_code=None):

@@ -18,7 +18,7 @@ object AudioFileDecoder {
 
     /** Decode one buffer at a time; the consumer applies backpressure. */
     suspend fun decode(
-        context: Context, uri: Uri, consume: suspend (ShortArray, Long) -> Unit
+        context: Context, uri: Uri, consume: suspend (ShortArray, Long, Boolean) -> Unit
     ) {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
@@ -108,16 +108,16 @@ object AudioFileDecoder {
                                 }
                             }
                             val mono = downmix(pcm, channels)
-                            val offset = (info.presentationTimeUs / 1000).coerceAtLeast(0L)
-                            val chunks = timeline.feed(mono, sampleRate, offset)
+                            val ptsMs = (info.presentationTimeUs.coerceAtLeast(0L)) / 1000.0
+                            val chunks = timeline.feed(mono, sampleRate, ptsMs)
                             codec.releaseOutputBuffer(outIdx, false)
-                            for (chunk in chunks) consume(chunk.samples, chunk.offsetMs)
+                            for (chunk in chunks) consume(chunk.samples, chunk.offsetMs, chunk.discontinuity)
                         } else codec.releaseOutputBuffer(outIdx, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
                     }
                 }
             }
-            for (chunk in timeline.flush()) consume(chunk.samples, chunk.offsetMs)
+            for (chunk in timeline.flush()) consume(chunk.samples, chunk.offsetMs, false)
         } finally {
             decoder?.let { codec ->
                 runCatching { codec.stop() }

@@ -1389,7 +1389,9 @@ fun SettingsScreen(
                         runCatching { History.store.clearAll() }
                             .onSuccess { result ->
                                 if (result.databaseCleared) SessionBus.clearLines()
-                                if (!result.complete) {
+                                if (result.blockedByActiveSession) {
+                                    Toast.makeText(ctx, UiText.historyClearBlocked, Toast.LENGTH_LONG).show()
+                                } else if (!result.complete) {
                                     Toast.makeText(ctx, UiText.historyClearIncomplete, Toast.LENGTH_LONG).show()
                                 }
                             }

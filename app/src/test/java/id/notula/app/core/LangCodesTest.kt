@@ -43,6 +43,15 @@ class LangCodesTest {
         assertEquals("id", LangCodes.cloudCode("id-ID"))
         assertNull(LangCodes.cloudCode("auto"))
     }
+    @Test fun androidLocale_coversJavaneseSundaneseAndRegionalDefaults() {
+        assertEquals("jv-ID", LangCodes.androidLocale("jv")?.toLanguageTag())
+        assertEquals("su-ID", LangCodes.androidLocale("su")?.toLanguageTag())
+        assertEquals("id-ID", LangCodes.androidLocale("id")?.toLanguageTag())
+        assertEquals("en-US", LangCodes.androidLocale("en")?.toLanguageTag())
+        assertEquals("fil-PH", LangCodes.androidLocale("fil")?.toLanguageTag())
+        assertNull(LangCodes.androidLocale("auto"))
+    }
+
     @Test fun isAuto() {
         org.junit.Assert.assertTrue(LangCodes.isAuto("auto"))
         org.junit.Assert.assertFalse(LangCodes.isAuto("id"))

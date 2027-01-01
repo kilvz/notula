@@ -122,6 +122,7 @@ fun LiveScreen(
     val legacyIssue by History.store.legacyIssue.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     var confirmClear by remember { mutableStateOf(false) }
+    var confirmDiscardLegacy by remember { mutableStateOf(false) }
     var renameLine by remember { mutableStateOf<TranscriptLine?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -345,15 +346,11 @@ fun LiveScreen(
                     body = when (issue) {
                         id.notula.app.core.SessionStore.LegacyIssue.MALFORMED -> UiText.legacyHistoryMalformed
                         id.notula.app.core.SessionStore.LegacyIssue.CLEANUP_FAILED -> UiText.legacyHistoryCleanup
+                        id.notula.app.core.SessionStore.LegacyIssue.CLEANUP_FAILED_DISCARDED -> UiText.legacyHistoryCleanupDiscarded
                     },
                     tone = Amber,
                     actionLabel = UiText.discardLegacyFile,
-                    onAction = {
-                        scope.launch {
-                            val ok = runCatching { History.store.discardLegacyFile() }.getOrDefault(false)
-                            if (!ok) Toast.makeText(ctx, UiText.legacyDeleteFailed, Toast.LENGTH_LONG).show()
-                        }
-                    }
+                    onAction = { confirmDiscardLegacy = true }
                 )
             }
             if (status == CaptureStatus.ERROR && statusText.isNotBlank()) {
@@ -563,7 +560,31 @@ fun LiveScreen(
             onDismiss = { renameLine = null },
             onConfirm = { name ->
                 renameLine = null
-                scope.launch { runCatching { SpeakerActions.applyLive(line, name) } }
+                scope.launch {
+                    val activeCapture = SessionBus.status.value == CaptureStatus.STARTING ||
+                        SessionBus.status.value == CaptureStatus.RUNNING ||
+                        SessionBus.status.value == CaptureStatus.STOPPING ||
+                        SessionGuard.owned.value || id.notula.app.stt.FileJob.state.value.active
+                    if (activeCapture) {
+                        val changed = runCatching { SpeakerActions.applyLive(line, name) }.getOrDefault(0)
+                        if (changed == 0) Toast.makeText(ctx, UiText.speakerRenameFailed, Toast.LENGTH_SHORT).show()
+                    } else {
+                        val sessionId = SessionBus.historySessionId.value
+                        if (sessionId != null) {
+                            val updated = runCatching {
+                                SpeakerActions.applySessionById(sessionId, line, name)
+                            }.getOrNull()
+                            if (updated != null) {
+                                SessionBus.setLines(updated.lines)
+                            } else {
+                                Toast.makeText(ctx, UiText.speakerRenameFailed, Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            val changed = runCatching { SpeakerActions.applyLive(line, name) }.getOrDefault(0)
+                            if (changed == 0) Toast.makeText(ctx, UiText.speakerRenameFailed, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
             }
         )
     }
@@ -579,7 +600,9 @@ fun LiveScreen(
                         runCatching { History.store.clearAll() }
                             .onSuccess { result ->
                                 if (result.databaseCleared) SessionBus.clearLines()
-                                if (!result.complete) {
+                                if (result.blockedByActiveSession) {
+                                    Toast.makeText(ctx, UiText.historyClearBlocked, Toast.LENGTH_LONG).show()
+                                } else if (!result.complete) {
                                     Toast.makeText(ctx, UiText.historyClearIncomplete, Toast.LENGTH_LONG).show()
                                 }
                             }
@@ -590,6 +613,27 @@ fun LiveScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmClear = false }) { Text(UiStrings.s029) }
+            },
+            containerColor = Surface1
+        )
+    }
+
+    if (confirmDiscardLegacy) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscardLegacy = false },
+            title = { Text(UiText.discardLegacyTitle) },
+            text = { Text(UiText.discardLegacyConfirm) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDiscardLegacy = false
+                    scope.launch {
+                        val ok = runCatching { History.store.discardLegacyFile() }.getOrDefault(false)
+                        if (!ok) Toast.makeText(ctx, UiText.legacyDeleteFailed, Toast.LENGTH_LONG).show()
+                    }
+                }) { Text(UiStrings.s099, color = Coral) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscardLegacy = false }) { Text(UiStrings.s029) }
             },
             containerColor = Surface1
         )

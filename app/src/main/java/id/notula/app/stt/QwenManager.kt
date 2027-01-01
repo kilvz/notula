@@ -99,9 +99,33 @@ object QwenManager {
     /** Paling tidak 6 GB agar decoder 0,6B tidak membuat sistem membunuh aplikasi. */
     fun isSupported(context: Context): Boolean = isArm64() && ramGb(context) >= 5.5
 
-    fun dir(context: Context): File =
-        (ModelPaths.find(context, "qwen3-asr") ?: ModelPaths.target(context, "qwen3-asr"))
-            .apply { mkdirs() }
+    private fun completeRoot(root: File): Boolean = FILES.all { f ->
+        val file = File(root, f.path)
+        file.isFile && file.length() == f.bytes
+    }
+
+    private fun presentBytes(root: File): Long = FILES.sumOf { f ->
+        val target = File(root, f.path)
+        val part = File(target.absolutePath + ".part")
+        val targetBytes = if (target.isFile) target.length().coerceIn(0L, f.bytes) else 0L
+        val partBytes = if (targetBytes < f.bytes && part.isFile)
+            part.length().coerceIn(0L, f.bytes - targetBytes) else 0L
+        targetBytes + partBytes
+    }
+
+    fun dir(context: Context): File {
+        val roots = ModelPaths.candidates(context)
+            .map { File(it, "qwen3-asr") }
+            .distinctBy { it.absolutePath }
+        val complete = roots.filter { completeRoot(it) }
+        // Prefer a complete verified installation over a possibly shadowing or
+        // partial directory; fall back to the root with the most resumable bytes.
+        complete.firstOrNull { File(it, ".verified").isFile }?.let { return it.apply { mkdirs() } }
+        complete.firstOrNull()?.let { return it.apply { mkdirs() } }
+        roots.filter { it.isDirectory }.maxByOrNull { presentBytes(it) }
+            ?.let { return it.apply { mkdirs() } }
+        return ModelPaths.target(context, "qwen3-asr").apply { mkdirs() }
+    }
 
     fun legacyDirs(context: Context): List<File> = listOf(
         ModelPaths.internalRoot(context).resolve("qwen3-asr"),
@@ -258,7 +282,9 @@ object QwenManager {
                     root.mkdirs()
                     History.prefs.update { it.copy(corruptModels = it.corruptModels - "qwen") }
                 }
+                checkCancelled(gen)
                 val prepared = prepareFiles(root, FILES)
+                checkCancelled(gen)
                 val need = requiredBytes(prepared)
                 val free = root.usableSpace
                 if (need > 0 && free < need) {
@@ -304,6 +330,10 @@ object QwenManager {
                         val call = client.newCall(builder.build())
                         activeCall.set(call)
                         try {
+                            // Close the check→register race: cancel either happened
+                            // before the call was published (caught here) or will
+                            // cancel this now-visible Call before/while execute.
+                            checkCancelled(gen)
                             call.execute().use { res ->
                                 if (res.code == 416 && have > 0 && !retriedWithoutRange) {
                                     retriedWithoutRange = true
@@ -348,12 +378,14 @@ object QwenManager {
                         break
                     }
                     if (!finalizedInLoop) {
+                        checkCancelled(gen)
                         if (part.length() != f.bytes) error(UiText.fileIncompleteFor(f.path))
                         val hash = Hash.sha256(part)
                         if (hash?.equals(f.sha256, ignoreCase = true) != true) {
                             part.delete()
                             error(UiText.checksumMismatchFor(f.path))
                         }
+                        checkCancelled(gen)
                         if (!atomicFinalize(part, target)) error(UiText.saveModelFailed)
                     }
                     completedBytes += target.length()
@@ -380,7 +412,12 @@ object QwenManager {
                 }
                 false
             } finally {
-                if (currentGeneration == gen) currentGeneration = 0L
+                if (currentGeneration == gen) {
+                    currentGeneration = 0L
+                    if (_progress.value.cleaningUp) {
+                        _progress.value = _progress.value.copy(cleaningUp = false)
+                    }
+                }
                 activeCall.set(null)
             }
         }
@@ -391,7 +428,8 @@ object QwenManager {
 
     fun cancel(error: String = UiText.cancelled) {
         val gen = currentGeneration
-        if (gen != 0L) {
+        val wasActive = _progress.value.active || _progress.value.cleaningUp || activeCall.get() != null
+        if (gen != 0L && wasActive) {
             cancelReason = error
             cancelledGeneration.set(gen)
             activeCall.getAndSet(null)?.cancel()
@@ -402,8 +440,6 @@ object QwenManager {
                     cleaningUp = true
                 )
             }
-        } else {
-            _progress.value = _progress.value.copy(active = false, error = error, cleaningUp = false)
         }
         job?.cancel()
     }

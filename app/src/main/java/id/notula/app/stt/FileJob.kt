@@ -86,6 +86,7 @@ object FileJob {
                 var activeEngine = EngineFactory.create(selected, path)
                 engine = activeEngine
                 SessionBus.start("${activeEngine.label} · file", choice.message)
+                SessionBus.setHistorySessionId(sessionId)
                 startedBus = true
                 SessionBus.running(UiText.loadingLocalModel)
                 activeEngine.warmUp()
@@ -135,18 +136,20 @@ object FileJob {
                 }
 
                 withContext(Dispatchers.IO) {
-                    AudioFileDecoder.decode(app, uri) { pcm, presentationMs ->
-                        // Keep the decoder's media timeline including silent intervals.
+                    AudioFileDecoder.decode(app, uri) { pcm, presentationMs, discontinuity ->
+                        // Keep the decoder's media timeline including silent intervals;
+                        // break VAD at the same gap/rate boundaries as the resampler.
+                        if (discontinuity) {
+                            vad.flush()?.let { transcribe(it, (endOffset - it.size / 16L).coerceAtLeast(0L)) }
+                        }
                         var index = 0
                         while (index < pcm.size) {
                             currentCoroutineContext().ensureActive()
                             val end = minOf(index + 320, pcm.size)
                             val frame = pcm.copyOfRange(index, end)
-                            if (presentationMs + index / 16L > endOffset + 300 && vad.isSpeaking) {
-                                vad.flush()?.let { transcribe(it, (endOffset - it.size / 16L).coerceAtLeast(0L)) }
-                            }
-                            endOffset = presentationMs + end / 16L
+                            endOffset = presentationMs + index / 16L
                             detector?.feed(frame, endOffset)?.forEach { (label, at) -> SessionBus.addSound(label, at) }
+                            endOffset = presentationMs + end / 16L
                             vad.push(frame)?.let { transcribe(it, (endOffset - it.size / 16L).coerceAtLeast(0L)) }
                             index = end
                         }

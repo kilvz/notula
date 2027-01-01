@@ -919,8 +919,21 @@ object UiText {
         "Legacy history was imported, but its old file could not be removed. It will not be imported again.",
         "Riwayat lama sudah diimpor, tetapi berkas lamanya tidak dapat dihapus. Berkas itu tidak akan diimpor ulang."
     )
+    val legacyHistoryCleanupDiscarded: String get() = t(
+        "The old history file was discarded, but could not be removed from storage. It will not be imported again.",
+        "Berkas riwayat lama sudah dibuang, tetapi tidak dapat dihapus dari penyimpanan. Berkas itu tidak akan diimpor ulang."
+    )
     val historyRecoveryTitle: String get() = t("History recovery", "Pemulihan riwayat")
     val discardLegacyFile: String get() = t("Discard old file", "Hapus berkas lama")
+    val discardLegacyTitle: String get() = t("Discard old history file?", "Buang berkas riwayat lama?")
+    val discardLegacyConfirm: String get() = t(
+        "This permanently deletes the retained old history file and its unmigrated contents. Current SQLite history is not deleted.",
+        "Ini menghapus permanen berkas riwayat lama yang tertinggal beserta isinya yang belum dimigrasikan. Riwayat SQLite saat ini tidak dihapus."
+    )
+    val historyClearBlocked: String get() = t(
+        "Stop the active recording/import before deleting history.",
+        "Hentikan perekaman/impor yang aktif sebelum menghapus riwayat."
+    )
     val legacyDeleteFailed: String get() = t(
         "Could not delete the old history file. Check storage access and try again.",
         "Berkas riwayat lama tidak dapat dihapus. Periksa akses penyimpanan lalu coba lagi."
@@ -941,6 +954,10 @@ object UiText {
         "The Android speech language pack is unavailable. Install it in Android speech settings or choose another engine.",
         "Paket bahasa pengenalan ucapan Android tidak tersedia. Pasang di pengaturan ucapan Android atau pilih mesin lain."
     )
+    val androidSpeechTimeout: String get() = t(
+        "Android speech recognition stopped responding. Try again or choose another engine.",
+        "Pengenalan ucapan Android berhenti merespons. Coba lagi atau pilih mesin lain."
+    )
     val downloadStopping: String get() = t(
         "Stopping previous download…",
         "Menghentikan unduhan sebelumnya…"
@@ -951,7 +968,38 @@ object UiText {
         "Download stopped by Android's background time limit. Tap Resume to continue.",
         "Unduhan dihentikan karena batas waktu latar Android. Ketuk Lanjutkan untuk meneruskan."
     )
+    val downloadInterrupted: String get() = t(
+        "Download interrupted. Tap Resume to continue.",
+        "Unduhan terputus. Ketuk Lanjutkan untuk meneruskan."
+    )
     val voiceProfileDeleteTitle: String get() = t("Delete voice profile?", "Hapus profil suara?")
+    val voiceProfileDeleteFailed: String get() = t(
+        "Could not delete the voice profile; it is still stored. Check storage and try again.",
+        "Profil suara tidak dapat dihapus dan masih tersimpan. Periksa penyimpanan lalu coba lagi."
+    )
+    val speakerRenameFailed: String get() = t(
+        "Could not save the speaker rename; the transcript was not changed.",
+        "Nama pembicara tidak dapat disimpan; transkrip tidak diubah."
+    )
+    val voiceProfilesRecoveryTitle: String get() = t("Voice profile storage", "Penyimpanan profil suara")
+    val voiceProfilesLegacyFailed: String get() = t(
+        "Legacy voice profiles could not be encrypted. The old file is still unchanged; retry encryption or explicitly delete the stored profiles.",
+        "Profil suara lama tidak dapat dienkripsi. Berkas lama belum diubah; coba enkripsi lagi atau hapus profil tersimpan secara eksplisit."
+    )
+    val voiceProfilesDecryptFailed: String get() = t(
+        "Stored voice profiles could not be decrypted or read (the key may have been reset or the file damaged). Retry or explicitly delete stored profile data.",
+        "Profil suara tersimpan tidak dapat didekripsi atau dibaca (kunci mungkin ter-reset atau berkas rusak). Coba lagi atau hapus data profil tersimpan secara eksplisit."
+    )
+    val voiceProfilesWriteFailed: String get() = t(
+        "Could not save voice profile changes. The previous stored state is preserved; check storage and try again.",
+        "Perubahan profil suara tidak dapat disimpan. Keadaan tersimpan sebelumnya dipertahankan; periksa penyimpanan lalu coba lagi."
+    )
+    val voiceProfilesRetry: String get() = t("Retry", "Coba lagi")
+    val voiceProfilesDeleteStored: String get() = t("Delete stored profiles", "Hapus profil tersimpan")
+    val voiceProfilesDeleteStoredConfirm: String get() = t(
+        "This permanently deletes the stored voice-profile file and all saved voice profiles. Existing speaker labels or encrypted representations in transcripts are not removed.",
+        "Ini menghapus permanen berkas profil suara dan semua profil tersimpan. Label pembicara atau representasi terenkripsi yang sudah ada di transkrip tidak dihapus."
+    )
     val voiceProfileDeleteExplanation: String get() = t(
         "Deleting this voice profile does not remove existing speaker labels or encrypted voice representations from transcripts. Delete the session in History to remove its saved representations.",
         "Menghapus profil suara ini tidak menghilangkan label pembicara atau representasi suara terenkripsi yang sudah tersimpan di transkrip. Hapus sesi di Riwayat untuk menghapus representasi tersimpan tersebut."
@@ -966,6 +1014,17 @@ object UiText {
     val customModelTrustNote: String get() = t(
         "Custom model files are user-supplied (not catalog-verified). Keep an imported copy; only download built-in models from trusted sources.",
         "Berkas model kustom berasal dari pengguna (tidak diverifikasi katalog). Simpan salinan impor; unduh model bawaan hanya dari sumber tepercaya."
+    )
+    val customModelTooLarge: String get() = t(
+        "Custom model file is too large.", "Berkas model kustom terlalu besar."
+    )
+    val customModelInvalid: String get() = t(
+        "File is not a valid Whisper ggml model (unrecognized header).",
+        "Berkas bukan model Whisper ggml yang valid (header tidak dikenali)."
+    )
+    val customModelTooSmall: String get() = t(
+        "Custom Whisper model must be larger than 5 MB.",
+        "Model Whisper kustom harus lebih besar dari 5 MB."
     )
     val updateSignatureNote: String get() = t(
         "Android only installs updates signed by the same identity. The Play build updates through Play; the GitHub APK updates from GitHub Releases. Switching channels may require a reinstall and does not transfer app data.",

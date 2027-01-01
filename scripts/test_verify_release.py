@@ -1,7 +1,7 @@
 import unittest
 from pathlib import Path
 
-from verify_release import parse_badging, parse_gradle, validate, version_tuple
+from verify_release import baseline_version_code, parse_badging, parse_gradle, validate, version_tuple
 
 BADGING = (
     "package: name='id.notula.app' versionCode='59' versionName='1.58' "
@@ -45,6 +45,28 @@ class VerifyReleaseTests(unittest.TestCase):
         self.assertEqual(version_tuple("v1.58"), (1, 58))
         self.assertLess(version_tuple("v1.40"), version_tuple("v1.58"))
         self.assertIsNone(version_tuple("v1.58-hardening"))
+        self.assertIsNone(version_tuple("v01.58"))
+        self.assertIsNone(version_tuple("v1.058"))
+        self.assertIsNone(version_tuple("v1.9999999999"))
+
+    def test_higher_existing_tag_is_rejected_even_with_lower_numbers(self):
+        tags = ["v1.40", "v1.60", "v1.58"]
+        with self.assertRaises(ValueError):
+            baseline_version_code(tags, "v1.58", lambda t: {"v1.40": 41, "v1.60": 61}[t])
+
+    def test_baseline_uses_highest_code_among_other_tags(self):
+        tags = ["v1.40", "v1.58", "v1.59"]
+        self.assertEqual(
+            baseline_version_code(tags, "v1.59", lambda t: {"v1.40": 41, "v1.58": 59}[t]),
+            59,
+        )
+        self.assertIsNone(baseline_version_code(["v1.58"], "v1.58", lambda t: 59))
+
+    def test_unreadable_baseline_fails_closed(self):
+        def broken(_):
+            raise RuntimeError("git show failed")
+        with self.assertRaises(ValueError):
+            baseline_version_code(["v1.40", "v1.58"], "v1.58", broken)
 
 
 if __name__ == "__main__":
