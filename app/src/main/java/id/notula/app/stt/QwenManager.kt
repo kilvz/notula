@@ -113,15 +113,44 @@ object QwenManager {
         targetBytes + partBytes
     }
 
+    private fun markerFingerprint(root: File): String =
+        FILES.joinToString("\n") { f ->
+            val file = File(root, f.path)
+            "${f.path}|${file.length()}|${file.lastModified()}"
+        }
+
+    private fun markerMatches(root: File): Boolean {
+        val marker = File(root, ".verified")
+        return marker.isFile && runCatching { marker.readText().trim() == markerFingerprint(root) }
+            .getOrDefault(false)
+    }
+
+    private fun writeVerifiedMarker(root: File) {
+        runCatching { File(root, ".verified").writeText(markerFingerprint(root)) }
+    }
+
+    private fun hasValidKnownHashes(root: File): Boolean = FILES.all { f ->
+        val file = File(root, f.path)
+        file.isFile && file.length() == f.bytes &&
+            Hash.sha256(file)?.equals(f.sha256, ignoreCase = true) == true
+    }
+
     fun dir(context: Context): File {
         val roots = ModelPaths.candidates(context)
             .map { File(it, "qwen3-asr") }
             .distinctBy { it.absolutePath }
         val complete = roots.filter { completeRoot(it) }
-        // Prefer a complete verified installation over a possibly shadowing or
-        // partial directory; fall back to the root with the most resumable bytes.
-        complete.firstOrNull { File(it, ".verified").isFile }?.let { return it.apply { mkdirs() } }
-        complete.firstOrNull()?.let { return it.apply { mkdirs() } }
+        if (complete.size == 1) return complete.single().apply { mkdirs() }
+        if (complete.size > 1) {
+            complete.firstOrNull { markerMatches(it) }?.let { return it.apply { mkdirs() } }
+            // Multiple complete-looking copies are rare; verify actual hashes to
+            // avoid a corrupt same-size shadow winning over a valid private copy.
+            complete.firstOrNull { hasValidKnownHashes(it) }?.let { valid ->
+                writeVerifiedMarker(valid)
+                return valid.apply { mkdirs() }
+            }
+            return complete.first().apply { mkdirs() }
+        }
         roots.filter { it.isDirectory }.maxByOrNull { presentBytes(it) }
             ?.let { return it.apply { mkdirs() } }
         return ModelPaths.target(context, "qwen3-asr").apply { mkdirs() }
@@ -154,7 +183,10 @@ object QwenManager {
     internal fun requiredBytes(prepared: List<Prepared>): Long =
         prepared.filterNot { it.complete }.sumOf { it.remote.bytes - it.resumeFrom }
 
-    fun isVerified(context: Context): Boolean = File(dir(context), ".verified").exists()
+    fun isVerified(context: Context): Boolean {
+        val root = dir(context)
+        return File(root, ".verified").isFile
+    }
 
     suspend fun verify(context: Context): Boolean = kotlinx.coroutines.withContext(Dispatchers.IO) {
         lock.withLock {
@@ -173,7 +205,7 @@ object QwenManager {
                 }
             }
             if (ok) {
-                File(root, ".verified").writeText("ok")
+                writeVerifiedMarker(root)
                 History.prefs.update {
                     it.copy(verifiedModels = it.verifiedModels + "qwen", corruptModels = it.corruptModels - "qwen")
                 }
@@ -260,17 +292,24 @@ object QwenManager {
         DownloadService.startQwen(context)
     }
 
-    private fun checkCancelled(gen: Long) {
-        if (cancelledGeneration.get() == gen) error(cancelReason ?: UiText.cancelled)
+    private fun checkCancelled(gen: Long, isCancelled: () -> Boolean) {
+        if (cancelledGeneration.get() == gen || isCancelled()) error(cancelReason ?: UiText.cancelled)
     }
 
     /** Dijalankan oleh DownloadService (foreground) agar tetap hidup di latar. */
-    suspend fun downloadNow(context: Context): Boolean {
+    suspend fun downloadNow(
+        context: Context,
+        isCancelled: () -> Boolean = { false }
+    ): Boolean {
         if (id.notula.app.core.SessionGuard.isBusy()) {
             _progress.value = Progress(active = false, error = id.notula.app.core.UiStrings.s366)
             return false
         }
         return lock.withLock {
+            if (isCancelled()) {
+                _progress.value = Progress(active = false, error = cancelReason ?: UiText.cancelled)
+                return@withLock false
+            }
             val gen = nextGeneration.incrementAndGet()
             currentGeneration = gen
             cancelReason = null
@@ -282,9 +321,9 @@ object QwenManager {
                     root.mkdirs()
                     History.prefs.update { it.copy(corruptModels = it.corruptModels - "qwen") }
                 }
-                checkCancelled(gen)
+                checkCancelled(gen, isCancelled)
                 val prepared = prepareFiles(root, FILES)
-                checkCancelled(gen)
+                checkCancelled(gen, isCancelled)
                 val need = requiredBytes(prepared)
                 val free = root.usableSpace
                 if (need > 0 && free < need) {
@@ -300,7 +339,7 @@ object QwenManager {
                     downloaded = prepared.sumOf { if (it.complete) it.remote.bytes else it.resumeFrom }
                 )
                 for (p in prepared) {
-                    checkCancelled(gen)
+                    checkCancelled(gen, isCancelled)
                     if (p.complete) continue
                     val f = p.remote
                     val target = p.target
@@ -311,12 +350,13 @@ object QwenManager {
                     var retriedWithoutRange = false
                     var finalizedInLoop = false
                     while (true) {
-                        checkCancelled(gen)
+                        checkCancelled(gen, isCancelled)
                         var have = if (part.isFile) part.length() else 0L
                         if (have > f.bytes || have == f.bytes) {
                             if (have == f.bytes &&
                                 Hash.sha256(part)?.equals(f.sha256, ignoreCase = true) == true
                             ) {
+                                checkCancelled(gen, isCancelled)
                                 if (!atomicFinalize(part, target)) error(UiText.saveModelFailed)
                                 finalizedInLoop = true
                                 break
@@ -333,7 +373,7 @@ object QwenManager {
                             // Close the check→register race: cancel either happened
                             // before the call was published (caught here) or will
                             // cancel this now-visible Call before/while execute.
-                            checkCancelled(gen)
+                            checkCancelled(gen, isCancelled)
                             call.execute().use { res ->
                                 if (res.code == 416 && have > 0 && !retriedWithoutRange) {
                                     retriedWithoutRange = true
@@ -356,7 +396,7 @@ object QwenManager {
                                             var read: Int
                                             var sum = 0L
                                             while (input.read(buf).also { read = it } > 0) {
-                                                checkCancelled(gen)
+                                                checkCancelled(gen, isCancelled)
                                                 sum += read
                                                 if (start + sum > f.bytes) error(UiText.fileIncompleteFor(f.path))
                                                 out.write(buf, 0, read)
@@ -378,14 +418,14 @@ object QwenManager {
                         break
                     }
                     if (!finalizedInLoop) {
-                        checkCancelled(gen)
+                        checkCancelled(gen, isCancelled)
                         if (part.length() != f.bytes) error(UiText.fileIncompleteFor(f.path))
                         val hash = Hash.sha256(part)
                         if (hash?.equals(f.sha256, ignoreCase = true) != true) {
                             part.delete()
                             error(UiText.checksumMismatchFor(f.path))
                         }
-                        checkCancelled(gen)
+                        checkCancelled(gen, isCancelled)
                         if (!atomicFinalize(part, target)) error(UiText.saveModelFailed)
                     }
                     completedBytes += target.length()
@@ -393,14 +433,14 @@ object QwenManager {
                         _progress.value = _progress.value.copy(downloaded = completedBytes)
                     }
                 }
-                File(root, ".verified").writeText("ok")
+                writeVerifiedMarker(root)
                 History.prefs.update {
                     it.copy(verifiedModels = it.verifiedModels + "qwen", corruptModels = it.corruptModels - "qwen")
                 }
                 _progress.value = Progress(active = false, done = true, downloaded = totalBytes)
                 true
             } catch (t: Throwable) {
-                val reason = if (cancelledGeneration.get() == gen) cancelReason ?: UiText.cancelled
+                val reason = if (cancelledGeneration.get() == gen || isCancelled()) cancelReason ?: UiText.cancelled
                 else t.message ?: UiText.qwenDownloadFailedShort
                 if (currentGeneration == gen) {
                     _progress.value = Progress(

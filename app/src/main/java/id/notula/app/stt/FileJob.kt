@@ -141,6 +141,7 @@ object FileJob {
                         // break VAD at the same gap/rate boundaries as the resampler.
                         if (discontinuity) {
                             vad.flush()?.let { transcribe(it, (endOffset - it.size / 16L).coerceAtLeast(0L)) }
+                            detector?.reset()
                         }
                         var index = 0
                         while (index < pcm.size) {

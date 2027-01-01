@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import id.notula.app.stt.QwenManager
+import id.notula.app.util.Hash
 
 class PrefsStore(
     private val context: Context,
@@ -316,9 +317,16 @@ object LocalModels {
     fun fileFor(ctx: Context, id: String): java.io.File? {
         val model = byId(id) ?: return null
         val candidates = ModelPaths.candidates(ctx).map { java.io.File(it, model.file) }
-        // Prefer a complete installation in any candidate root over a partial
-        // file that might shadow it in public storage.
-        return candidates.firstOrNull { isComplete(it, id) }
+        val complete = candidates.filter { isComplete(it, id) }
+        if (complete.size == 1) return complete.single()
+        if (complete.size > 1 && model.sha256.isNotBlank()) {
+            // Multiple complete-looking copies: verify actual known hashes so a
+            // corrupt same-size public file cannot shadow a valid private copy.
+            return complete.firstOrNull {
+                Hash.sha256(it)?.equals(model.sha256, ignoreCase = true) == true
+            } ?: complete.first()
+        }
+        return complete.firstOrNull()
             ?: candidates.firstOrNull { it.exists() }
             ?: ModelPaths.target(ctx, model.file)
     }

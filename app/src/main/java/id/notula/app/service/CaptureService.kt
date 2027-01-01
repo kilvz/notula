@@ -79,6 +79,8 @@ import kotlin.coroutines.resume
 class CaptureService : Service() {
 
     companion object {
+        private const val ANDROID_TRANSLATION_TIMEOUT_MS = 4_000L
+        private const val ANDROID_TRANSLATION_DRAIN_MS = 5_500L
         const val ACTION_START = "id.notula.app.START"
         const val ACTION_STOP = "id.notula.app.STOP"
         const val EXTRA_CODE = "proj_code"
@@ -747,6 +749,11 @@ class CaptureService : Service() {
         var consecutiveFailures = 0
         var listeningStarted = false
         var translationPending = false
+        var pendingTranslation: Job? = null
+        var pendingRawText = ""
+        var pendingRawOffset = 0L
+        val pendingRawCommitted = java.util.concurrent.atomic.AtomicBoolean(false)
+        var currentSignal: kotlinx.coroutines.CompletableDeferred<Unit>? = null
         var attemptToken = 0
         var watchdog: Runnable? = null
 
@@ -796,6 +803,7 @@ class CaptureService : Service() {
         fun listen() {
             if (!running) return
             listeningStarted = false
+            currentSignal = kotlinx.coroutines.CompletableDeferred()
             attemptToken++
             val started = runCatching { recognizer.startListening(recognitionIntent(currentLocale)) }.isSuccess
             if (!started) {
@@ -920,6 +928,7 @@ class CaptureService : Service() {
             }
 
             override fun onError(error: Int) {
+                currentSignal?.complete(Unit)
                 if (!running || !acceptResults) { finalResult.complete(Unit); return }
                 watchdog?.let { handler.removeCallbacks(it) }
                 listeningStarted = false
@@ -986,10 +995,13 @@ class CaptureService : Service() {
             }
 
             override fun onResults(results: android.os.Bundle?) {
-                if (!acceptResults || !running) {
+                if (!acceptResults) {
+                    currentSignal?.complete(Unit)
                     finalResult.complete(Unit)
                     return
                 }
+                if (pendingTranslation?.isActive == true) return
+                currentSignal?.complete(Unit)
                 watchdog?.let { handler.removeCallbacks(it) }
                 listeningStarted = false
                 attemptToken++
@@ -997,25 +1009,31 @@ class CaptureService : Service() {
                 val text = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty()
+                val offset = utteranceOffset
                 SessionBus.setInterim("")
                 translationPending = true
-                scope.launch {
+                pendingRawText = text
+                pendingRawOffset = offset
+                pendingRawCommitted.set(false)
+                val job = scope.launch {
                     val out = if (text.isNotBlank()) {
-                        withTimeoutOrNull(10_000) {
+                        withTimeoutOrNull(ANDROID_TRANSLATION_TIMEOUT_MS) {
                             runCatching { Translator.process(text, prefs) }.getOrNull()
-                        } ?: text
+                        }?.takeIf { it.isNotBlank() } ?: text
                     } else ""
-                    if (acceptResults && running && out.isNotBlank()) {
+                    if (acceptResults && out.isNotBlank()) {
                         SessionBus.addLine(
                             out, SourceApp("", UiText.microphone), "Android on-device",
-                            audioOffsetMs = utteranceOffset
+                            audioOffsetMs = offset
                         )
+                        pendingRawCommitted.set(true)
                     }
                     withContext(Dispatchers.Main) {
                         translationPending = false
                         if (running) scheduleListen(250L) else finalResult.complete(Unit)
                     }
                 }
+                pendingTranslation = job
             }
 
             override fun onPartialResults(partialResults: android.os.Bundle?) {
@@ -1036,9 +1054,32 @@ class CaptureService : Service() {
         while (running) delay(100)
         handler.removeCallbacksAndMessages(null)
         runCatching { recognizer.stopListening() }
-        if (acceptResults && (listeningStarted || translationPending)) {
-            if (withTimeoutOrNull(3_000) { finalResult.await() } == null) {
-                SessionBus.fail(if (UiStrings.isEnglish) "Final Android speech result timed out" else "Hasil ucapan terakhir habis waktu")
+        if (acceptResults) {
+            // During normal Stop, a delayed final callback is still owned by
+            // this session (acceptResults remains true until pipeline drain).
+            val signal = currentSignal
+            if (listeningStarted && signal != null) {
+                val arrived = withTimeoutOrNull(3_000) { signal.await() } != null
+                if (!arrived) {
+                    SessionBus.fail(if (UiStrings.isEnglish) "Final Android speech result timed out" else "Hasil ucapan terakhir habis waktu")
+                }
+            }
+            // Drain translation with a bounded budget; fall back to the raw text
+            // rather than silently dropping the last utterance.
+            val translation = pendingTranslation
+            if (translation != null && acceptResults) {
+                val finished = withTimeoutOrNull(ANDROID_TRANSLATION_DRAIN_MS) { translation.join() } != null
+                if (!finished) {
+                    translation.cancel()
+                    if (pendingRawCommitted.compareAndSet(false, true) && pendingRawText.isNotBlank()) {
+                        SessionBus.addLine(
+                            pendingRawText, SourceApp("", UiText.microphone), "Android on-device",
+                            audioOffsetMs = pendingRawOffset
+                        )
+                        SessionBus.setNote(UiText.androidTranslationTimeoutRaw)
+                    }
+                    finalResult.complete(Unit)
+                }
             }
         }
     }

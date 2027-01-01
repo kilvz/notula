@@ -16,8 +16,10 @@ class NotulaApp : Application() {
         History.prefs = PrefsStore(this)
         History.voices = id.notula.app.stt.VoiceStore(this)
         kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { id.notula.app.core.ModelPaths.migrateToPublic(applicationContext) }
+            // Load small encrypted profile data before any large model migration
+            // so early edits cannot race an uninitialized store.
             runCatching { History.voices.load() }
+            runCatching { id.notula.app.core.ModelPaths.migrateToPublic(applicationContext) }
         }
     }
 

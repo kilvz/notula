@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,8 +61,11 @@ class VoiceStoreTest {
         )
         broken.load()
         assertEquals(VoiceStore.Issue.LEGACY_MIGRATION_FAILED, broken.issue.value)
+        assertFalse(broken.ready.value)
         assertEquals(original, file.readText())
         assertEquals("Siti", broken.profiles.value.single().name)
+        assertNull(broken.enroll("Blocked", "W", floatArrayOf(0.2f, 0.3f)))
+        assertEquals(original, file.readText())
 
         val working = VoiceStore(context, file)
         working.load()
@@ -97,14 +101,45 @@ class VoiceStoreTest {
         assertTrue(third.profiles.value.isEmpty())
     }
 
-    @Test fun decryptFailureCanBeExplicitlyDiscarded() = isolated { file ->
-        file.writeText("enc:v1:AAAA")
+    @Test fun decryptFailureBlocksMutationsUntilExplicitDiscard() = isolated { file ->
+        val original = "enc:v1:AAAA"
+        file.writeText(original)
         val store = VoiceStore(context, file)
         store.load()
         assertEquals(VoiceStore.Issue.DECRYPT_FAILED, store.issue.value)
+        assertFalse(store.ready.value)
         assertTrue(store.profiles.value.isEmpty())
+        val emb = floatArrayOf(0.2f, 0.3f)
+
+        assertNull(store.enroll("Blocked", "W", emb))
+        assertTrue(store.saveOutcome(null, "Blocked", "W", emb).failed)
+        assertFalse(store.rename("any", "Name"))
+        assertFalse(store.delete("any"))
+        assertFalse(store.clear())
+        assertEquals(original, file.readText())
+        assertNull(store.enroll("Blocked", "W", emb))
+        assertEquals(original, file.readText())
+
         assertTrue(store.discardStoredProfiles())
         assertFalse(file.exists())
         assertEquals(null, store.issue.value)
+        assertTrue(store.ready.value)
+        assertTrue(store.enroll("Allowed", "W", emb) != null)
+        val reopen = VoiceStore(context, file)
+        reopen.load()
+        assertEquals(listOf("Allowed"), reopen.profiles.value.map { it.name })
+    }
+
+    @Test fun mutationBeforeExplicitLoadPreservesExistingEncryptedProfiles() = isolated { file ->
+        val seed = VoiceStore(context, file)
+        assertTrue(seed.enroll("Existing", "W", floatArrayOf(0.4f, 0.6f)) != null)
+
+        val early = VoiceStore(context, file)
+        assertTrue(early.enroll("Added", "M", floatArrayOf(0.1f, 0.9f)) != null)
+        assertEquals(setOf("Existing", "Added"), early.profiles.value.map { it.name }.toSet())
+
+        val reopen = VoiceStore(context, file)
+        reopen.load()
+        assertEquals(setOf("Existing", "Added"), reopen.profiles.value.map { it.name }.toSet())
     }
 }

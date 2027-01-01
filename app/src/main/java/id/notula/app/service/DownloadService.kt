@@ -10,7 +10,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import id.notula.app.MainActivity
@@ -23,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -42,6 +46,7 @@ class DownloadService : Service() {
         private const val ACTION_CANCEL = "id.notula.app.DOWNLOAD_CANCEL"
         private const val EXTRA_KIND = "kind"
         private const val EXTRA_ID = "id"
+        private const val EXTRA_GENERATION = "generation"
         private const val KIND_WHISPER = "whisper"
         private const val KIND_QWEN = "qwen"
 
@@ -66,6 +71,7 @@ class DownloadService : Service() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val stateLock = Any()
     private var job: Job? = null
     private var kind = KIND_WHISPER
     private var modelId = ""
@@ -79,27 +85,53 @@ class DownloadService : Service() {
         createChannel()
     }
 
+    private fun isCurrent(gen: Long): Boolean = synchronized(stateLock) { generation == gen }
+
+    private fun nextGeneration(): Long = synchronized(stateLock) { ++generation }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL) {
-            generation++
-            if (kind == KIND_QWEN) QwenManager.cancel() else ModelManager.cancel()
-            stopDownloadUi()
+            val cancelGen = intent.getLongExtra(EXTRA_GENERATION, -1L)
+            val cancelKind = intent.getStringExtra(EXTRA_KIND)
+            val accepted = synchronized(stateLock) {
+                if (cancelGen != -1L && generation != 0L && cancelGen != generation) {
+                    false
+                } else {
+                    generation++
+                    if (cancelKind == KIND_QWEN || (cancelKind == null && kind == KIND_QWEN))
+                        QwenManager.cancel()
+                    else
+                        ModelManager.cancel()
+                    true
+                }
+            }
+            if (accepted) stopDownloadUi(incrementGeneration = false)
             return START_NOT_STICKY
         }
-        if (job?.isActive == true) return START_NOT_STICKY
-        kind = intent?.getStringExtra(EXTRA_KIND) ?: KIND_WHISPER
-        modelId = intent?.getStringExtra(EXTRA_ID) ?: ""
-        val myGeneration = ++generation
+
+        val myKind = intent?.getStringExtra(EXTRA_KIND) ?: KIND_WHISPER
+        val myModelId = intent?.getStringExtra(EXTRA_ID) ?: ""
+        val myGeneration: Long
         val myStartId = startId
-        val myKind = kind
-        val myModelId = modelId
+        synchronized(stateLock) {
+            if (job?.isActive == true) {
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(applicationContext, UiText.downloadBusy, Toast.LENGTH_LONG).show()
+                }
+                return START_NOT_STICKY
+            }
+            kind = myKind
+            modelId = myModelId
+            generation++
+            myGeneration = generation
+        }
 
-        startForegroundCompat(buildNotification(0f, UiText.preparingDownload, true))
+        startForegroundCompat(buildNotification(0f, UiText.preparingDownload, true, myGeneration, myKind))
 
-        job = scope.launch {
+        val work = scope.launch {
             val ticker = launch {
                 while (isActive) {
-                    if (myGeneration != generation) break
+                    if (!isCurrent(myGeneration)) break
                     val q = QwenManager.progress.value
                     val m = ModelManager.progress.value
                     val fraction = if (myKind == KIND_QWEN) q.fraction else m.fraction
@@ -111,32 +143,55 @@ class DownloadService : Service() {
                     val text = if (total > 0)
                         "${downloaded / 1024 / 1024} / ${total / 1024 / 1024} MB · $label"
                     else label
-                    updateNotification(fraction, text, false)
+                    synchronized(stateLock) {
+                        if (generation == myGeneration) {
+                            updateNotification(
+                                fraction, text, false, myGeneration, myKind
+                            )
+                        }
+                    }
                     delay(700)
                 }
             }
 
             val ok = runCatching {
-                if (myKind == KIND_QWEN) QwenManager.downloadNow(this@DownloadService)
-                else ModelManager.downloadNow(this@DownloadService, myModelId)
+                if (myKind == KIND_QWEN) {
+                    QwenManager.downloadNow(this@DownloadService) { !isCurrent(myGeneration) }
+                } else {
+                    ModelManager.downloadNow(
+                        this@DownloadService, myModelId, isCancelled = { !isCurrent(myGeneration) }
+                    )
+                }
             }.getOrDefault(false)
 
             ticker.cancel()
-            if (myGeneration != generation) return@launch
-            if (ok) {
-                updateNotification(1f, UiText.downloadDone, false, done = true)
-            } else {
-                val err = if (myKind == KIND_QWEN) QwenManager.progress.value.error
-                else ModelManager.progress.value.error
-                updateNotification(0f, err ?: UiText.downloadFailedTap, false, done = true)
+            if (!isCurrent(myGeneration)) return@launch
+            synchronized(stateLock) {
+                if (generation != myGeneration) return@launch
+                if (ok) {
+                    updateNotification(1f, UiText.downloadDone, false, myGeneration, myKind, done = true)
+                } else {
+                    val err = if (myKind == KIND_QWEN) QwenManager.progress.value.error
+                    else ModelManager.progress.value.error
+                    updateNotification(
+                        0f, err ?: UiText.downloadFailedTap, false, myGeneration, myKind, done = true
+                    )
+                }
+                // Work is finished; allow an immediate next request while the
+                // terminal notification is briefly visible.
+                job = null
             }
-            // Work is finished; allow an immediate next download while the
-            // terminal notification is briefly visible.
-            job = null
             delay(if (ok) 1800 else 3000)
-            if (myGeneration != generation) return@launch
-            ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelfResult(myStartId)
+            val shouldStop = synchronized(stateLock) {
+                if (generation == myGeneration) {
+                    ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    true
+                } else false
+            }
+            if (shouldStop) stopSelfResult(myStartId)
+        }
+        synchronized(stateLock) {
+            if (generation == myGeneration) job = work else work.cancel()
         }
         return START_REDELIVER_INTENT
     }
@@ -148,15 +203,22 @@ class DownloadService : Service() {
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
         val reason = UiText.downloadTimedOut
-        generation++
-        if (kind == KIND_QWEN) QwenManager.cancel(reason) else ModelManager.cancel(reason)
+        val timedOutKind = synchronized(stateLock) {
+            generation++
+            kind
+        }
+        if (timedOutKind == KIND_QWEN) QwenManager.cancel(reason) else ModelManager.cancel(reason)
         stopDownloadUi(incrementGeneration = false)
     }
 
     private fun stopDownloadUi(incrementGeneration: Boolean = true) {
-        if (incrementGeneration) generation++
-        job?.cancel()
-        job = null
+        val activeJob: Job?
+        synchronized(stateLock) {
+            if (incrementGeneration) generation++
+            activeJob = job
+            job = null
+        }
+        activeJob?.cancel()
         runCatching {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         }
@@ -172,15 +234,24 @@ class DownloadService : Service() {
         }
     }
 
-    private fun updateNotification(fraction: Float, text: String, indeterminate: Boolean, done: Boolean = false) {
+    private fun updateNotification(
+        fraction: Float,
+        text: String,
+        indeterminate: Boolean,
+        gen: Long,
+        kindValue: String,
+        done: Boolean = false
+    ) {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIF_ID, buildNotification(fraction, text, indeterminate, done))
+        nm.notify(NOTIF_ID, buildNotification(fraction, text, indeterminate, gen, kindValue, done))
     }
 
     private fun buildNotification(
         fraction: Float,
         text: String,
         indeterminate: Boolean,
+        gen: Long,
+        kindValue: String,
         done: Boolean = false
     ): Notification {
         val open = PendingIntent.getActivity(
@@ -190,7 +261,11 @@ class DownloadService : Service() {
         )
         val cancel = PendingIntent.getService(
             this, 2,
-            Intent(this, DownloadService::class.java).apply { action = ACTION_CANCEL },
+            Intent(this, DownloadService::class.java).apply {
+                action = ACTION_CANCEL
+                putExtra(EXTRA_GENERATION, gen)
+                putExtra(EXTRA_KIND, kindValue)
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -231,13 +306,21 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
-        generation++
-        if (job?.isActive == true) {
-            if (kind == KIND_QWEN) QwenManager.cancel(UiText.downloadInterrupted)
-            else ModelManager.cancel(UiText.downloadInterrupted)
-            job?.cancel()
+        val active: Boolean
+        val activeKind: String
+        val activeJob: Job?
+        synchronized(stateLock) {
+            generation++
+            active = job?.isActive == true
+            activeKind = kind
+            activeJob = job
+            job = null
         }
-        job = null
+        if (active) {
+            if (activeKind == KIND_QWEN) QwenManager.cancel(UiText.downloadInterrupted)
+            else ModelManager.cancel(UiText.downloadInterrupted)
+            activeJob?.cancel()
+        }
         scope.cancel()
         super.onDestroy()
     }

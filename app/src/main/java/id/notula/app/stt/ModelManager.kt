@@ -72,9 +72,18 @@ object ModelManager {
     }
 
     /** Unduh dan tunggu sampai selesai (dipakai auto-tuner). */
-    suspend fun downloadNow(ctx: Context, id: String, manual: Boolean = false): Boolean = lock.withLock {
+    suspend fun downloadNow(
+        ctx: Context,
+        id: String,
+        manual: Boolean = false,
+        isCancelled: () -> Boolean = { false }
+    ): Boolean = lock.withLock {
         cancelled = false
         cancelReason = null
+        if (isCancelled()) {
+            _progress.value = Progress(active = false, modelId = id, error = cancelReason ?: UiText.cancelled)
+            return false
+        }
         val model = LocalModels.byId(id) ?: return false
         if (isInstalled(ctx, id) && verifyLocked(ctx, id)) return true
         if (SessionGuard.isBusy()) {
@@ -93,7 +102,7 @@ object ModelManager {
         _progress.value = Progress(active = true, modelId = id, total = total, manual = manual)
         return try {
             fun checkCancelled() {
-                if (cancelled) error(cancelReason ?: UiText.cancelled)
+                if (cancelled || isCancelled()) error(cancelReason ?: UiText.cancelled)
             }
             var have = if (part.isFile) part.length() else 0L
             if (part.exists() && !part.isFile) {
@@ -213,7 +222,7 @@ object ModelManager {
             _progress.value = Progress(active = false, modelId = id, done = true, manual = manual)
             true
         } catch (t: Throwable) {
-            val reason = if (cancelled) cancelReason ?: UiText.cancelled
+            val reason = if (cancelled || isCancelled()) cancelReason ?: UiText.cancelled
             else t.message ?: UiText.downloadFailed
             _progress.value = Progress(active = false, modelId = id, error = reason, cleaningUp = false)
             false

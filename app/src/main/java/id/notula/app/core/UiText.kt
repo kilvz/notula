@@ -958,6 +958,10 @@ object UiText {
         "Android speech recognition stopped responding. Try again or choose another engine.",
         "Pengenalan ucapan Android berhenti merespons. Coba lagi atau pilih mesin lain."
     )
+    val androidTranslationTimeoutRaw: String get() = t(
+        "Translation timed out; saved the original transcript text.",
+        "Terjemahan habis waktu; teks transkrip asli disimpan."
+    )
     val downloadStopping: String get() = t(
         "Stopping previous download…",
         "Menghentikan unduhan sebelumnya…"
@@ -971,6 +975,10 @@ object UiText {
     val downloadInterrupted: String get() = t(
         "Download interrupted. Tap Resume to continue.",
         "Unduhan terputus. Ketuk Lanjutkan untuk meneruskan."
+    )
+    val downloadBusy: String get() = t(
+        "Another model download is still running. Wait for it to finish, then try again.",
+        "Unduhan model lain masih berjalan. Tunggu hingga selesai, lalu coba lagi."
     )
     val voiceProfileDeleteTitle: String get() = t("Delete voice profile?", "Hapus profil suara?")
     val voiceProfileDeleteFailed: String get() = t(
@@ -993,6 +1001,13 @@ object UiText {
     val voiceProfilesWriteFailed: String get() = t(
         "Could not save voice profile changes. The previous stored state is preserved; check storage and try again.",
         "Perubahan profil suara tidak dapat disimpan. Keadaan tersimpan sebelumnya dipertahankan; periksa penyimpanan lalu coba lagi."
+    )
+    val voiceProfilesLoading: String get() = t(
+        "Loading stored voice profiles…", "Memuat profil suara tersimpan…"
+    )
+    val voiceProfilesRecoveryBlocked: String get() = t(
+        "Voice profile changes are disabled until stored profiles are loaded or explicitly discarded.",
+        "Perubahan profil suara dinonaktifkan sampai profil tersimpan berhasil dimuat atau dibuang secara eksplisit."
     )
     val voiceProfilesRetry: String get() = t("Retry", "Coba lagi")
     val voiceProfilesDeleteStored: String get() = t("Delete stored profiles", "Hapus profil tersimpan")

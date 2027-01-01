@@ -177,6 +177,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val profiles by History.voices.profiles.collectAsStateWithLifecycle()
     val voiceIssue by History.voices.issue.collectAsStateWithLifecycle()
+    val voiceReady by History.voices.ready.collectAsStateWithLifecycle()
     val progress by SpeakerModel.progress.collectAsStateWithLifecycle()
     val sessionStatus by SessionBus.status.collectAsStateWithLifecycle()
     val fileBusy by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
@@ -403,7 +404,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                             modifier = Modifier
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(Violet)
-                                .clickable(enabled = pendingName.isNotBlank() && !busy) {
+                                .clickable(enabled = voiceReady && pendingName.isNotBlank() && !busy) {
                                     val emb = pendingEmb ?: return@clickable
                                     val name = pendingName
                                     busy = true
@@ -442,6 +443,10 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                 }
             }
 
+            if (!voiceReady && voiceIssue == null) {
+                Spacer(Modifier.height(10.dp))
+                Text(UiText.voiceProfilesLoading, color = TextLow, fontSize = 11.sp)
+            }
             voiceIssue?.let { issue ->
                 Spacer(Modifier.height(12.dp))
                 Column(
@@ -462,6 +467,8 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         },
                         color = TextMid, fontSize = 11.sp, lineHeight = 16.sp
                     )
+                    Spacer(Modifier.height(4.dp))
+                    Text(UiText.voiceProfilesRecoveryBlocked, color = Coral, fontSize = 10.5.sp, lineHeight = 15.sp)
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -511,7 +518,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         .navigationBarsPadding()
                 ) {
                     items(profiles, key = { it.id }) { p ->
-                        ProfileRow(p) { pendingDelete = p }
+                        ProfileRow(p, enabled = voiceReady) { pendingDelete = p }
                     }
                 }
             }
@@ -571,7 +578,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun ProfileRow(p: VoiceProfile, onDelete: () -> Unit) {
+private fun ProfileRow(p: VoiceProfile, enabled: Boolean = true, onDelete: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -621,7 +628,7 @@ private fun ProfileRow(p: VoiceProfile, onDelete: () -> Unit) {
             modifier = Modifier
                 .size(20.dp)
                 .clip(CircleShape)
-                .clickable { onDelete() }
+                .clickable(enabled = enabled) { onDelete() }
         )
     }
 }

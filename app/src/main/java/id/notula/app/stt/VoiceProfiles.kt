@@ -44,47 +44,72 @@ class VoiceStore(
 ) {
     enum class Issue { LEGACY_MIGRATION_FAILED, DECRYPT_FAILED, WRITE_FAILED }
     data class SaveOutcome(val profile: VoiceProfile?, val failed: Boolean)
+    private enum class LoadState { UNINITIALIZED, READY, RECOVERY_REQUIRED }
 
     private val atomic = android.util.AtomicFile(file)
     private val lock = Mutex()
+    private var loadState = LoadState.UNINITIALIZED
 
     private val _profiles = MutableStateFlow<List<VoiceProfile>>(emptyList())
     val profiles: StateFlow<List<VoiceProfile>> = _profiles.asStateFlow()
     private val _issue = MutableStateFlow<Issue?>(null)
     val issue: StateFlow<Issue?> = _issue.asStateFlow()
+    private val _ready = MutableStateFlow(false)
+    /** True only when stored profiles were loaded successfully and writes are allowed. */
+    val ready: StateFlow<Boolean> = _ready.asStateFlow()
 
     suspend fun load() = withContext(Dispatchers.IO) {
         lock.withLock { loadLocked() }
     }
 
+    private fun ensureLoadedLocked(): Boolean {
+        if (loadState == LoadState.UNINITIALIZED) loadLocked()
+        return loadState == LoadState.READY
+    }
+
+    private fun markRecovery(issue: Issue) {
+        loadState = LoadState.RECOVERY_REQUIRED
+        _ready.value = false
+        _issue.value = issue
+    }
+
+    private fun markReady() {
+        loadState = LoadState.READY
+        _ready.value = true
+        _issue.value = null
+    }
+
     private fun loadLocked() {
         if (!file.exists()) {
-            _issue.value = null
+            _profiles.value = emptyList()
+            markReady()
             return
         }
         val stored = runCatching { atomic.readFully().toString(Charsets.UTF_8) }.getOrNull()
         if (stored == null) {
-            _issue.value = Issue.DECRYPT_FAILED
+            markRecovery(Issue.DECRYPT_FAILED)
             return
         }
         val decoded = decodeStored(stored)
         if (decoded == null) {
-            _issue.value = Issue.DECRYPT_FAILED
+            markRecovery(Issue.DECRYPT_FAILED)
             return
         }
         val (list, encrypted) = decoded
         if (encrypted) {
             _profiles.value = list
-            _issue.value = null
+            markReady()
             return
         }
         // Persist an encrypted snapshot first; only then accept the migration.
         if (persistSnapshotLocked(list)) {
             _profiles.value = list
-            _issue.value = null
+            markReady()
         } else {
+            // Retained bytes stay untouched; mutations are blocked until an
+            // explicit retry/discard because this is not an empty store.
             _profiles.value = list
-            _issue.value = Issue.LEGACY_MIGRATION_FAILED
+            markRecovery(Issue.LEGACY_MIGRATION_FAILED)
         }
     }
 
@@ -99,6 +124,7 @@ class VoiceStore(
     /** Explicitly delete stored voice-profile data (used for unrecoverable files). */
     suspend fun discardStoredProfiles(): Boolean = withContext(Dispatchers.IO) {
         lock.withLock {
+            if (loadState == LoadState.UNINITIALIZED) loadLocked()
             runCatching { atomic.delete() }
             if (file.exists()) {
                 _issue.value = Issue.WRITE_FAILED
@@ -106,7 +132,7 @@ class VoiceStore(
             } else {
                 _profiles.value = emptyList()
                 ClusterNames.clear()
-                _issue.value = null
+                markReady()
                 true
             }
         }
@@ -168,6 +194,7 @@ class VoiceStore(
         emb: FloatArray
     ): VoiceProfile? = withContext(Dispatchers.IO) {
         lock.withLock {
+            if (!ensureLoadedLocked()) return@withLock null
             enrollLocked(name, gender, emb, existingProfile = null).profile
         }
     }
@@ -232,6 +259,7 @@ class VoiceStore(
         lock.withLock {
             val clean = name.trim().take(40)
             if (clean.isBlank()) return@withLock SaveOutcome(null, false)
+            if (!ensureLoadedLocked()) return@withLock SaveOutcome(null, true)
             val list = _profiles.value
             val existing = profileId?.let { id -> list.firstOrNull { it.id == id } }
             val nameOwner = list.firstOrNull { it.name.equals(clean, ignoreCase = true) }
@@ -286,6 +314,7 @@ class VoiceStore(
 
     suspend fun rename(id: String, name: String): Boolean = withContext(Dispatchers.IO) {
         lock.withLock {
+            if (!ensureLoadedLocked()) return@withLock false
             val clean = name.trim().take(40)
             if (clean.isBlank()) return@withLock false
             val list = _profiles.value
@@ -323,6 +352,7 @@ class VoiceStore(
 
     suspend fun delete(id: String): Boolean = withContext(Dispatchers.IO) {
         lock.withLock {
+            if (!ensureLoadedLocked()) return@withLock false
             val list = _profiles.value
             if (list.none { it.id == id }) return@withLock true
             val newList = list.filterNot { it.id == id }
@@ -339,6 +369,7 @@ class VoiceStore(
 
     suspend fun clear(): Boolean = withContext(Dispatchers.IO) {
         lock.withLock {
+            if (!ensureLoadedLocked()) return@withLock false
             runCatching { atomic.delete() }
             if (file.exists()) {
                 _issue.value = Issue.WRITE_FAILED
@@ -346,9 +377,22 @@ class VoiceStore(
             } else {
                 _profiles.value = emptyList()
                 ClusterNames.clear()
-                _issue.value = null
+                markReady()
                 true
             }
+        }
+    }
+
+    /** Restore a previous snapshot during cross-store compensation. */
+    suspend fun replaceSnapshot(list: List<VoiceProfile>): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            if (!persistSnapshotLocked(list)) {
+                _issue.value = Issue.WRITE_FAILED
+                return@withLock false
+            }
+            _profiles.value = list
+            markReady()
+            true
         }
     }
 

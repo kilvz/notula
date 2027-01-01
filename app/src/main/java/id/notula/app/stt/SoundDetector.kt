@@ -69,6 +69,15 @@ class SoundDetector(
         )
     }
 
+    /** Forget buffered PCM/cooldowns at a timeline discontinuity or seek. */
+    fun reset() {
+        ring.fill(0f)
+        pos = 0
+        filled = 0
+        sinceRun = 0
+        cooldown.clear()
+    }
+
     /** Beri potongan PCM 16 kHz; kembalikan event (label, offset ms). */
     fun feed(samples: ShortArray, offsetMs: Long): List<Pair<String, Long>> {
         val events = ArrayList<Pair<String, Long>>(1)

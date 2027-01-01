@@ -81,7 +81,8 @@ object ModelPaths {
                 if (SessionGuard.isBusy()) return@withContext
                 val rel = file.relativeTo(src).path
                 val name = file.name
-                if (name == ".verified" || name.endsWith(".part") || name.endsWith(".tmp") ||
+                if (name == ".verified" || name.startsWith("custom-") ||
+                    name.endsWith(".part") || name.endsWith(".tmp") ||
                     name.contains(".migrating")
                 ) continue
                 val out = File(dst, rel)
@@ -95,6 +96,11 @@ object ModelPaths {
                     if (tmp.length() != file.length()) {
                         tmp.delete()
                         continue
+                    }
+                    tmp.setLastModified(file.lastModified())
+                    if (SessionGuard.isBusy()) {
+                        tmp.delete()
+                        return@withContext
                     }
                     atomicMove(tmp, out)
                 } catch (_: Throwable) {
