@@ -171,6 +171,7 @@ class CaptureService : Service() {
         }
         startedAt = System.currentTimeMillis()
         sessionId = UUID.randomUUID().toString()
+        History.store.beginSession(sessionId, ownerToken)
         startedElapsed = android.os.SystemClock.elapsedRealtime()
         lastPersisted = emptyList()
         acceptResults = true
@@ -638,10 +639,21 @@ class CaptureService : Service() {
         val selected = prefs.selectedApps
         if (prefs.filterApps && selected.size == 1) {
             val pkg = selected.single()
-            val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
-            return SourceApp(pkg, label)
+            // A single selected package is only an unambiguous label when its
+            // Android UID is not shared with other packages.
+            val unique = runCatching {
+                val uid = packageManager.getApplicationInfo(pkg, 0).uid
+                val owners = packageManager.getPackagesForUid(uid)?.filterNotNull().orEmpty()
+                owners.count { it == pkg } == 1 && owners.size == 1
+            }.getOrDefault(false)
+            if (unique) {
+                val label = runCatching {
+                    packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+                }.getOrDefault(pkg)
+                return SourceApp(pkg, label)
+            }
         }
-        return SourceApp("device", if (UiStrings.isEnglish) "App audio (mixed)" else "Suara aplikasi (gabungan)")
+        return SourceApp("device", UiText.appAudioMixedLabel)
     }
 
     private suspend fun recordLoop(
@@ -657,6 +669,7 @@ class CaptureService : Service() {
         val channels = if (stereo) 2 else 1
         val frame = 20 // ms
         val buffer = ShortArray(inputRate / 1000 * frame * channels)
+        val resampler = if (inputRate != 16000) AudioUtil.StreamingResampler(inputRate, 16000) else null
         var endOffset = audioNow()
         try {
             if (!running) return@withContext
@@ -672,11 +685,8 @@ class CaptureService : Service() {
                 }
                 consecutiveErrors = 0
                 val snap = buffer.copyOf(n)
-                val pcmRaw = when {
-                    stereo -> AudioUtil.stereoToMono16k(snap, n, inputRate)
-                    inputRate != 16000 -> AudioUtil.monoTo16k(snap, inputRate)
-                    else -> snap
-                }
+                val mono = if (stereo) AudioUtil.stereoToMono(snap, n / 2) else snap
+                val pcmRaw = resampler?.process(mono) ?: mono
                 val pcm16 = if (!fromDevice && micGain != 1f) {
                     AudioUtil.applyGain(pcmRaw, micGain)
                 } else pcmRaw
@@ -910,6 +920,8 @@ class CaptureService : Service() {
         wakeLock = null
         try { persistSession() } catch (e: Exception) {
             SessionBus.fail(if (UiStrings.isEnglish) "Could not save transcript history" else "Gagal menyimpan riwayat transkrip")
+        } finally {
+            History.store.endSession(sessionId, ownerToken)
         }
         SessionBus.stop(keepError = SessionBus.status.value == CaptureStatus.ERROR)
         withContext(Dispatchers.Main) {
@@ -921,7 +933,7 @@ class CaptureService : Service() {
     private suspend fun persistSession() {
         val lines = SessionBus.lines.value
         if (lines.isEmpty() || lines == lastPersisted) return
-        History.store.save(Session(sessionId, startedAt, System.currentTimeMillis(), lines))
+        History.store.save(Session(sessionId, startedAt, System.currentTimeMillis(), lines), ownerToken)
         lastPersisted = lines
     }
 
@@ -942,6 +954,7 @@ class CaptureService : Service() {
             // ownership until all children have actually exited, preventing old audio
             // or a checkpoint from leaking into the next recording.
             scope.coroutineContext[Job]?.invokeOnCompletion {
+                if (sessionId.isNotBlank()) History.store.endSession(sessionId, ownerToken)
                 id.notula.app.core.SessionGuard.release(ownerToken)
             }
         }

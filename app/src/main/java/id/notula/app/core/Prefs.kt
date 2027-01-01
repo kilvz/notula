@@ -6,9 +6,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import id.notula.app.stt.QwenManager
 
-class PrefsStore(private val context: Context) {
+class PrefsStore(
+    private val context: Context,
+    prefsName: String = "notula_prefs"
+) {
 
-    private val sp = context.getSharedPreferences("notula_prefs", Context.MODE_PRIVATE)
+    private val sp = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
 
     init {
         // migrasi: paksa "selalu terjemahkan" aktif sekali untuk pengguna lama

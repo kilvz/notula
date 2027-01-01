@@ -55,6 +55,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -70,6 +72,7 @@ import id.notula.app.core.Engine
 import id.notula.app.core.History
 import id.notula.app.core.Prefs
 import id.notula.app.core.SessionBus
+import id.notula.app.core.SessionGuard
 import id.notula.app.core.TranscriptLine
 import id.notula.app.stt.SpeakerActions
 import id.notula.app.service.CaptureService
@@ -115,6 +118,7 @@ fun LiveScreen(
     val interim by SessionBus.interim.collectAsStateWithLifecycle()
     val fallbackNote by SessionBus.fallbackNote.collectAsStateWithLifecycle()
     val fileJob by id.notula.app.stt.FileJob.state.collectAsStateWithLifecycle()
+    val owned by SessionGuard.owned.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     var confirmClear by remember { mutableStateOf(false) }
     var renameLine by remember { mutableStateOf<TranscriptLine?>(null) }
@@ -125,6 +129,9 @@ fun LiveScreen(
     val stopping = status == CaptureStatus.STOPPING
     val fileBusy = fileJob.active
     val recording = running && !fileBusy
+    // Cleanup ownership survives after status becomes ERROR/IDLE while native
+    // work unwinds; keep starting disabled until the guard is truly released.
+    val draining = owned && !running && !stopping && !fileBusy
     val modelReady = remember(prefs.engine, prefs.localModelId) {
         prefs.engine != Engine.LOCAL || History.prefs.modelPath(Engine.LOCAL) != null
     }
@@ -363,7 +370,8 @@ fun LiveScreen(
             if (fileJob.finished && !fileJob.active) {
                 InfoBanner(
                     title = UiStrings.s077,
-                    body = UiText.linesSaved(lines.size),
+                    body = if (fileJob.soundOnly) UiText.soundLinesSaved(lines.size)
+                    else UiText.linesSaved(lines.size),
                     tone = Mint
                 )
             }
@@ -472,7 +480,10 @@ fun LiveScreen(
                         Box(
                             Modifier
                                 .size(96.dp)
-                                .clickable { id.notula.app.stt.FileJob.cancel() },
+                                .semantics { contentDescription = UiText.cancelTranscription }
+                                .clickable(
+                                    onClickLabel = UiText.cancelTranscription
+                                ) { id.notula.app.stt.FileJob.cancel() },
                             contentAlignment = Alignment.Center
                         ) {
                             androidx.compose.material3.CircularProgressIndicator(
@@ -491,9 +502,14 @@ fun LiveScreen(
                             )
                         }
                     } else {
-                        RecordButton(recording = running, busy = stopping) {
-                            // Saat berhenti, tombol menunggu (bukan memulai sesi baru).
-                            if (running) onStop() else if (!stopping) onStart()
+                        val busy = stopping || draining
+                        RecordButton(
+                            recording = running,
+                            busy = busy,
+                            enabled = !busy && (recording || !owned)
+                        ) {
+                            // Saat berhenti/menunggu cleanup, tombol tidak memulai sesi baru.
+                            if (running) onStop() else if (!busy && !owned) onStart()
                         }
                     }
                 }
@@ -505,6 +521,7 @@ fun LiveScreen(
                     interim.isNotBlank() -> interim
                     fileBusy -> UiText.transcribingFile(fileJob.done, fileJob.total)
                     stopping -> statusText.ifBlank { UiStrings.s367 }
+                    draining -> UiText.waitPreviousSession
                     running && statusText.isNotBlank() -> statusText
                     running -> UiStrings.s169
                     else -> prefs.mode.tagline
@@ -540,8 +557,9 @@ fun LiveScreen(
             text = { Text(UiStrings.s153) },
             confirmButton = {
                 TextButton(onClick = {
-                    if (!id.notula.app.core.SessionGuard.isBusy()) scope.launch {
-                        runCatching { History.store.clearAll() }.onSuccess { SessionBus.clearLines() }
+                    if (!SessionGuard.isBusy()) scope.launch {
+                        runCatching { History.store.clearAll() }
+                            .onSuccess { cleared -> if (cleared) SessionBus.clearLines() }
                             .onFailure { SessionBus.fail(it.message ?: "History deletion failed") }
                     }
                     confirmClear = false

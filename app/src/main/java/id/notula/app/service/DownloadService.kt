@@ -82,7 +82,7 @@ class DownloadService : Service() {
         if (intent?.action == ACTION_CANCEL) {
             ModelManager.cancel()
             QwenManager.cancel()
-            stopSelf()
+            stopDownloadUi()
             return START_NOT_STICKY
         }
         if (job?.isActive == true) return START_REDELIVER_INTENT
@@ -129,6 +129,27 @@ class DownloadService : Service() {
             stopSelf()
         }
         return START_REDELIVER_INTENT
+    }
+
+    /**
+     * Android 15+ calls this when the data-sync foreground service exceeds its
+     * time budget. Stop promptly, keep verified partial bytes for resume, and
+     * clear foreground/notification state to avoid a fatal service exception.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        val reason = UiText.downloadTimedOut
+        if (kind == KIND_QWEN) QwenManager.cancel(reason) else ModelManager.cancel(reason)
+        stopDownloadUi()
+    }
+
+    private fun stopDownloadUi() {
+        job?.cancel()
+        job = null
+        runCatching {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        }
+        runCatching { getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID) }
+        stopSelf()
     }
 
     private fun startForegroundCompat(notification: Notification) {

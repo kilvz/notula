@@ -584,6 +584,10 @@ fun LocalModelsCard(
                 )
             }
         }
+        if (prefs.customModelPath != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(UiText.customModelTrustNote, color = Amber, fontSize = 10.sp, lineHeight = 15.sp)
+        }
         if (progress.error != null) {
             Spacer(Modifier.height(6.dp))
             Text(progress.error ?: "", color = Coral, fontSize = 11.sp)

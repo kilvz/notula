@@ -39,7 +39,7 @@ Please don't include API keys or personal data in reports.
   - **Text and panel background colors** can be chosen, plus background opacity, line count, text alignment, and drag position.
 - **Transcription engines**
   - Local/offline: Whisper via whisper.cpp (99 languages). Choices: Tiny, Base Q5, Base, Small Q5, Small, Medium Q5, **Turbo Q5 (large-v3-turbo, best)**, Turbo FP16; you can also import your own `.bin`.
-  - **Qwen3-ASR 0.6B (experimental)** via sherpa-onnx: 30+ languages including Indonesian, 0.6B int8 decoder (±940 MB, arm64, RAM ≥6 GB). 2026 benchmarks show Indonesian WER ±5.0% vs Whisper large-v3-turbo ±8.8%, but it is slower and heavier. Marked **Experimental** in the UI; manual download, not part of auto-tuning.
+  - **Qwen3-ASR 0.6B (experimental)** via sherpa-onnx: 30+ languages including Indonesian, 0.6B int8 decoder (±940 MB, arm64, RAM ≥6 GB). It is heavier and slower than smaller Whisper models; Notula has not published a phone-specific Indonesian WER benchmark for this package. Marked **Experimental** in the UI; manual download, not part of auto-tuning.
   - **Device recommendation**: picks a model from RAM/SoC/performance without a long speed test.
   - Android on-device (`SpeechRecognizer`) — microphone only, Android 12+ and an installed on-device recognition service; never falls back to a network recognizer.
   - Cloud APIs with **your own key**: Groq, **Gemini 3 Flash** (limited free tier), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, and any OpenAI-compatible endpoint.
@@ -79,7 +79,7 @@ The fallback is shown as a **“Fallback mode”** banner on the Transcript scre
 | Free & fast | **Groq** `whisper-large-v3-turbo` (your own API key, free tier) — 20 req/min, 2,000/day, 8 hours of audio/day |
 | Free, context-aware | **Gemini 3 Flash** (`gemini-3-flash-preview`) — free daily quota |
 | Highest accuracy | **ElevenLabs Scribe v3** (`scribe_v3`) or **OpenAI** `gpt-transcribe` |
-| Best local accuracy | **Qwen3-ASR 0.6B** (experimental, ±940 MB, arm64 + RAM ≥6 GB) — Indonesian WER ±5.0% |
+| Experimental local option | **Qwen3-ASR 0.6B** (experimental, ±940 MB, arm64 + RAM ≥6 GB) — slower/heavier, not phone-benchmarked |
 | Offline/privacy | **Whisper large-v3-turbo Q5** (574 MB) on fast phones; Small Q5 (190 MB) for mid-range phones |
 | No download | **Android on-device** (microphone only) |
 
@@ -157,13 +157,24 @@ app/src/main/
 
 If Notula helps you — following conversations, calls, classes, or videos through live captions — please give the repo a ⭐ [star on GitHub](https://github.com/kilvz/notula/stargazers). It costs nothing, helps other people discover the project, and motivates continued development. Thank you!
 
+## v1.58 privacy and release changes
+
+- ML Kit offline is the default; Google/Automatic only after the user explicitly selects it. Upgrading from an older version resets saved legacy translation and speaker-matching choices once to ML Kit/off; users can opt back in deliberately and those new choices persist.
+- App-audio filtering uses Android UIDs, with no Accessibility service. An empty selection blocks capture; packages sharing a UID are captured together.
+- Custom servers require HTTPS; API keys and speaker embeddings are encrypted with Android Keystore. Imported custom model files are user-trusted and are not catalog-verified.
+- History uses transactional SQLite checkpoints; legacy JSON is imported atomically and malformed legacy files are preserved without blocking new saves. Active sessions are read-only until final save.
+- Cloud backup is disabled and backup/transfer exclusion rules are declared; some OEM phone-to-phone migration tools may still copy app data.
+- Play builds use private model storage and omit broad storage/package permissions. GitHub builds keep optional public model storage.
+- Test and release checklist: [hardening-validation.md](docs/hardening-validation.md).
+
 ## Component licenses
 
 - whisper.cpp — MIT.
 - sherpa-onnx — Apache-2.0.
-- ONNX Runtime — MIT.
-- Google ML Kit — Google Terms of Service.
-- TensorFlow Lite / LiteRT (YAMNet sound detection) — Apache-2.0.
+- ONNX Runtime — MIT (including its ThirdPartyNotices).
+- Google ML Kit — Google APIs Terms of Service.
+- TensorFlow Lite / LiteRT and YAMNet (sound detection) — Apache-2.0.
 - Google Fonts fonts — SIL Open Font License 1.1.
 - This app's code was created specifically for the Notula project.
-- Native libraries: whisper.cpp is vendored from source under `app/src/main/cpp/whisper.cpp`; sherpa-onnx and ONNX Runtime ship as prebuilt binaries in `app/src/main/jniLibs/` (see their upstream releases for provenance).
+- Full consolidated notice texts are bundled in the app (`app/src/main/assets/third_party_notices.txt`) and shown under Settings → About → Component licenses.
+- Native libraries: whisper.cpp is vendored from source under `app/src/main/cpp/whisper.cpp` (v1.7.6 / a8d002c retained subset); sherpa-onnx v2.0.3 and ONNX Runtime v1.28.2 ship as prebuilt binaries in `app/src/main/jniLibs/` (see `docs/native-provenance.md`).

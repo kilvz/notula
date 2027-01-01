@@ -64,6 +64,7 @@ import id.notula.app.core.EngineResolver
 import id.notula.app.core.History
 import id.notula.app.core.LocalModels
 import id.notula.app.core.SessionBus
+import id.notula.app.core.SessionGuard
 import id.notula.app.service.CaptureService
 import id.notula.app.overlay.OverlayService
 import id.notula.app.overlay.OverlayState
@@ -159,6 +160,11 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
 
     LaunchedEffect(Unit) {
         runCatching { History.store.load() }.onFailure { toast(it.message ?: "History load failed") }
+        when (History.store.legacyIssue.value) {
+            id.notula.app.core.SessionStore.LegacyIssue.MALFORMED -> toast(UiText.legacyHistoryMalformed)
+            id.notula.app.core.SessionStore.LegacyIssue.CLEANUP_FAILED -> toast(UiText.legacyHistoryCleanup)
+            null -> Unit
+        }
         if (prefs.onboardingDone && !id.notula.app.BuildConfig.PLAY_BUILD) {
             val version = runCatching {
                 ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
@@ -306,7 +312,10 @@ fun AppRoot(onKeepScreenOn: (Boolean) -> Unit) {
     }
 
     fun start() {
-        if (id.notula.app.core.SessionGuard.isBusy()) return
+        if (SessionGuard.isBusy()) {
+            if (SessionGuard.owned.value) toast(UiText.waitPreviousSession)
+            return
+        }
         FileJob.clear()
         // Fallback: online → lokal → Android built-in. Hanya berhenti bila tidak ada
         // mesin yang benar-benar siap.

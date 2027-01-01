@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,8 +32,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowOutward
 import androidx.compose.material.icons.rounded.Check
@@ -135,6 +138,7 @@ fun SettingsScreen(
     val tuner by LocalAutoTuner.state.collectAsStateWithLifecycle()
     val qwen by QwenManager.progress.collectAsStateWithLifecycle()
     var confirmReset by remember { mutableStateOf(false) }
+    var showLicenses by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
     var deleteRequest by remember { mutableStateOf<LocalModels.Model?>(null) }
     var modelsRev by remember { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -1186,7 +1190,15 @@ fun SettingsScreen(
                     "Notula ${appVersion(ctx)} · Whisper.cpp + sherpa-onnx + Compose",
                     color = TextLow, fontSize = 10.sp
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    UiStrings.s156,
+                    color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clickable { showLicenses = true }
+                        .padding(vertical = 4.dp)
+                )
+                Spacer(Modifier.height(4.dp))
                 Text(
                     UiText.starGithubNote,
                     color = VioletSoft, fontSize = 11.sp, fontWeight = FontWeight.Medium,
@@ -1255,6 +1267,11 @@ fun SettingsScreen(
                 Spacer(Modifier.height(12.dp))
                 DividerLine()
                 Spacer(Modifier.height(10.dp))
+                Text(
+                    UiText.updateSignatureNote,
+                    color = TextLow, fontSize = 10.sp, lineHeight = 14.sp
+                )
+                Spacer(Modifier.height(8.dp))
                 val scope = rememberCoroutineScope()
                 val update by UpdateState.available.collectAsStateWithLifecycle()
                 val checking by UpdateState.checking.collectAsStateWithLifecycle()
@@ -1369,7 +1386,8 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (!id.notula.app.core.SessionGuard.isBusy()) clearScope.launch {
-                        runCatching { History.store.clearAll() }.onSuccess { SessionBus.clearLines() }
+                        runCatching { History.store.clearAll() }
+                            .onSuccess { cleared -> if (cleared) SessionBus.clearLines() }
                             .onFailure { SessionBus.fail(it.message ?: "History deletion failed") }
                     }
                     confirmReset = false
@@ -1377,6 +1395,31 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmReset = false }) { Text(UiStrings.s029) }
+            },
+            containerColor = Surface1
+        )
+    }
+
+    if (showLicenses) {
+        val licenseText = remember {
+            runCatching {
+                ctx.assets.open("third_party_notices.txt").bufferedReader().use { it.readText() }
+            }.getOrDefault(UiStrings.s157)
+        }
+        AlertDialog(
+            onDismissRequest = { showLicenses = false },
+            title = { Text(UiStrings.s156) },
+            text = {
+                Box(
+                    Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(licenseText, color = TextMid, fontSize = 10.sp, lineHeight = 14.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLicenses = false }) { Text(UiStrings.s029) }
             },
             containerColor = Surface1
         )

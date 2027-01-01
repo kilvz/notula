@@ -73,12 +73,141 @@ class SessionStoreTest {
         }
     }
 
-    @Test fun malformedLegacyFileIsPreserved() = runBlocking {
+    @Test fun malformedLegacyFileIsPreservedAndNewSavesWork() = runBlocking {
         isolated { name, legacy ->
             legacy.writeText("not valid json")
             SessionStore(context, name, legacy).use { store ->
-                assertTrue(runCatching { store.load() }.isFailure)
+                store.load()
+                assertEquals(SessionStore.LegacyIssue.MALFORMED, store.legacyIssue.value)
                 assertEquals("not valid json", legacy.readText())
+                store.save(Session("new", 0, 10, listOf(
+                    TranscriptLine(1, "new transcript", 10, 0, null, "test")
+                )))
+            }
+            SessionStore(context, name, legacy).use { reopened ->
+                reopened.load()
+                assertEquals("new transcript", reopened.sessions.value.single().lines.single().text)
+                assertEquals("not valid json", legacy.readText())
+                assertEquals(SessionStore.LegacyIssue.MALFORMED, reopened.legacyIssue.value)
+            }
+        }
+    }
+
+    @Test fun legacyArrayWithBadRowIsPreservedAtomically() = runBlocking {
+        isolated { name, legacy ->
+            val input = JSONArray()
+                .put(JSONObject().put("id", "good").put("startedAt", 1).put("endedAt", 2)
+                    .put("lines", JSONArray()))
+                .put("not an object")
+            val bytes = input.toString()
+            legacy.writeText(bytes)
+            SessionStore(context, name, legacy).use { store ->
+                store.load()
+                assertEquals(SessionStore.LegacyIssue.MALFORMED, store.legacyIssue.value)
+                assertTrue(store.sessions.value.isEmpty())
+                assertEquals(bytes, legacy.readText())
+                store.save(Session("new", 3, 4, listOf(
+                    TranscriptLine(2, "still saved", 5, 0, null, "test")
+                )))
+            }
+            SessionStore(context, name, legacy).use { reopened ->
+                reopened.load()
+                assertEquals(listOf("new"), reopened.sessions.value.map { it.id })
+                assertEquals(bytes, legacy.readText())
+            }
+        }
+    }
+
+    @Test fun cleanupFailureAfterCommittedImportDoesNotDuplicateOrResurrect() = runBlocking {
+        isolated { name, legacy ->
+            val input = JSONArray().put(JSONObject().put("id", "old").put("startedAt", 1)
+                .put("endedAt", 10).put("lines", JSONArray().put(JSONObject().put("id", 3)
+                    .put("text", "legacy").put("timeMs", 5).put("offsetMs", 4)
+                    .put("engine", "test")))).toString()
+            legacy.writeText(input)
+            SessionStore(context, name, legacy, deleteLegacy = { false }).use { store ->
+                store.load()
+                assertEquals(SessionStore.LegacyIssue.CLEANUP_FAILED, store.legacyIssue.value)
+                assertTrue(legacy.exists())
+                assertEquals("legacy", store.sessions.value.single().lines.single().text)
+                store.save(Session("new", 20, 30, listOf(
+                    TranscriptLine(4, "new line", 25, 0, null, "test")
+                )))
+                assertTrue(store.delete("old"))
+            }
+            // Even with the old plaintext file still present, the committed
+            // marker prevents re-importing deleted sessions. Cleanup retries.
+            SessionStore(context, name, legacy).use { reopened ->
+                reopened.load()
+                assertFalse(legacy.exists())
+                assertEquals(listOf("new"), reopened.sessions.value.map { it.id })
+                assertNull(reopened.legacyIssue.value)
+            }
+        }
+    }
+
+    @Test fun activeWriterBlocksDeleteAndStaleEdits() = runBlocking {
+        isolated { name, legacy ->
+            val line = TranscriptLine(1, "A", 10, 0, null, "test")
+            val session = Session("active", 0, 10, listOf(line))
+            SessionStore(context, name, legacy).use { store ->
+                store.beginSession(session.id, "writer")
+                store.save(session, "writer")
+                assertEquals(setOf(session.id), store.activeSessionIds.value)
+                assertFalse(store.delete(session.id))
+                assertNull(store.updateSession(session.id) { it.copy(lines = emptyList()) })
+                assertTrue(runCatching { store.save(session.copy(endedAt = 11)) }.isFailure)
+                store.save(session.copy(lines = listOf(line, line.copy(id = 2, text = "B", offsetMs = 100))), "writer")
+                store.endSession(session.id, "writer")
+                assertTrue(store.activeSessionIds.value.isEmpty())
+                // A residual checkpoint from the old writer must not resurrect.
+                assertTrue(runCatching { store.save(session, "writer") }.isFailure)
+                assertTrue(store.delete(session.id))
+            }
+            SessionStore(context, name, legacy).use { reopened ->
+                reopened.load()
+                assertTrue(reopened.sessions.value.isEmpty())
+            }
+        }
+    }
+
+    @Test fun completedSessionEditUsesLatestStoredSnapshot() = runBlocking {
+        isolated { name, legacy ->
+            val first = TranscriptLine(1, "first", 10, 0, null, "test")
+            val second = TranscriptLine(2, "second", 20, 1000, null, "test")
+            SessionStore(context, name, legacy).use { store ->
+                store.save(Session("done", 0, 20, listOf(first, second)))
+                val updated = store.updateSession("done") { current ->
+                    current.copy(lines = current.lines.map { it.copy(speaker = "Budi") })
+                }
+                assertNotNull(updated)
+                assertEquals(2, updated!!.lines.size)
+                assertEquals("Budi", updated.lines.first().speaker)
+            }
+            SessionStore(context, name, legacy).use { reopened ->
+                reopened.load()
+                val saved = reopened.sessions.value.single()
+                assertEquals(listOf("first", "second"), saved.lines.map { it.text })
+                assertTrue(saved.lines.all { it.speaker == "Budi" })
+            }
+        }
+    }
+
+    @Test fun appendOnlyCheckpointSurvivesReopen() = runBlocking {
+        isolated { name, legacy ->
+            val one = TranscriptLine(1, "one", 10, 0, null, "test")
+            val two = one.copy(id = 2, text = "two", offsetMs = 500)
+            SessionStore(context, name, legacy).use { store ->
+                store.beginSession("import", "writer")
+                store.appendLines("import", 0, 10, listOf(one), "writer")
+                store.appendLines("import", 0, 20, listOf(two), "writer")
+                store.endSession("import", "writer")
+            }
+            SessionStore(context, name, legacy).use { reopened ->
+                reopened.load()
+                val session = reopened.sessions.value.single()
+                assertEquals(20L, session.endedAt)
+                assertEquals(listOf("one", "two"), session.lines.map { it.text })
             }
         }
     }

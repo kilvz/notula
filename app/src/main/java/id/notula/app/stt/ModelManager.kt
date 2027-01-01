@@ -184,10 +184,10 @@ object ModelManager {
         else UiText.modelsSomeBad(ok, bad)
     }
 
-    fun cancel() {
+    fun cancel(error: String = UiText.cancelled) {
         cancelled = true
         job?.cancel()
-        _progress.value = _progress.value.copy(active = false, error = UiText.cancelled)
+        _progress.value = _progress.value.copy(active = false, error = error)
     }
 
     fun delete(ctx: Context, id: String) {

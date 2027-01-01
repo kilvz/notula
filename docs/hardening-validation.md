@@ -10,7 +10,8 @@ This checklist describes tests to run, not test results. Do not tag or publish u
 - Inspect merged manifests: Play must not declare MANAGE_EXTERNAL_STORAGE, QUERY_ALL_PACKAGES, or the legacy Accessibility service. Both must reject cleartext.
 - Configure the four CI signing secrets using the **existing** GitHub signing identity: CI_KEYSTORE_B64, CI_KEYSTORE_PASSWORD, CI_KEY_PASSWORD, CI_KEY_ALIAS. Do not rotate the key merely because its old password was public.
 - Verify certificate identity against the installed prior release before tagging; GitHub APK and Play upload signing are separate.
-- Verify the final signed APK and SHA-256 artifact. Ensure a previous APK upgrades without deleting history.
+- Verify the final signed APK and SHA-256 artifact. Ensure a previous APK upgrades without deleting history. CI verifies the signer SHA-256 against the verified v1.40 baseline `311c0178048e310e38c2bf210e23ff4f1921868a4e7a0d0175980644cc5e2cde`; use manual `workflow_dispatch` with `sign_candidate=true` for a private signed candidate without publication.
+- Gradle wrapper distribution is pinned by SHA-256 and GitHub Actions are pinned to commit SHAs. The consolidated third-party notice asset must be present in both artifacts (checked by `verify_artifacts.py`). Dependency constraints resolve Guava 33.7.2-android and Commons Lang 3.18.0 in both flavors.
 
 ## Device and regression matrix
 
@@ -21,7 +22,9 @@ Android 10/11, 12/13, 14/15 and 16 on representative arm64 hardware, including 4
 - Import short and hour-long WAV, MP3, M4A, Ogg/Opus, damaged files and cancel during decoding/API request. Check original media offsets, partial history and error status.
 - Disconnect network during cloud capture. Check fallback when local model fits, and explicit error when unavailable. On older devices, no network recognizer should start as Android offline fallback.
 - Verify real phrases such as "Terima kasih", "Silakan" and "Thank you." survive. Verify model templates are removed.
-- Test plaintext migration on a device with old history and voice profiles. Kill the process during migration/checkpoint; verify no duplication, deletion resurrection or corrupted history. Test Keystore reset and low disk.
+- Test plaintext migration on a device with old history and voice profiles. Kill the process during migration/checkpoint; verify no duplication, deletion resurrection or corrupted history. Malformed legacy JSON and failed post-import cleanup must leave the old bytes intact while new SQLite saves still work; active writer sessions reject delete/stale edits until final release. Test Keystore reset and low disk.
+- Verify one-time privacy migration from v1.40: legacy Auto/on and deliberately chosen Google/on both start at ML Kit/off; deliberate post-migration opt-ins persist after relaunch; unrelated prefs/history/profiles remain.
+- Verify Qwen resume with partial files, exact-size partials, invalid old targets, HTTP 200/206/416 and insufficient space; verify Android 15+ data-sync timeout stops gracefully with partials retained.
 - Inspect device network traffic with consent and synthetic speech. Verify ML Kit mode does not upload audio or text; explicitly chosen Google mode sends text only; cleartext custom endpoints are refused.
 - Run TalkBack on start/stop, overlay controls, permission prompts, history and settings, with large fonts and display scaling. Confirm controls have names, large touch areas and status feedback.
 

@@ -41,6 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -74,6 +75,7 @@ import id.notula.app.core.UiStrings
 @Composable
 fun HistoryScreen(onBack: () -> Unit) {
     val sessions by History.store.sessions.collectAsStateWithLifecycle()
+    val activeIds by History.store.activeSessionIds.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf<Session?>(null) }
 
     Column(
@@ -132,9 +134,13 @@ fun HistoryScreen(onBack: () -> Unit) {
         }
     }
 
-    selected?.let { session ->
+    selected?.let { selectedSession ->
+        // Resolve against the live store snapshot so checkpoint lines appear
+        // while a session is still being written.
+        val live = sessions.firstOrNull { it.id == selectedSession.id } ?: selectedSession
         SessionDetail(
-            session = session,
+            session = live,
+            active = live.id in activeIds,
             onDismiss = { selected = null },
             onUpdated = { selected = it }
         )
@@ -182,6 +188,7 @@ private fun SessionCard(session: Session, onClick: () -> Unit) {
 @Composable
 private fun SessionDetail(
     session: Session,
+    active: Boolean,
     onDismiss: () -> Unit,
     onUpdated: (Session) -> Unit = {}
 ) {
@@ -203,6 +210,13 @@ private fun SessionDetail(
                 "${session.lines.size} baris · ${Fmt.duration(session.endedAt - session.startedAt)}",
                 color = TextLow, fontSize = 11.5.sp
             )
+            if (active) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    UiText.sessionActiveReadOnly,
+                    color = VioletSoft, fontSize = 11.sp, lineHeight = 16.sp
+                )
+            }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ActionPill(UiStrings.s256, Icons.Rounded.ContentCopy, VioletSoft) {
@@ -216,12 +230,13 @@ private fun SessionDetail(
                     }
                     ctx.startActivity(Intent.createChooser(send, UiStrings.s019))
                 }
-                ActionPill(UiStrings.s099, Icons.Rounded.Delete, Coral) {
+                ActionPill(UiStrings.s099, Icons.Rounded.Delete, Coral, enabled = !active) {
                     scope.launch {
-                        History.store.delete(session.id)
-                        if (SessionBus.status.value == CaptureStatus.IDLE) SessionBus.clearLines()
+                        if (History.store.delete(session.id)) {
+                            if (SessionBus.status.value == CaptureStatus.IDLE) SessionBus.clearLines()
+                            onDismiss()
+                        }
                     }
-                    onDismiss()
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -273,7 +288,10 @@ private fun SessionDetail(
                                 }
                                 line.speaker?.let { spk ->
                                     Spacer(Modifier.width(8.dp))
-                                    SpeakerBadge(spk, line.speakerGender) { renameLine = line }
+                                    SpeakerBadge(
+                                        spk, line.speakerGender,
+                                        if (active) null else ({ renameLine = line })
+                                    )
                                 }
                             }
                             Spacer(Modifier.height(2.dp))
@@ -301,8 +319,11 @@ private fun SessionDetail(
             onDismiss = { renameLine = null },
             onConfirm = { name ->
                 renameLine = null
-                scope.launch {
-                    runCatching { onUpdated(SpeakerActions.applySession(session, line, name)) }
+                if (!active) {
+                    scope.launch {
+                        val updated = runCatching { SpeakerActions.applySession(session, line, name) }.getOrNull()
+                        if (updated != null) onUpdated(updated)
+                    }
                 }
             }
         )
@@ -314,14 +335,16 @@ private fun ActionPill(
     text: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     tone: Color,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Row(
         Modifier
+            .alpha(if (enabled) 1f else 0.4f)
             .clip(RoundedCornerShape(11.dp))
             .background(tone.copy(alpha = 0.10f))
             .border(1.dp, tone.copy(alpha = 0.28f), RoundedCornerShape(11.dp))
-            .clickable { onClick() }
+            .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

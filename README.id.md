@@ -40,7 +40,7 @@ Jangan sertakan API key atau data pribadi dalam laporan.
   - **Warna teks & warna latar panel** bisa dipilih, plus kepekatan latar, jumlah baris, rata teks, dan posisi geser.
 - **Mesin transkripsi**
   - Lokal/offline: Whisper via whisper.cpp (99 bahasa). Pilihan: Tiny, Base Q5, Base, Small Q5, Small, Medium Q5, **Turbo Q5 (large-v3-turbo, terbaik)**, Turbo FP16; bisa impor `.bin` sendiri.
-  - **Qwen3-ASR 0.6B (eksperimental)** lewat sherpa-onnx: 30+ bahasa termasuk Indonesia, decoder 0,6B int8 (±940 MB, arm64, RAM ≥6 GB). Benchmark 2026 menunjukkan WER Indonesia ±5,0% vs Whisper large-v3-turbo ±8,8%, tetapi lebih lambat dan berat. Ditandai **Eksperimental** di UI; unduhan manual, bukan bagian dari auto-tune.
+  - **Qwen3-ASR 0.6B (eksperimental)** lewat sherpa-onnx: 30+ bahasa termasuk Indonesia, decoder 0,6B int8 (±940 MB, arm64, RAM ≥6 GB). Lebih berat dan lambat daripada model Whisper kecil; Notula belum mempublikasikan benchmark WER Indonesia khusus HP untuk paket ini. Ditandai **Eksperimental** di UI; unduhan manual, bukan bagian dari auto-tune.
   - **Rekomendasi perangkat**: memilih model dari RAM/SoC/performa tanpa uji kecepatan yang lama.
   - Android on-device (`SpeechRecognizer`) — khusus mic, Android 12+ dengan layanan pengenalan offline yang tersedia.
   - API cloud dengan **kunci Anda sendiri**: Groq, **Gemini 3 Flash** (kuota gratis terbatas), OpenAI `gpt-transcribe`, ElevenLabs `scribe_v3`, Deepgram `nova-3`, dan endpoint OpenAI-compatible apa pun.
@@ -80,7 +80,7 @@ Fallback ditampilkan sebagai banner **“Mode fallback”** di layar Transkrip d
 | Gratis & cepat | **Groq** `whisper-large-v3-turbo` (API key Anda sendiri, kuota gratis) — 20 req/menit, 2.000/hari, 8 jam audio/hari |
 | Gratis, paham konteks | **Gemini 3 Flash** (`gemini-3-flash-preview`) — kuota harian gratis |
 | Akurasi tertinggi | **ElevenLabs Scribe v3** (`scribe_v3`) atau **OpenAI** `gpt-transcribe` |
-| Akurasi lokal terbaik | **Qwen3-ASR 0.6B** (eksperimental, ±940 MB, arm64 + RAM ≥6 GB) — WER Indonesia ±5,0% |
+| Opsi lokal eksperimental | **Qwen3-ASR 0.6B** (eksperimental, ±940 MB, arm64 + RAM ≥6 GB) — lebih lambat/berat, belum diuji benchmark di HP |
 | Offline/privasi | **Whisper large-v3-turbo Q5** (574 MB) di HP kencang; Small Q5 (190 MB) untuk HP menengah |
 | Tanpa unduh | **Android on-device** (khusus mikrofon) |
 
@@ -160,18 +160,20 @@ Jika Notula membantu Anda — mengikuti percakapan, panggilan, kelas, atau video
 
 - whisper.cpp — MIT.
 - sherpa-onnx — Apache-2.0.
-- ONNX Runtime — MIT.
-- Google ML Kit — Google Terms of Service.
-- TensorFlow Lite / LiteRT (deteksi bunyi YAMNet) — Apache-2.0.
+- ONNX Runtime — MIT (termasuk ThirdPartyNotices).
+- Google ML Kit — Google APIs Terms of Service.
+- TensorFlow Lite / LiteRT dan YAMNet (deteksi bunyi) — Apache-2.0.
 - Fonta Google Fonts — SIL Open Font License 1.1.
 - Kode aplikasi ini dibuat khusus untuk proyek Notula.
-- Library native: whisper.cpp disertakan dari sumber di `app/src/main/cpp/whisper.cpp`; sherpa-onnx dan ONNX Runtime disertakan sebagai binary siap pakai di `app/src/main/jniLibs/` (lihat rilis upstream masing-masing untuk asal-usulnya).
+- Teks lisensi gabungan disertakan di aplikasi (`app/src/main/assets/third_party_notices.txt`) dan ditampilkan di Atur → Tentang → Lisensi komponen.
+- Library native: whisper.cpp disertakan dari sumber di `app/src/main/cpp/whisper.cpp` (subset v1.7.6 / a8d002c); sherpa-onnx v2.0.3 dan ONNX Runtime v1.28.2 disertakan sebagai binary siap pakai di `app/src/main/jniLibs/` (lihat `docs/native-provenance.md`).
 
 ## Perubahan keamanan v1.58
 
-- ML Kit offline adalah default; Google/Otomatis hanya setelah pilihan pengguna.
-- Filter audio berdasarkan UID, tanpa layanan Aksesibilitas. Daftar kosong menghentikan capture aplikasi.
-- Server kustom wajib HTTPS; API key tidak disimpan dalam teks biasa. Fitur pengenalan suara/pembicara bersifat opt-in.
-- Riwayat disimpan secara transaksional dengan checkpoint; data JSON lama diimpor sebelum dihapus.
+- ML Kit offline adalah default; Google/Otomatis hanya setelah pilihan pengguna. Saat upgrade dari versi lama, pilihan terjemahan dan pencocokan pembicara yang tersimpan direset sekali ke ML Kit/off; pengguna bisa memilih lagi secara sengaja dan pilihan baru itu bertahan.
+- Filter audio berdasarkan UID, tanpa layanan Aksesibilitas. Daftar kosong menghentikan capture aplikasi; paket yang berbagi UID terekam bersama.
+- Server kustom wajib HTTPS; API key dan embedding suara dienkripsi dengan Android Keystore. Berkas model kustom yang diimpor adalah tepercaya pengguna dan tidak diverifikasi katalog.
+- Riwayat disimpan secara transaksional dengan checkpoint SQLite; JSON lama diimpor secara atomik dan berkas lama yang rusak dipertahankan tanpa menghalangi penyimpanan baru. Sesi yang sedang aktif bersifat baca-saja sampai penyimpanan akhir.
+- Backup cloud dinonaktifkan dan aturan pengecualian backup/transfer dideklarasikan; sebagian alat migrasi OEM tetap mungkin menyalin data aplikasi.
 - Build Play menggunakan penyimpanan privat dan tidak meminta akses semua berkas/aplikasi. Build GitHub tetap menyediakan penyimpanan model publik opsional.
 - Checklist uji dan rilis: [hardening-validation.md](docs/hardening-validation.md).

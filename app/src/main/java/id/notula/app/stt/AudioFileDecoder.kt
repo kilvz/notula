@@ -52,6 +52,9 @@ object AudioFileDecoder {
             var inputDone = false
             var outputDone = false
             var guard = 0
+            var streamResampler: AudioUtil.StreamingResampler? = null
+            var streamRate = -1
+            var lastEndMs = 0L
 
             while (!outputDone) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -106,16 +109,29 @@ object AudioFileDecoder {
                                     tmp
                                 }
                             }
-                            val normalized = normalize(pcm, channels, sampleRate)
+                            val mono = downmix(pcm, channels)
+                            val normalized = if (sampleRate == 16000 || mono.isEmpty()) mono else {
+                                val r = streamResampler?.takeIf { streamRate == sampleRate }
+                                    ?: AudioUtil.StreamingResampler(sampleRate, 16000).also {
+                                        streamResampler = it
+                                        streamRate = sampleRate
+                                    }
+                                r.process(mono)
+                            }
                             val offset = (info.presentationTimeUs / 1000).coerceAtLeast(0L)
                             codec.releaseOutputBuffer(outIdx, false)
-                            if (normalized.isNotEmpty()) consume(normalized, offset)
+                            if (normalized.isNotEmpty()) {
+                                lastEndMs = offset + normalized.size / 16L
+                                consume(normalized, offset)
+                            }
                         } else codec.releaseOutputBuffer(outIdx, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
                     }
                 }
             }
-
+            streamResampler?.flush()?.takeIf { it.isNotEmpty() }?.let { tail ->
+                consume(tail, lastEndMs)
+            }
         } finally {
             decoder?.let { codec ->
                 runCatching { codec.stop() }
@@ -125,13 +141,20 @@ object AudioFileDecoder {
         }
     }
 
-    internal fun normalize(pcm: ShortArray, channels: Int, sampleRate: Int): ShortArray {
-        require(channels > 0 && sampleRate > 0)
-        val mono = if (channels == 1) pcm else ShortArray(pcm.size / channels) { frame ->
+    internal fun downmix(pcm: ShortArray, channels: Int): ShortArray {
+        require(channels > 0)
+        if (channels == 1) return pcm
+        val frames = pcm.size / channels
+        return ShortArray(frames) { frame ->
             var sum = 0L
             for (c in 0 until channels) sum += pcm[frame * channels + c]
             (sum / channels).toShort()
         }
+    }
+
+    internal fun normalize(pcm: ShortArray, channels: Int, sampleRate: Int): ShortArray {
+        require(channels > 0 && sampleRate > 0)
+        val mono = downmix(pcm, channels)
         return if (sampleRate == 16000 || mono.isEmpty()) mono else AudioUtil.resample(mono, sampleRate, 16000)
     }
 

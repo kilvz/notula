@@ -11,10 +11,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import id.notula.app.core.History
 import id.notula.app.core.ModelPaths
 import id.notula.app.util.Hash
@@ -26,12 +28,13 @@ import id.notula.app.core.SessionGuard
  * Unduh model Qwen3-ASR 0.6B (int8) untuk sherpa-onnx.
  *
  * Model ini besar (±940 MB) dan hanya tersedia untuk arm64.
- * Ditandai eksperimental: lebih akurat untuk bahasa Indonesia, tetapi butuh
- * RAM besar dan waktu inferensi lebih lama daripada Whisper kecil.
+ * Ditandai eksperimental: lebih berat dan lebih lambat daripada Whisper kecil.
  */
 object QwenManager {
 
-    const val REPO = "https://huggingface.co/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/resolve/main"
+    /** Pin a revision so checksummed files cannot move under resolve/main. */
+    const val REVISION = "68818b2313fe77bd06f6a7c5068ff3ef59d02b8a"
+    const val REPO = "https://huggingface.co/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/resolve/$REVISION"
 
     data class Remote(val path: String, val bytes: Long, val sha256: String)
 
@@ -101,15 +104,22 @@ object QwenManager {
     fun files(context: Context): List<FileState> {
         val root = dir(context)
         return FILES.map { f ->
-            val file = File(root, f.path)
-            FileState(f.path, if (file.exists()) file.length() else 0L, f.bytes)
+            val target = File(root, f.path)
+            val part = File(target.absolutePath + ".part")
+            val targetBytes = if (target.isFile) target.length().coerceAtMost(f.bytes) else 0L
+            val partBytes = if (targetBytes < f.bytes && part.isFile)
+                part.length().coerceIn(0L, f.bytes - targetBytes) else 0L
+            FileState(f.path, targetBytes + partBytes, f.bytes)
         }
     }
 
-    fun isPartial(context: Context): Boolean {
-        val states = files(context)
-        return states.any { it.have > 0 && it.have < (it.need * 0.95).toLong() }
+    fun isPartial(context: Context): Boolean = files(context).any {
+        it.have > 0 && it.have < it.need
     }
+
+    /** Testable required-bytes calculation for the chosen destination. */
+    internal fun requiredBytes(prepared: List<Prepared>): Long =
+        prepared.filterNot { it.complete }.sumOf { it.remote.bytes - it.resumeFrom }
 
     fun isVerified(context: Context): Boolean = File(dir(context), ".verified").exists()
 
@@ -118,7 +128,7 @@ object QwenManager {
         var ok = true
         for (f in FILES) {
             val file = File(root, f.path)
-            if (!file.exists() || file.length() < (f.bytes * 0.98).toLong()) {
+            if (!file.isFile || file.length() != f.bytes) {
                 ok = false
                 break
             }
@@ -150,9 +160,79 @@ object QwenManager {
         }
     }
 
-    fun installedBytes(context: Context): Long {
-        val root = dir(context)
-        return FILES.sumOf { f -> File(root, f.path).takeIf { it.exists() }?.length() ?: 0L }
+    /** Bytes already present (complete files plus bounded partials) for UI progress. */
+    fun installedBytes(context: Context): Long = files(context).sumOf { it.have }
+
+    /** Pure preparation step for resume/preflight; testable without network. */
+    internal data class Prepared(
+        val remote: Remote,
+        val target: File,
+        val part: File,
+        val complete: Boolean,
+        val resumeFrom: Long
+    )
+
+    internal fun prepareFiles(
+        root: File,
+        remotes: List<Remote> = FILES,
+        hash: (File) -> String? = { Hash.sha256(it) },
+        finalize: (File, File) -> Boolean = ::atomicFinalize
+    ): List<Prepared> {
+        root.mkdirs()
+        val result = ArrayList<Prepared>(remotes.size)
+        for (f in remotes) {
+            val target = File(root, f.path)
+            val part = File(target.absolutePath + ".part")
+            target.parentFile?.mkdirs()
+            if (target.exists()) {
+                val valid = target.isFile && target.length() == f.bytes &&
+                    hash(target)?.equals(f.sha256, ignoreCase = true) == true
+                if (valid) {
+                    // A verified target needs no partial; remove stale leftovers.
+                    if (part.exists()) runCatching { part.deleteRecursively() }
+                    result += Prepared(f, target, part, complete = true, resumeFrom = 0L)
+                    continue
+                }
+                // Wrong-size/invalid old target occupies space; reclaim it.
+                runCatching { target.deleteRecursively() }
+            }
+            if (part.exists() && !part.isFile) runCatching { part.deleteRecursively() }
+            var have = if (part.isFile) part.length() else 0L
+            if (have > f.bytes) {
+                part.delete()
+                have = 0L
+            }
+            if (have == f.bytes && have > 0) {
+                // Complete-sized partial: verify locally before any Range request
+                // (avoids a repeated HTTP 416 on a full invalid .part).
+                if (hash(part)?.equals(f.sha256, ignoreCase = true) == true) {
+                    check(finalize(part, target)) { UiText.saveModelFailed }
+                    result += Prepared(f, target, part, complete = true, resumeFrom = 0L)
+                    continue
+                }
+                part.delete()
+                have = 0L
+            }
+            result += Prepared(f, target, part, complete = false, resumeFrom = have)
+        }
+        return result
+    }
+
+    private fun atomicFinalize(part: File, target: File): Boolean {
+        return try {
+            Files.move(part.toPath(), target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            true
+        } catch (_: AtomicMoveNotSupportedException) {
+            try {
+                Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     @Volatile private var cancelled = false
@@ -169,59 +249,93 @@ object QwenManager {
         }
         cancelled = false
         val root = dir(context)
-        var already = 0L
         _progress.value = Progress(active = true)
         return try {
             if (History.prefs.prefs.corruptModels.contains("qwen")) {
-                dir(context).deleteRecursively()
-                dir(context).mkdirs()
+                root.deleteRecursively()
+                root.mkdirs()
                 History.prefs.update { it.copy(corruptModels = it.corruptModels - "qwen") }
             }
-            val free = context.filesDir.usableSpace
-            val need = totalBytes - installedBytes(context)
-            if (free < need) {
+            val prepared = prepareFiles(root, FILES)
+            val need = prepared.filterNot { it.complete }.sumOf { it.remote.bytes - it.resumeFrom }
+            val free = root.usableSpace
+            if (need > 0 && free < need) {
                 _progress.value = Progress(
                     active = false,
+                    downloaded = installedBytes(context),
                     error = UiText.storageShort(need / 1024 / 1024, free / 1024 / 1024)
                 )
                 return false
             }
-            for (f in FILES) {
+            var completedBytes = prepared.filter { it.complete }.sumOf { it.remote.bytes }
+            _progress.value = _progress.value.copy(
+                downloaded = prepared.sumOf { if (it.complete) it.remote.bytes else it.resumeFrom }
+            )
+            for (p in prepared) {
                 if (cancelled) {
                     _progress.value = Progress(active = false, downloaded = installedBytes(context), error = UiText.cancelled)
                     return false
                 }
-                val target = File(root, f.path)
-                target.parentFile?.mkdirs()
-                if (target.isFile && target.length() == f.bytes && Hash.sha256(target).equals(f.sha256, ignoreCase = true)) {
-                    already += target.length()
-                    _progress.value = _progress.value.copy(downloaded = already)
-                    continue
-                }
-                _progress.value = _progress.value.copy(currentFile = f.path, downloaded = already)
-                val part = File(target.absolutePath + ".part")
-                val have = if (part.exists()) part.length() else 0L
-                val builder = Request.Builder().url("$REPO/${f.path}")
-                if (have > 0) builder.header("Range", "bytes=$have-")
-                client.newCall(builder.build()).execute().use { res ->
-                    if (!res.isSuccessful) error(UiText.qwenDownloadFailed(f.path, res.code))
-                    val body = res.body ?: error(UiText.emptyResponseFor(f.path))
-                    val append = have > 0 && res.code == 206
-                    val start = if (append) have else 0L
-                    if (!append && part.exists()) part.delete()
-                    java.io.FileOutputStream(part, append).use { out ->
-                        body.byteStream().use { input ->
-                            val buf = ByteArray(512 * 1024)
-                            var read: Int
-                            var sum = 0L
-                            while (input.read(buf).also { read = it } > 0) {
-                                if (cancelled) error(UiText.cancelled)
-                                out.write(buf, 0, read)
-                                sum += read
-                                _progress.value = _progress.value.copy(downloaded = already + start + sum)
+                if (p.complete) continue
+                val f = p.remote
+                val target = p.target
+                val part = p.part
+                _progress.value = _progress.value.copy(currentFile = f.path, downloaded = completedBytes + p.resumeFrom)
+
+                // Retry once from zero if a stale partial triggers HTTP 416.
+                var retriedWithoutRange = false
+                while (true) {
+                    if (cancelled) error(UiText.cancelled)
+                    var have = if (part.isFile) part.length() else 0L
+                    if (have > f.bytes || have == f.bytes) {
+                        if (have == f.bytes &&
+                            Hash.sha256(part)?.equals(f.sha256, ignoreCase = true) == true &&
+                            atomicFinalize(part, target)
+                        ) {
+                            break
+                        }
+                        part.delete()
+                        have = 0L
+                    }
+                    val builder = Request.Builder().url("$REPO/${f.path}")
+                    if (have > 0) builder.header("Range", "bytes=$have-")
+                    var retry = false
+                    client.newCall(builder.build()).execute().use { res ->
+                        if (res.code == 416 && have > 0 && !retriedWithoutRange) {
+                            retriedWithoutRange = true
+                            part.delete()
+                            retry = true
+                        } else {
+                            if (!res.isSuccessful) error(UiText.qwenDownloadFailed(f.path, res.code))
+                            val body = res.body ?: error(UiText.emptyResponseFor(f.path))
+                            val append = have > 0 && res.code == 206
+                            val start = if (append) have else 0L
+                            if (append && !validContentRange(res.header("Content-Range"), have, f.bytes)) {
+                                error(UiText.qwenDownloadFailed(f.path, res.code))
+                            }
+                            val length = body.contentLength()
+                            if (length >= 0 && start + length > f.bytes) error(UiText.fileIncompleteFor(f.path))
+                            if (!append && part.exists()) part.delete()
+                            java.io.FileOutputStream(part, append).use { out ->
+                                body.byteStream().use { input ->
+                                    val buf = ByteArray(512 * 1024)
+                                    var read: Int
+                                    var sum = 0L
+                                    while (input.read(buf).also { read = it } > 0) {
+                                        if (cancelled) error(UiText.cancelled)
+                                        sum += read
+                                        if (start + sum > f.bytes) error(UiText.fileIncompleteFor(f.path))
+                                        out.write(buf, 0, read)
+                                        _progress.value = _progress.value.copy(
+                                            downloaded = completedBytes + start + sum
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
+                    if (retry) continue
+                    break
                 }
                 if (part.length() != f.bytes) error(UiText.fileIncompleteFor(f.path))
                 val hash = Hash.sha256(part)
@@ -229,9 +343,9 @@ object QwenManager {
                     part.delete()
                     error(UiText.checksumMismatchFor(f.path))
                 }
-                if (target.exists()) target.delete()
-                check(part.renameTo(target)) { UiText.saveModelFailed }
-                already += target.length()
+                if (!atomicFinalize(part, target)) error(UiText.saveModelFailed)
+                completedBytes += target.length()
+                _progress.value = _progress.value.copy(downloaded = completedBytes)
             }
             File(root, ".verified").writeText("ok")
             History.prefs.update {
@@ -249,10 +363,20 @@ object QwenManager {
         }
     }
 
-    fun cancel() {
+    private fun validContentRange(header: String?, have: Long, total: Long): Boolean {
+        if (header.isNullOrBlank()) return false
+        // bytes START-END/TOTAL
+        val match = Regex("^bytes\\s+(\\d+)-(\\d+)/(\\d+)$").matchEntire(header.trim()) ?: return false
+        val start = match.groupValues[1].toLongOrNull() ?: return false
+        val end = match.groupValues[2].toLongOrNull() ?: return false
+        val size = match.groupValues[3].toLongOrNull() ?: return false
+        return start == have && end == total - 1 && size == total
+    }
+
+    fun cancel(error: String = UiText.cancelled) {
         cancelled = true
         job?.cancel()
-        _progress.value = _progress.value.copy(active = false, error = UiText.cancelled)
+        _progress.value = _progress.value.copy(active = false, error = error)
     }
 
     fun delete(context: Context) {

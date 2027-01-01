@@ -39,6 +39,7 @@ import id.notula.app.core.CaptureStatus
 import id.notula.app.core.History
 import id.notula.app.core.Prefs
 import id.notula.app.core.SessionBus
+import id.notula.app.core.SessionGuard
 import id.notula.app.service.CaptureService
 import id.notula.app.ui.Fonts
 import id.notula.app.util.Fmt
@@ -121,9 +122,10 @@ class OverlayService : Service() {
             }.collect { withContext(Dispatchers.Main) { runCatching { render() } } }
         }
         scope.launch {
-            SessionBus.status.collect { st ->
-                withContext(Dispatchers.Main) { updateRecButton(st) }
-            }
+            combine(SessionBus.status, SessionGuard.owned) { st, owned -> st to owned }
+                .collect { (st, owned) ->
+                    withContext(Dispatchers.Main) { updateRecButton(st, owned) }
+                }
         }
         scope.launch {
             History.prefs.state.collect { p ->
@@ -195,9 +197,10 @@ class OverlayService : Service() {
         }
         header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        fun tool(label: String, size: Float = 11.5f, action: () -> Unit): TextView =
+        fun tool(label: String, size: Float = 11.5f, description: String, action: () -> Unit): TextView =
             TextView(this).apply {
                 text = label
+                contentDescription = description
                 setTextColor(Color.parseColor("#B9A6FF"))
                 textSize = size
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -205,13 +208,13 @@ class OverlayService : Service() {
                 setOnClickListener { action() }
             }
 
-        header.addView(tool("A−") {
+        header.addView(tool("A−", description = UiText.overlayFontSmaller) {
             History.prefs.update { it.copy(overlayFontSize = (prefs.overlayFontSize - 2f).coerceAtLeast(10f)) }
         })
-        header.addView(tool("A+") {
+        header.addView(tool("A+", description = UiText.overlayFontBigger) {
             History.prefs.update { it.copy(overlayFontSize = (prefs.overlayFontSize + 2f).coerceAtMost(40f)) }
         })
-        header.addView(tool("Aa", 10.5f) {
+        header.addView(tool("Aa", 10.5f, UiText.overlayNextFont) {
             val choices = Fonts.choices
             val idx = choices.indexOfFirst { it.id == prefs.overlayFontId }
             val next = choices[(idx + 1).coerceAtLeast(0) % choices.size]
@@ -221,6 +224,7 @@ class OverlayService : Service() {
 
         val rec = TextView(this).apply {
             text = "REC"
+            contentDescription = UiText.overlayStartRecording
             setTextColor(Color.parseColor("#6EE7C8"))
             textSize = 9.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -237,6 +241,7 @@ class OverlayService : Service() {
 
         val close = TextView(this).apply {
             text = "×"
+            contentDescription = UiText.overlayClose
             setTextColor(Color.parseColor("#8B8AA6"))
             textSize = 18f
             setPadding(dp(7), 0, dp(2), 0)
@@ -281,6 +286,7 @@ class OverlayService : Service() {
 
         val grip = TextView(this).apply {
             text = "◢"
+            contentDescription = UiText.overlayResize
             setTextColor(Color.parseColor("#7C7B96"))
             textSize = 15f
             alpha = 0.7f
@@ -655,6 +661,8 @@ class OverlayService : Service() {
 
     private fun render() {
         val caption = captionView ?: return
+        val status = SessionBus.status.value
+        val statusText = SessionBus.statusText.value
         val lines = SessionBus.lines.value.takeLast(
             if (panelHeightPx > 0) 24 else maxOf(prefs.overlayLines.coerceIn(1, 6) * 3, 6)
         )
@@ -665,11 +673,12 @@ class OverlayService : Service() {
 
         if (lines.isEmpty() && interim.isBlank()) {
             caption.setTextColor(Color.parseColor("#A3A2BA"))
-            caption.text = when (SessionBus.status.value) {
+            caption.text = when (status) {
                 CaptureStatus.RUNNING -> id.notula.app.core.UiStrings.s169
                 CaptureStatus.STARTING -> id.notula.app.core.UiStrings.s173
                 CaptureStatus.STOPPING -> id.notula.app.core.UiStrings.s367
-                CaptureStatus.ERROR -> UiText.overlayFailed
+                CaptureStatus.ERROR -> if (statusText.isNotBlank())
+                    UiText.overlayFailed + "\n" + statusText else UiText.overlayFailed
                 else -> UiText.overlayTapRec
             }
             afterCaptionLayout(stickToBottom = false, toTop = true)
@@ -708,16 +717,31 @@ class OverlayService : Service() {
             sb.setSpan(ForegroundColorSpan(Color.parseColor("#9D7CFF")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sb.setSpan(StyleSpan(Typeface.ITALIC), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
+        if (status == CaptureStatus.ERROR && statusText.isNotBlank()) {
+            if (sb.isNotEmpty()) sb.append("\n")
+            val s = sb.length
+            sb.append("⚠ ").append(statusText)
+            sb.setSpan(ForegroundColorSpan(Color.parseColor("#FF8CA6")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(RelativeSizeSpan(0.82f), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
         caption.text = sb
         afterCaptionLayout(stickToBottom = stickToBottom)
     }
 
-    private fun updateRecButton(status: CaptureStatus) {
+    private fun updateRecButton(status: CaptureStatus, owned: Boolean) {
         // STOPPING tetap tampil seperti "sedang merekam" (tombol STOP) supaya
         // ketukan cepat tidak membuka sesi baru saat sesi lama belum selesai.
         val running = status == CaptureStatus.RUNNING || status == CaptureStatus.STARTING ||
             status == CaptureStatus.STOPPING
-        recButton?.text = if (running) "STOP" else "REC"
+        val blocked = owned && !running
+        recButton?.text = if (blocked) "…" else if (running) "STOP" else "REC"
+        recButton?.contentDescription = when {
+            blocked -> UiText.waitPreviousSession
+            running -> UiText.overlayStopRecording
+            else -> UiText.overlayStartRecording
+        }
+        recButton?.isEnabled = !blocked
+        recButton?.alpha = if (blocked) 0.55f else 1f
         recButton?.setTextColor(
             Color.parseColor(if (running) "#FF7A9A" else "#6EE7C8")
         )
@@ -736,6 +760,10 @@ class OverlayService : Service() {
         val running = SessionBus.status.value == CaptureStatus.RUNNING ||
             SessionBus.status.value == CaptureStatus.STARTING
         if (SessionBus.status.value == CaptureStatus.STOPPING) return
+        if (SessionGuard.owned.value && !running) {
+            Toast.makeText(this, UiText.waitPreviousSession, Toast.LENGTH_SHORT).show()
+            return
+        }
         if (running) {
             CaptureService.stop(this)
             return

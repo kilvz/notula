@@ -193,10 +193,10 @@ object SessionBus {
         speakerGender: String? = null,
         speakerEmb: String? = null,
         speakerProfileId: String? = null
-    ) {
+    ): Boolean {
         // Saring halusinasi umum model (mis. "system" saat audio hanya derau).
         val clean = TranscriptCleaner.clean(text)
-        if (clean.isBlank()) return
+        if (clean.isBlank()) return false
         val start = _startedAt.value ?: System.currentTimeMillis()
         val line = TranscriptLine(
             id = ids.incrementAndGet(),
@@ -210,8 +210,12 @@ object SessionBus {
             speakerEmb = speakerEmb,
             speakerProfileId = speakerProfileId
         )
-        _lines.update { old -> (old + line).sortedBy { it.offsetMs } }
+        _lines.update { old ->
+            if (old.isEmpty() || old.last().offsetMs <= line.offsetMs) old + line
+            else (old + line).sortedBy { it.offsetMs }
+        }
         _interim.value = ""
+        return true
     }
 
     fun addSound(text: String, offsetMs: Long) {
@@ -224,7 +228,10 @@ object SessionBus {
             engine = "bunyi",
             isSound = true
         )
-        _lines.update { old -> (old + line).sortedBy { it.offsetMs } }
+        _lines.update { old ->
+            if (old.isEmpty() || old.last().offsetMs <= line.offsetMs) old + line
+            else (old + line).sortedBy { it.offsetMs }
+        }
     }
 
     fun updateLines(transform: (List<TranscriptLine>) -> List<TranscriptLine>) {

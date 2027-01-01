@@ -42,28 +42,32 @@ object SpeakerActions {
         return changed
     }
 
-    /** Perbarui satu sesi tersimpan di riwayat. */
-    suspend fun applySession(session: Session, line: TranscriptLine, name: String): Session {
+    /**
+     * Perbarui satu sesi tersimpan di riwayat terhadap snapshot terbaru di
+     * store, sehingga rename dari detail sheet yang terbuka tidak menimpa
+     * checkpoint atau baris yang lebih baru. Null bila sesi aktif/terhapus.
+     */
+    suspend fun applySession(session: Session, line: TranscriptLine, name: String): Session? {
         val clean = name.trim().take(40)
         if (clean.isBlank()) return session
         val emb = VoiceStore.decodeEmb(line.speakerEmb)
         val profile = History.voices.save(line.speakerProfileId, clean, line.speakerGender ?: "?", emb)
         val display = profile?.name ?: clean
         line.speakerProfileId?.let { ClusterNames.put(it, display to profile?.id) }
-        val lines = session.lines.map { l ->
-            val same = l.id == line.id ||
-                (line.speakerProfileId != null && l.speakerProfileId == line.speakerProfileId) ||
-                (profile != null &&
-                    (l.speakerProfileId == profile.id ||
-                        VoiceStore.sameSpeaker(emb, VoiceStore.decodeEmb(l.speakerEmb))))
-            if (!same) l else l.copy(
-                speaker = display,
-                speakerProfileId = profile?.id ?: l.speakerProfileId,
-                speakerGender = profile?.gender?.takeIf { it != "?" } ?: l.speakerGender
-            )
+        return History.store.updateSession(session.id) { current ->
+            val lines = current.lines.map { l ->
+                val same = l.id == line.id ||
+                    (line.speakerProfileId != null && l.speakerProfileId == line.speakerProfileId) ||
+                    (profile != null &&
+                        (l.speakerProfileId == profile.id ||
+                            VoiceStore.sameSpeaker(emb, VoiceStore.decodeEmb(l.speakerEmb))))
+                if (!same) l else l.copy(
+                    speaker = display,
+                    speakerProfileId = profile?.id ?: l.speakerProfileId,
+                    speakerGender = profile?.gender?.takeIf { it != "?" } ?: l.speakerGender
+                )
+            }
+            current.copy(lines = lines)
         }
-        val updated = session.copy(lines = lines)
-        History.store.save(updated)
-        return updated
     }
 }

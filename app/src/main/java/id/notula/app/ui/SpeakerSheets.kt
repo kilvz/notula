@@ -189,6 +189,7 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
     var pendingName by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var rev by remember { mutableIntStateOf(0) }
+    var pendingDelete by remember { mutableStateOf<VoiceProfile?>(null) }
 
     androidx.compose.runtime.LaunchedEffect(progress.done) {
         if (progress.done) {
@@ -461,17 +462,39 @@ fun SpeakerSheet(onDismiss: () -> Unit) {
                         .navigationBarsPadding()
                 ) {
                     items(profiles, key = { it.id }) { p ->
-                        ProfileRow(p) {
-                            scope.launch {
-                                runCatching { History.voices.delete(p.id) }
-                                rev++
-                            }
-                        }
+                        ProfileRow(p) { pendingDelete = p }
                     }
                 }
             }
             Spacer(Modifier.height(18.dp))
         }
+    }
+
+    pendingDelete?.let { profile ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(UiText.voiceProfileDeleteTitle) },
+            text = {
+                Column {
+                    Text(profile.name, color = TextHigh, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(8.dp))
+                    Text(UiText.voiceProfileDeleteExplanation, color = TextMid, fontSize = 12.sp, lineHeight = 18.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    scope.launch {
+                        runCatching { History.voices.delete(profile.id) }
+                        rev++
+                    }
+                }) { Text(UiStrings.s099, color = Coral) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text(UiStrings.s029) }
+            },
+            containerColor = Surface1
+        )
     }
 }
 

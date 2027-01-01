@@ -143,6 +143,16 @@ def package_report(path, expected_abi, errors):
         names = {Path(name).name for name in entries}
         if required - names:
             errors.append(f"{path}: missing {', '.join(sorted(required - names))}")
+        notices = [n for n in archive.namelist() if n.endswith("assets/third_party_notices.txt")]
+        if not notices:
+            errors.append(f"{path}: missing assets/third_party_notices.txt")
+        else:
+            text = archive.read(notices[0]).decode("utf-8", errors="ignore")
+            for phrase in ("whisper.cpp", "sherpa-onnx", "ONNX Runtime",
+                           "ThirdPartyNotices", "Apache License", "MIT License",
+                           "SIL Open Font License"):
+                if phrase not in text:
+                    errors.append(f"{path}: third-party notices missing {phrase!r}")
     return report
 
 

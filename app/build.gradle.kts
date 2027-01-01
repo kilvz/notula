@@ -117,6 +117,17 @@ android {
 }
 
 dependencies {
+    constraints {
+        // CVE-2026-102554: fixed Android variant (pulled transitively by LiteRT).
+        implementation("com.google.guava:guava:33.7.2-android") {
+            because("GHSA-xxph-c9ww-hj94 / CVE-2026-102554 fixed in 33.7.2-android")
+        }
+        // CVE-2025-48924: fixed release (pulled transitively by Commons Compress).
+        implementation("org.apache.commons:commons-lang3:3.18.0") {
+            because("GHSA-j288-q9x7-2f5v / CVE-2025-48924 fixed in 3.18.0")
+        }
+    }
+
     val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
     implementation(composeBom)
 

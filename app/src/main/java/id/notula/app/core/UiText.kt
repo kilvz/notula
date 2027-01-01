@@ -200,8 +200,8 @@ object UiText {
         t("Interrupted: $mb MB — can be resumed", "Terputus: $mb MB — bisa dilanjutkan")
 
     val qwenModelNote: String get() = t(
-        "941 MB · more accurate, needs arm64 & RAM ≥ 6 GB",
-        "941 MB · lebih akurat, butuh arm64 & RAM ≥6 GB"
+        "941 MB · experimental, needs arm64 & RAM ≥ 6 GB",
+        "941 MB · eksperimental, butuh arm64 & RAM ≥6 GB"
     )
 
     fun qwenProgress(mb: Long, totalMb: Long, incomplete: Boolean): String {
@@ -249,9 +249,11 @@ object UiText {
     val customUrlPlaceholder: String get() = t("https://your-server/v1", "https://server-kamu/v1")
 
     val filterAppsSubtitle: String get() = t(
-        "Capture audio only from selected app UIDs (no Accessibility permission needed)",
-        "Rekam audio hanya dari UID aplikasi terpilih (tanpa izin Aksesibilitas)"
+        "Capture audio only from selected app UIDs (no Accessibility permission needed). Packages sharing a UID are captured together.",
+        "Rekam audio hanya dari UID aplikasi terpilih (tanpa izin Aksesibilitas). Paket yang berbagi UID terekam bersama."
     )
+
+    val appAudioMixedLabel: String get() = t("App audio (mixed / shared UID)", "Suara aplikasi (gabungan / UID bersama)")
 
     val noAppsSelected: String get() = t(
         "No apps selected — app audio capture is blocked until you choose apps.",
@@ -889,4 +891,58 @@ object UiText {
 
     val downloadAction: String get() = t("Download", "Unduh")
     val extractingModel: String get() = t("Extracting model…", "Mengekstrak model…")
+
+    // ------------------------------------------------------------ import / history / cleanup
+    val noOutputFromFile: String get() = t(
+        "No captions saved — the file contained no recognizable speech or sound events.",
+        "Tidak ada caption tersimpan — berkas tidak berisi ucapan atau peristiwa bunyi yang dapat dikenali."
+    )
+    fun fileDoneSounds(count: Int): String =
+        t("Done · $count sound captions saved", "Selesai · $count penanda bunyi tersimpan")
+    fun soundLinesSaved(count: Int): String =
+        t("$count sound captions saved", "$count penanda bunyi tersimpan")
+    val sessionActiveReadOnly: String get() = t(
+        "Recording in progress — finish or stop before editing or deleting this session.",
+        "Perekaman masih berlangsung — selesaikan atau hentikan sebelum mengubah atau menghapus sesi ini."
+    )
+    val waitPreviousSession: String get() = t(
+        "Finishing the previous session…",
+        "Menyelesaikan sesi sebelumnya…"
+    )
+    val savingTranscript: String get() = t("Saving transcript…", "Menyimpan transkrip…")
+    val cancelTranscription: String get() = t("Cancel transcription", "Batalkan transkripsi")
+    val legacyHistoryMalformed: String get() = t(
+        "Legacy history file could not be read; it was kept intact. New transcripts are still saved.",
+        "Berkas riwayat lama tidak dapat dibaca dan tetap disimpan utuh. Transkrip baru tetap tersimpan."
+    )
+    val legacyHistoryCleanup: String get() = t(
+        "Legacy history was imported, but its old file could not be removed. It will not be imported again.",
+        "Riwayat lama sudah diimpor, tetapi berkas lamanya tidak dapat dihapus. Berkas itu tidak akan diimpor ulang."
+    )
+
+    // ------------------------------------------------------------ download / voice / overlay a11y
+    val downloadTimedOut: String get() = t(
+        "Download stopped by Android's background time limit. Tap Resume to continue.",
+        "Unduhan dihentikan karena batas waktu latar Android. Ketuk Lanjutkan untuk meneruskan."
+    )
+    val voiceProfileDeleteTitle: String get() = t("Delete voice profile?", "Hapus profil suara?")
+    val voiceProfileDeleteExplanation: String get() = t(
+        "Deleting this voice profile does not remove existing speaker labels or encrypted voice representations from transcripts. Delete the session in History to remove its saved representations.",
+        "Menghapus profil suara ini tidak menghilangkan label pembicara atau representasi suara terenkripsi yang sudah tersimpan di transkrip. Hapus sesi di Riwayat untuk menghapus representasi tersimpan tersebut."
+    )
+    val overlayFontSmaller: String get() = t("Smaller overlay text", "Perkecil teks overlay")
+    val overlayFontBigger: String get() = t("Larger overlay text", "Perbesar teks overlay")
+    val overlayNextFont: String get() = t("Next overlay font", "Font overlay berikutnya")
+    val overlayStartRecording: String get() = t("Start recording", "Mulai merekam")
+    val overlayStopRecording: String get() = t("Stop recording", "Hentikan perekaman")
+    val overlayClose: String get() = t("Close overlay", "Tutup overlay")
+    val overlayResize: String get() = t("Resize overlay panel", "Ubah ukuran panel overlay")
+    val customModelTrustNote: String get() = t(
+        "Custom model files are user-supplied (not catalog-verified). Keep an imported copy; only download built-in models from trusted sources.",
+        "Berkas model kustom berasal dari pengguna (tidak diverifikasi katalog). Simpan salinan impor; unduh model bawaan hanya dari sumber tepercaya."
+    )
+    val updateSignatureNote: String get() = t(
+        "Android only installs updates signed by the same identity. The Play build updates through Play; the GitHub APK updates from GitHub Releases. Switching channels may require a reinstall and does not transfer app data.",
+        "Android hanya memasang update bertanda tangan identitas yang sama. Build Play diperbarui lewat Play; APK GitHub lewat GitHub Releases. Berpindah kanal mungkin perlu pasang ulang dan tidak memindahkan data aplikasi."
+    )
 }

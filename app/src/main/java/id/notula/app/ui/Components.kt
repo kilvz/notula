@@ -59,6 +59,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -279,11 +281,17 @@ fun Waveform(active: Boolean, modifier: Modifier = Modifier, color: Color = Mint
 private fun DrawScope.bar() = Unit
 
 @Composable
-fun RecordButton(recording: Boolean, busy: Boolean = false, onClick: () -> Unit) {
+fun RecordButton(recording: Boolean, busy: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
+    val interactive = enabled && !busy
+    val description = when {
+        busy -> UiText.savingTranscript
+        recording -> UiStrings.s038
+        else -> UiStrings.s203
+    }
     val scale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
+        targetValue = if (pressed && interactive) 0.94f else 1f,
         label = "press"
     )
     // Denyut hanya saat merekam/berhenti; saat idle tidak perlu 60 fps terus.
@@ -311,7 +319,13 @@ fun RecordButton(recording: Boolean, busy: Boolean = false, onClick: () -> Unit)
                 )
             )
             .padding(5.dp)
-            .clickable(interactionSource = source, indication = null, onClick = onClick),
+            .semantics { contentDescription = description }
+            .clickable(
+                enabled = interactive,
+                interactionSource = source,
+                indication = null,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Box(

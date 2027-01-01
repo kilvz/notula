@@ -15,13 +15,27 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+/** Thrown when a stale editor tries to change a session owned by the active writer. */
+class ActiveSessionException(message: String) : IllegalStateException(message)
+
 /** Transactions protect history; individual transcript lines are checkpointed incrementally. */
 class SessionStore(
     context: Context,
     databaseName: String = "sessions.db",
-    private val legacy: File = File(context.filesDir, "sessions.json")
+    private val legacy: File = File(context.filesDir, "sessions.json"),
+    private val deleteLegacy: (File) -> Boolean = { it.delete() }
 ) : java.io.Closeable {
+    enum class LegacyIssue { MALFORMED, CLEANUP_FAILED }
+
     private val mutex = Mutex()
+    private val activeLock = Any()
+    private val activeWriters = mutableMapOf<String, String>()
+    private val _activeSessionIds = MutableStateFlow<Set<String>>(emptySet())
+    val activeSessionIds: StateFlow<Set<String>> = _activeSessionIds.asStateFlow()
+
+    private val _legacyIssue = MutableStateFlow<LegacyIssue?>(null)
+    val legacyIssue: StateFlow<LegacyIssue?> = _legacyIssue.asStateFlow()
+
     private val db = object : SQLiteOpenHelper(context.applicationContext, databaseName, null, 1) {
         override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
         override fun onCreate(db: SQLiteDatabase) {
@@ -37,11 +51,40 @@ class SessionStore(
     val sessions: StateFlow<List<Session>> = _sessions.asStateFlow()
     private var loaded = false
 
+    /**
+     * Register the active writer for [sessionId]. While registered, only this
+     * owner may checkpoint it; user edits and deletion are rejected so a
+     * deleted active row cannot be resurrected by the next checkpoint.
+     */
+    fun beginSession(sessionId: String, owner: String) {
+        synchronized(activeLock) {
+            activeWriters[sessionId] = owner
+            _activeSessionIds.value = activeWriters.keys.toSet()
+        }
+    }
+
+    fun endSession(sessionId: String, owner: String) {
+        synchronized(activeLock) {
+            if (activeWriters[sessionId] == owner) {
+                activeWriters.remove(sessionId)
+                _activeSessionIds.value = activeWriters.keys.toSet()
+            }
+        }
+    }
+
     suspend fun load() = withContext(Dispatchers.IO) { mutex.withLock { ensureLoaded() } }
 
-    suspend fun save(session: Session) = withContext(Dispatchers.IO) {
+    /** Save a full session snapshot. Active sessions require the matching writer [owner]. */
+    suspend fun save(session: Session, owner: String? = null) = withContext(Dispatchers.IO) {
         mutex.withLock {
             ensureLoaded()
+            val activeOwner = synchronized(activeLock) { activeWriters[session.id] }
+            if (activeOwner != null && activeOwner != owner) {
+                throw ActiveSessionException("Session ${session.id} is being recorded")
+            }
+            if (owner != null && activeOwner != owner) {
+                throw ActiveSessionException("Session ${session.id} is no longer owned by this writer")
+            }
             val previous = _sessions.value.firstOrNull { it.id == session.id }
             db.writableDatabase.transaction {
                 writeSession(this, session, previous)
@@ -51,49 +94,110 @@ class SessionStore(
         }
     }
 
-    suspend fun delete(id: String) = withContext(Dispatchers.IO) {
+    /**
+     * Append-only checkpoint for a growing import. Writes just [newLines] to
+     * SQLite instead of diffing the full transcript on every segment; callers
+     * fall back to [save] when existing lines were edited.
+     */
+    suspend fun appendLines(
+        sessionId: String,
+        startedAt: Long,
+        endedAt: Long,
+        newLines: List<TranscriptLine>,
+        owner: String?
+    ): Session = withContext(Dispatchers.IO) {
         mutex.withLock {
             ensureLoaded()
-            db.writableDatabase.delete("sessions", "id=?", arrayOf(id))
-            _sessions.value = _sessions.value.filterNot { it.id == id }
+            val activeOwner = synchronized(activeLock) { activeWriters[sessionId] }
+            if (activeOwner != null && activeOwner != owner) {
+                throw ActiveSessionException("Session $sessionId is being recorded")
+            }
+            if (owner != null && activeOwner != owner) {
+                throw ActiveSessionException("Session $sessionId is no longer owned by this writer")
+            }
+            val previous = _sessions.value.firstOrNull { it.id == sessionId }
+            val values = ContentValues().apply {
+                put("id", sessionId); put("started", startedAt); put("ended", endedAt)
+            }
+            db.writableDatabase.transaction {
+                if (previous == null) {
+                    insertOrThrow("sessions", null, values)
+                } else {
+                    update("sessions", values, "id=?", arrayOf(sessionId))
+                }
+                for (line in newLines) {
+                    val row = ContentValues().apply {
+                        put("session_id", sessionId)
+                        put("line_id", line.id)
+                        put("payload", serializeLine(line).toString())
+                    }
+                    check(insertWithOnConflict("lines", null, row, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
+                }
+            }
+            val updated = if (previous == null) {
+                Session(sessionId, startedAt, endedAt, newLines.sortedBy { it.offsetMs })
+            } else {
+                previous.copy(
+                    startedAt = startedAt,
+                    endedAt = endedAt,
+                    lines = (previous.lines + newLines).sortedBy { it.offsetMs }
+                )
+            }
+            _sessions.value = (_sessions.value.filterNot { it.id == sessionId } + updated)
+                .sortedByDescending { it.startedAt }
+            updated
         }
     }
 
-    suspend fun clearAll() = withContext(Dispatchers.IO) {
+    /** Delete a completed session. Returns false while an active writer owns it. */
+    suspend fun delete(id: String): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             ensureLoaded()
-            db.writableDatabase.delete("sessions", null, null)
-            _sessions.value = emptyList()
+            if (synchronized(activeLock) { activeWriters.containsKey(id) }) return@withLock false
+            db.writableDatabase.delete("sessions", "id=?", arrayOf(id))
+            _sessions.value = _sessions.value.filterNot { it.id == id }
+            true
         }
     }
+
+    /** Clear only when no active writer exists. Returns false if anything is active. */
+    suspend fun clearAll(): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            ensureLoaded()
+            if (synchronized(activeLock) { activeWriters.isNotEmpty() }) return@withLock false
+            db.writableDatabase.delete("sessions", null, null)
+            _sessions.value = emptyList()
+            true
+        }
+    }
+
+    /**
+     * Apply an edit against the latest stored session rather than a stale UI
+     * snapshot. Returns null when the session is missing or currently active.
+     */
+    suspend fun updateSession(id: String, transform: (Session) -> Session): Session? =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                ensureLoaded()
+                if (synchronized(activeLock) { activeWriters.containsKey(id) }) return@withLock null
+                val previous = _sessions.value.firstOrNull { it.id == id } ?: return@withLock null
+                val updated = transform(previous)
+                require(updated.id == id) { "Session id cannot change" }
+                db.writableDatabase.transaction {
+                    writeSession(this, updated, previous)
+                }
+                _sessions.value = (_sessions.value.filterNot { it.id == id } + updated)
+                    .sortedByDescending { it.startedAt }
+                updated
+            }
+        }
 
     override fun close() { db.close() }
 
     private fun ensureLoaded() {
         if (loaded) return
         val database = db.writableDatabase
-        if (legacy.exists()) {
-            // The marker and import commit together. A crash before deleting the
-            // legacy file cannot cause duplicate sessions or resurrect deletions.
-            val migrated = database.rawQuery("SELECT name FROM metadata WHERE name='legacy_imported'", null)
-                .use { it.moveToFirst() }
-            if (!migrated) {
-                val array = JSONArray(legacy.readText())
-                database.transaction {
-                    for (i in 0 until array.length()) {
-                        val obj = array.getJSONObject(i)
-                        val lines = obj.optJSONArray("lines") ?: JSONArray()
-                        val session = Session(obj.getString("id"), obj.optLong("startedAt"),
-                            obj.optLong("endedAt"), List(lines.length()) { j -> readLine(lines.getJSONObject(j)) })
-                        writeSession(this, session, null)
-                    }
-                    execSQL("INSERT INTO metadata(name) VALUES('legacy_imported')")
-                }
-            }
-            // Keep the original intact if migration fails; never delete before commit.
-            check(legacy.delete() || !legacy.exists()) { "Could not remove migrated history file" }
-        }
-
+        recoverLegacy(database)
         val sessions = ArrayList<Session>()
         database.rawQuery("SELECT id, started, ended FROM sessions ORDER BY started DESC", null).use { cursor ->
             while (cursor.moveToNext()) {
@@ -107,6 +211,56 @@ class SessionStore(
         }
         _sessions.value = sessions
         loaded = true
+    }
+
+    /**
+     * Import legacy JSON at most once. A malformed legacy file is preserved and
+     * reported, but healthy SQLite storage remains usable for new transcripts.
+     * A committed import is marked atomically; a later deletion failure only
+     * leaves plaintext cleanup pending and never causes duplicate import.
+     */
+    private fun recoverLegacy(database: SQLiteDatabase) {
+        if (!legacy.exists()) {
+            _legacyIssue.value = null
+            return
+        }
+        val migrated = database.rawQuery("SELECT name FROM metadata WHERE name='legacy_imported'", null)
+            .use { it.moveToFirst() }
+        if (!migrated) {
+            val parsed = try {
+                parseLegacy(legacy)
+            } catch (t: Exception) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                _legacyIssue.value = LegacyIssue.MALFORMED
+                return
+            }
+            // Import + marker commit together. A crash before commit leaves the
+            // original intact; a committed migration is never re-imported.
+            database.transaction {
+                for (session in parsed) writeSession(this, session, null)
+                execSQL("INSERT OR REPLACE INTO metadata(name) VALUES('legacy_imported')")
+            }
+        }
+        val deleted = runCatching { deleteLegacy(legacy) }.getOrDefault(false) || !legacy.exists()
+        _legacyIssue.value = if (deleted) null else LegacyIssue.CLEANUP_FAILED
+    }
+
+    private fun parseLegacy(file: File): List<Session> {
+        val array = JSONArray(file.readText())
+        val result = ArrayList<Session>(array.length())
+        for (i in 0 until array.length()) {
+            val obj = array.getJSONObject(i)
+            val id = obj.getString("id")
+            require(id.isNotBlank()) { "Legacy session id is blank" }
+            val linesJson = when {
+                !obj.has("lines") || obj.isNull("lines") -> JSONArray()
+                else -> obj.getJSONArray("lines")
+            }
+            val lines = ArrayList<TranscriptLine>(linesJson.length())
+            for (j in 0 until linesJson.length()) lines += readLine(linesJson.getJSONObject(j))
+            result += Session(id, obj.optLong("startedAt"), obj.optLong("endedAt"), lines)
+        }
+        return result
     }
 
     private fun writeSession(database: SQLiteDatabase, session: Session, previous: Session?) {
@@ -147,7 +301,7 @@ class SessionStore(
         fun string(key: String) = l.optString(key).takeIf { it.isNotBlank() }
         val emb = string("speakerEmb")?.let { value ->
             if (value.startsWith("enc:v1:")) runCatching { KeystoreCrypto.unseal(value) }.getOrNull()
-            else value // legacy JSON, encrypted during migration
+            else value // legacy JSON, sealed by writeSession during migration
         }
         return TranscriptLine(l.optLong("id"), l.optString("text"), l.optLong("timeMs"),
             l.optLong("offsetMs"), l.optJSONObject("source")?.let { SourceApp(it.optString("pkg"), it.optString("label")) },

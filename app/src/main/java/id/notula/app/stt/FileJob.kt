@@ -17,6 +17,7 @@ object FileJob {
         val total: Int = 0,
         val fileName: String = "",
         val finished: Boolean = false,
+        val soundOnly: Boolean = false,
         val error: String? = null
     )
 
@@ -34,12 +35,13 @@ object FileJob {
         if (SessionGuard.isBusy()) return
         val token = UUID.randomUUID().toString()
         if (!SessionGuard.acquire(token)) return
+        val sessionId = UUID.randomUUID().toString()
+        History.store.beginSession(sessionId, token)
         val app = context.applicationContext
         _state.value = State(active = true, fileName = fileName)
         val prefs = History.prefs.prefs
         job = scope.launch(start = CoroutineStart.ATOMIC) {
             val started = System.currentTimeMillis()
-            val sessionId = UUID.randomUUID().toString()
             var engine: SttEngine? = null
             var speaker: SpeakerIdentifier? = null
             var detector: SoundDetector? = null
@@ -51,10 +53,25 @@ object FileJob {
 
             suspend fun checkpoint() {
                 val lines = SessionBus.lines.value
-                if (startedBus && lines.isNotEmpty() && saved != lines) {
-                    History.store.save(Session(sessionId, started, System.currentTimeMillis(), lines))
-                    saved = lines
+                if (!startedBus || lines.isEmpty()) return
+                val old = saved
+                val common = minOf(lines.size, old.size)
+                var samePrefix = 0
+                while (samePrefix < common && lines[samePrefix] === old[samePrefix]) samePrefix++
+                val appendOnly = samePrefix == old.size && lines.size > old.size
+                val changed = appendOnly || lines.size != old.size || samePrefix < common
+                if (!changed) return
+                if (appendOnly) {
+                    // Growing imports persist only the new rows; SQLite remains
+                    // the durable incremental store without rescanning history.
+                    History.store.appendLines(
+                        sessionId, started, System.currentTimeMillis(),
+                        lines.subList(old.size, lines.size).toList(), token
+                    )
+                } else {
+                    History.store.save(Session(sessionId, started, System.currentTimeMillis(), lines), token)
                 }
+                saved = lines
             }
 
             try {
@@ -136,7 +153,9 @@ object FileJob {
                     }
                 }
                 vad.flush()?.let { transcribe(it, (endOffset - it.size / 16L).coerceAtLeast(0L)) }
-                if (count == 0 && SessionBus.lines.value.isEmpty()) error(UiText.noSpeechInFile)
+                // Completion depends on captions actually saved, not merely on
+                // processed segments: blank/marker-only results must not report success.
+                if (SessionBus.lines.value.isEmpty()) error(UiText.noOutputFromFile)
             } catch (t: Throwable) {
                 failureMessage = if (t is CancellationException) UiText.cancelledByUser else t.message ?: UiText.transcriptionFailed
             } finally {
@@ -147,10 +166,23 @@ object FileJob {
                     runCatching { enhancer?.close() }
                     runCatching { handle?.close() }
                     runCatching { engine?.close() }
+                    val finalLines = SessionBus.lines.value
+                    val speechCount = finalLines.count { !it.isSound }
+                    val soundCount = finalLines.count { it.isSound }
+                    val soundOnly = failureMessage == null && speechCount == 0 && soundCount > 0
                     if (failureMessage != null) SessionBus.fail(failureMessage!!)
-                    else SessionBus.status(UiText.fileDone(SessionBus.lines.value.size))
+                    else SessionBus.status(
+                        if (soundOnly) UiText.fileDoneSounds(soundCount)
+                        else UiText.fileDone(finalLines.size)
+                    )
                     SessionBus.stop(keepError = failureMessage != null)
-                    _state.value = _state.value.copy(active = false, finished = failureMessage == null, error = failureMessage)
+                    _state.value = _state.value.copy(
+                        active = false,
+                        finished = failureMessage == null,
+                        soundOnly = soundOnly,
+                        error = failureMessage
+                    )
+                    History.store.endSession(sessionId, token)
                     SessionGuard.release(token)
                 }
             }
